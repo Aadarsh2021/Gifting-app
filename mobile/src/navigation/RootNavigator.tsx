@@ -3,7 +3,7 @@ import { NavigationContainer, useNavigation } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator, NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Text, View, TouchableOpacity, StyleSheet } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
+import { LinearGradient } from '../components/LinearGradient';
 import { PartyPopper, Sparkles, Plus, MessageCircle, User } from 'lucide-react-native';
 import { COLORS, RADIUS, SPACING } from '../theme/tokens';
 import AuthScreen from '../screens/AuthScreen';

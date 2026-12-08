@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Modal, View, Text, TouchableOpacity, StyleSheet, Alert } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
+import { LinearGradient } from './LinearGradient';
 import { Coins, Sparkles, X } from 'lucide-react-native';
 import { COLORS, RADIUS, SPACING } from '../theme/tokens';
 import { GIFTS_CATALOG } from '../data/catalog';

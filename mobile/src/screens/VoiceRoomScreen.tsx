@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, TouchableOpacity, TextInput, ScrollView, StyleSheet, Alert } from 'react-native';
 import { RouteProp, useNavigation, useRoute } from '@react-navigation/native';
-import { LinearGradient } from 'expo-linear-gradient';
+import { LinearGradient } from '../components/LinearGradient';
 import { LiveKitRoom, useLocalParticipant } from '@livekit/react-native';
 import { Mic, MicOff, Volume2, Gamepad2, Gift, Send, X, Lock, Swords, Users } from 'lucide-react-native';
 import { COLORS, RADIUS, SPACING } from '../theme/tokens';
