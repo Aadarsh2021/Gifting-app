@@ -22,6 +22,12 @@
     },
     "plugins": [
       "@livekit/react-native-expo-plugin"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "e1c67ce3-08b5-420d-bb63-46b07e38e3b7"
+      }
+    },
+    "owner": "aadarsh-93105"
   }
 }
