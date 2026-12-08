@@ -1,0 +1,172 @@
+import 'dotenv/config';
+import express from 'express';
+import http from 'http';
+import cors from 'cors';
+import { Server } from 'socket.io';
+import { AccessToken } from 'livekit-server-sdk';
+import { createClient, SupabaseClient } from '@supabase/supabase-js';
+
+interface PKSession {
+  roomId: string;
+  redScore: number;
+  blueScore: number;
+  endsAt: number;
+  status: 'running' | 'finished';
+}
+
+const app = express();
+app.use(cors());
+app.use(express.json());
+
+const server = http.createServer(app);
+const io = new Server(server, { cors: { origin: '*' } });
+
+const supabaseUrl = process.env.SUPABASE_URL;
+const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const supabase: SupabaseClient | null =
+  supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
+
+const pkSessions = new Map<string, PKSession>();
+
+app.get('/health', (_req, res) => {
+  res.json({ ok: true, service: 'lush-voice-party-backend', supabaseConfigured: Boolean(supabase) });
+});
+
+app.post('/api/livekit/token', async (req, res) => {
+  const { roomId, userId, userName, canPublish = false } = req.body as {
+    roomId: string;
+    userId: string;
+    userName: string;
+    canPublish?: boolean;
+  };
+  const apiKey = process.env.LIVEKIT_API_KEY || 'devkey';
+  const apiSecret = process.env.LIVEKIT_API_SECRET || 'secret';
+
+  const token = new AccessToken(apiKey, apiSecret, {
+    identity: String(userId),
+    name: userName,
+  });
+  token.addGrant({
+    roomJoin: true,
+    room: roomId,
+    canPublish,
+    canSubscribe: true,
+  });
+
+  res.json({ token: await token.toJwt() });
+});
+
+io.on('connection', (socket) => {
+  socket.on('room:join', ({ roomId }: { roomId: string }) => {
+    socket.join(roomId);
+    socket.emit('room:joined', { roomId });
+  });
+
+  socket.on('chat:message', (payload: { roomId: string; user: string; text: string }) => {
+    io.to(payload.roomId).emit('chat:message', payload);
+  });
+
+  socket.on(
+    'gift:send',
+    async (payload: {
+      idempotencyKey: string;
+      senderId: string;
+      receiverId: string;
+      roomId: string;
+      giftId: number;
+      coins: number;
+      luckyBonus?: number;
+    }) => {
+      if (supabase) {
+        const { data, error } = await supabase.rpc('send_gift_atomic', {
+          p_idempotency_key: payload.idempotencyKey,
+          p_sender_id: payload.senderId,
+          p_receiver_id: payload.receiverId,
+          p_room_id: payload.roomId,
+          p_gift_id: payload.giftId,
+          p_coins: payload.coins,
+          p_lucky_bonus: payload.luckyBonus ?? 0,
+        });
+        if (error) {
+          socket.emit('gift:error', { message: error.message });
+          return;
+        }
+        io.to(payload.roomId).emit('gift:received', { ...payload, ledger: data });
+      } else {
+        const hostPoints = Math.floor((payload.coins * 75) / 100);
+        io.to(payload.roomId).emit('gift:received', {
+          ...payload,
+          ledger: { status: 'ok', host_points: hostPoints, lucky_bonus: payload.luckyBonus ?? 0 },
+        });
+      }
+    },
+  );
+
+  socket.on('pk:start', ({ roomId }: { roomId: string }) => {
+    const session: PKSession = {
+      roomId,
+      redScore: 0,
+      blueScore: 0,
+      endsAt: Date.now() + 180_000,
+      status: 'running',
+    };
+    pkSessions.set(roomId, session);
+    io.to(roomId).emit('pk:update', {
+      ...session,
+      secondsLeft: 180,
+      is2xBuff: false,
+    });
+  });
+
+  socket.on('pk:score', ({ roomId, side, delta }: { roomId: string; side: 'red' | 'blue'; delta: number }) => {
+    const session = pkSessions.get(roomId);
+    if (!session || session.status !== 'running') return;
+    const secondsLeft = Math.max(0, Math.ceil((session.endsAt - Date.now()) / 1000));
+    const is2xBuff = secondsLeft <= 30;
+    const appliedDelta = is2xBuff ? delta * 2 : delta;
+
+    if (side === 'red') session.redScore += appliedDelta;
+    else session.blueScore += appliedDelta;
+
+    io.to(roomId).emit('pk:update', {
+      ...session,
+      secondsLeft,
+      is2xBuff,
+    });
+  });
+});
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [roomId, session] of pkSessions.entries()) {
+    if (session.status !== 'running') continue;
+    const secondsLeft = Math.max(0, Math.ceil((session.endsAt - now) / 1000));
+    if (secondsLeft <= 0) {
+      session.status = 'finished';
+      const winner =
+        session.redScore > session.blueScore
+          ? 'red'
+          : session.blueScore > session.redScore
+            ? 'blue'
+            : 'draw';
+      io.to(roomId).emit('pk:ended', {
+        roomId,
+        redScore: session.redScore,
+        blueScore: session.blueScore,
+        winner,
+      });
+      pkSessions.delete(roomId);
+    } else {
+      io.to(roomId).emit('pk:update', {
+        ...session,
+        secondsLeft,
+        is2xBuff: secondsLeft <= 30,
+      });
+    }
+  }
+}, 1000);
+
+const PORT = process.env.PORT || 4000;
+server.listen(PORT, () => {
+  console.log(`Backend listening on port ${PORT}`);
+});

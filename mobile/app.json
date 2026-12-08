@@ -1,0 +1,28 @@
+{
+  "expo": {
+    "name": "LushVoiceParty",
+    "slug": "lush-voice-party",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.lushsoftware.voiceparty",
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "Voice party rooms mein baat karne ke liye microphone permission zaroori hai."
+      }
+    },
+    "android": {
+      "package": "com.lushsoftware.voiceparty",
+      "permissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.INTERNET"
+      ]
+    },
+    "plugins": [
+      "@livekit/react-native-expo-plugin"
+    ]
+  }
+}
