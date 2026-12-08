@@ -1,6 +1,7 @@
 ﻿import React, { useEffect, useState } from "react";
 import { View, Text, TouchableOpacity, TextInput, ScrollView, StyleSheet, Alert } from "react-native";
 import { RouteProp, useNavigation, useRoute } from "@react-navigation/native";
+import { Mic, MicOff, Swords, Gamepad2, Gift, Send } from "lucide-react-native";
 import { COLORS, RADIUS, SPACING } from "../theme/tokens";
 import { RootStackParamList } from "../navigation/RootNavigator";
 import { useAppStore } from "../store/useAppStore";
@@ -121,8 +122,9 @@ function RoomScreenContent({ roomId, title }: { roomId: string; title: string })
       const p = payload as Record<string, unknown>;
       const giftDef = GIFTS_CATALOG.find((g) => g.id === p.giftId);
       const coins = Number(p.coins ?? 0);
-      const luckyBonus = Number(p.luckyBonus ?? (p.ledger as Record<string, unknown> | undefined)?.lucky_bonus ?? 0);
-      const hostPoints = Number((p.ledger as Record<string, unknown> | undefined)?.host_points ?? Math.floor((coins * 75) / 100));
+      const ledger = p.ledger as Record<string, unknown> | undefined;
+      const luckyBonus = Number(p.luckyBonus ?? ledger?.lucky_bonus ?? 0);
+      const hostPoints = Number(ledger?.host_points ?? Math.floor((coins * 75) / 100));
       const event: GiftEvent = {
         id: String(p.idempotencyKey ?? Date.now()),
         giftId: Number(p.giftId ?? 0),
@@ -260,7 +262,7 @@ function RoomScreenContent({ roomId, title }: { roomId: string; title: string })
           onChangeText={setChatInput}
         />
         <TouchableOpacity style={styles.sendChatBtn} onPress={sendChat}>
-          <Text style={styles.sendChatText}>Send</Text>
+          <Send size={15} color={COLORS.textPrimary} />
         </TouchableOpacity>
       </View>
 
@@ -273,7 +275,7 @@ function RoomScreenContent({ roomId, title }: { roomId: string; title: string })
           }}
           style={styles.dockBtn}
         >
-          <Text style={styles.dockText}>{!isMicrophoneEnabled ? "Mic Off" : "Mic On"}</Text>
+          {!isMicrophoneEnabled ? <MicOff size={15} color={COLORS.textSecondary} /> : <Mic size={15} color={COLORS.emerald} />}<Text style={styles.dockText}>{!isMicrophoneEnabled ? "Mic Off" : "Mic On"}</Text>
         </TouchableOpacity>
         <TouchableOpacity
           onPress={() => {
@@ -285,13 +287,13 @@ function RoomScreenContent({ roomId, title }: { roomId: string; title: string })
           }}
           style={styles.dockBtn}
         >
-          <Text style={styles.dockText}>{pkStatus === "running" ? "End PK" : "Start PK"}</Text>
+          <Swords size={15} color={COLORS.accentMagenta} /><Text style={styles.dockText}>{pkStatus === "running" ? "End PK" : "PK"}</Text>
         </TouchableOpacity>
         <TouchableOpacity onPress={() => setGameModalVisible(true)} style={[styles.dockBtn, styles.gameBtn]}>
-          <Text style={styles.gameText}>Games</Text>
+          <Gamepad2 size={15} color={COLORS.emerald} /><Text style={styles.gameText}>Games</Text>
         </TouchableOpacity>
         <TouchableOpacity onPress={() => setGiftModalVisible(true)} style={[styles.dockBtn, styles.giftBtn]}>
-          <Text style={styles.giftText}>Gift Tray</Text>
+          <Gift size={15} color={COLORS.bgPrimary} /><Text style={styles.giftText}>Gift</Text>
         </TouchableOpacity>
       </View>
 
@@ -342,4 +344,5 @@ const styles = StyleSheet.create({
   giftBtn: { backgroundColor: COLORS.gold, borderColor: COLORS.gold },
   giftText: { color: COLORS.bgPrimary, fontWeight: "800" },
 });
+
 

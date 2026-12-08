@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, Alert } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { Phone, Sparkles, Globe } from 'lucide-react-native';
 import { COLORS, RADIUS, SPACING } from '../theme/tokens';
 import { INDIAN_LANGUAGES } from '../data/catalog';
 import { AppLanguage } from '../types';
@@ -34,10 +35,16 @@ export default function AuthScreen() {
 
   return (
     <View style={styles.container}>
-      <Text style={styles.brand}>Lush Voice Party</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <Sparkles size={26} color={COLORS.gold} />
+        <Text style={styles.brand}>Lush Voice Party</Text>
+      </View>
       <Text style={styles.sub}>15–30 Seat Voice Rooms • 75% Host Split • Instant UPI</Text>
 
-      <Text style={styles.sectionLabel}>Select Your Language</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8 }}>
+        <Globe size={14} color={COLORS.accentIndigo} />
+        <Text style={[styles.sectionLabel, { marginBottom: 0 }]}>Select Your Language</Text>
+      </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.langRow}>
         {INDIAN_LANGUAGES.map((lang) => {
           const active = selectedLang === lang;
@@ -72,7 +79,10 @@ export default function AuthScreen() {
             handleLogin('OTP');
           }}
         >
-          <Text style={styles.primaryText}>Continue with Phone OTP</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Phone size={15} color={COLORS.textPrimary} />
+            <Text style={styles.primaryText}>Continue with Phone OTP</Text>
+          </View>
         </TouchableOpacity>
 
         <TouchableOpacity style={styles.googleBtn} onPress={() => handleLogin('Google')}>

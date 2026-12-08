@@ -3,6 +3,7 @@ import { View, Text, TouchableOpacity, ScrollView, StyleSheet } from 'react-nati
 import { FlashList } from '@shopify/flash-list';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { Zap, Users, Radio } from 'lucide-react-native';
 import { COLORS, RADIUS, SPACING } from '../theme/tokens';
 import { useAppStore } from '../store/useAppStore';
 import { INDIAN_LANGUAGES, SAMPLE_ROOMS } from '../data/catalog';
@@ -28,8 +29,12 @@ export default function ExploreScreen() {
   return (
     <View style={styles.container}>
       <View style={styles.topRow}>
-        <Text style={styles.header}>Explore Party</Text>
-        <TouchableOpacity style={styles.quickBtn} onPress={quickMatch}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <Radio size={20} color={COLORS.accentIndigo} />
+          <Text style={styles.header}>Explore Party</Text>
+        </View>
+        <TouchableOpacity style={[styles.quickBtn, { flexDirection: 'row', alignItems: 'center', gap: 5 }]} onPress={quickMatch}>
+          <Zap size={13} color={COLORS.textPrimary} />
           <Text style={styles.quickText}>1-Tap Quick Match</Text>
         </TouchableOpacity>
       </View>
@@ -59,7 +64,8 @@ export default function ExploreScreen() {
               style={styles.card}
               onPress={() => navigation.navigate('VoiceRoom', { roomId: item.id, title: item.title })}
             >
-              <View style={styles.badge}>
+              <View style={[styles.badge, { flexDirection: 'row', alignItems: 'center', gap: 5 }]}>
+                <Users size={11} color={COLORS.accentIndigo} />
                 <Text style={styles.badgeText}>
                   {item.lang} • {item.category} • {item.listeners} live
                 </Text>

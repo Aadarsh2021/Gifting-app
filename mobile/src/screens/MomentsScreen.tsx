@@ -1,64 +1,68 @@
-import React, { useState } from 'react';
-import { View, Text, TouchableOpacity, ScrollView, StyleSheet } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
-import { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { Heart, Radio } from 'lucide-react-native';
-import { COLORS, RADIUS, SPACING } from '../theme/tokens';
-import { RootStackParamList } from '../navigation/RootNavigator';
+import React from "react";
+import { View, Text, TouchableOpacity, ScrollView, StyleSheet } from "react-native";
+import { Heart, Mic } from "lucide-react-native";
+import { COLORS, RADIUS, SPACING } from "../theme/tokens";
 
-const INITIAL_POSTS = [
-  { id: 'm1', author: 'Simran', lang: 'Punjabi', text: 'Starting Ludo + Greedy party tonight at 9 PM!', likes: 42, roomId: 'room-102', roomTitle: 'Ludo + Greedy Party' },
-  { id: 'm2', author: 'Kabir', lang: 'Hindi', text: '1v1 PK Battle challenge open — come join my room!', likes: 89, roomId: 'room-103', roomTitle: 'PK Battle Arena (1v1)' },
-  { id: 'm3', author: 'Riya', lang: 'Telugu', text: 'Chill chai & poetry session live now.', likes: 31, roomId: 'room-104', roomTitle: 'Chill Chai & Poetry' },
+interface MomentPost {
+  id: string;
+  user: string;
+  text: string;
+  likes: number;
+  isVoice: boolean;
+}
+
+const POSTS: MomentPost[] = [
+  { id: "m1", user: "Aarav", text: "Late night karaoke with the crew!", likes: 42, isVoice: true },
+  { id: "m2", user: "Simran", text: "Chai at the lounge was perfect.", likes: 18, isVoice: false },
+  { id: "m3", user: "Kabir", text: "PK battle was insane and we all lost together.", likes: 57, isVoice: true },
+  { id: "m4", user: "Riya", text: "Poetry reading under the stars.", likes: 25, isVoice: false },
+  { id: "m5", user: "Omkar", text: "Comedy adda had everyone in tears.", likes: 33, isVoice: true },
 ];
 
 export default function MomentsScreen() {
-  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const [likedIds, setLikedIds] = useState<string[]>([]);
-
-  const toggleLike = (id: string) => {
-    setLikedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
-  };
-
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      <Text style={styles.header}>Moments Feed</Text>
-      {INITIAL_POSTS.map((post) => {
-        const liked = likedIds.includes(post.id);
-        return (
-          <View key={post.id} style={styles.card}>
-            <View style={styles.rowBetween}>
-              <Text style={styles.author}>{post.author} • {post.lang}</Text>
-              <TouchableOpacity
-                style={styles.joinPill}
-                onPress={() => navigation.navigate('VoiceRoom', { roomId: post.roomId, title: post.roomTitle })}
-              >
-                <Radio size={12} color={COLORS.textPrimary} />
-                <Text style={styles.joinText}>Join Room</Text>
-              </TouchableOpacity>
+    <View style={styles.container}>
+      <Text style={styles.header}>Moments</Text>
+      <ScrollView showsVerticalScrollIndicator={false} style={styles.list}>
+        {POSTS.map((p) => (
+          <View key={p.id} style={styles.card}>
+            <View style={styles.avatar}>
+              <Text style={styles.avatarText}>{p.user.charAt(0)}</Text>
             </View>
-            <Text style={styles.body}>{post.text}</Text>
-            <TouchableOpacity style={styles.likeBtn} onPress={() => toggleLike(post.id)}>
-              <Heart size={15} color={liked ? COLORS.accentMagenta : COLORS.textSecondary} />
-              <Text style={styles.likeText}>{post.likes + (liked ? 1 : 0)} Likes</Text>
-            </TouchableOpacity>
+            <View style={styles.cardBody}>
+              <View style={styles.userRow}>
+                <Text style={styles.userName}>{p.user}</Text>
+                {p.isVoice ? (
+                  <View style={styles.voiceTag}>
+                    <Mic size={12} color={COLORS.accentIndigo} />
+                  </View>
+                ) : null}
+              </View>
+              <Text style={styles.cardText}>{p.text}</Text>
+              <View style={styles.likeRow}>
+                <Heart size={14} color={COLORS.accentMagenta} />
+                <Text style={styles.likeText}>{p.likes}</Text>
+              </View>
+            </View>
           </View>
-        );
-      })}
-    </ScrollView>
+        ))}
+      </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: COLORS.bgPrimary },
-  content: { paddingTop: 52, paddingHorizontal: SPACING.lg, paddingBottom: 24, gap: 12 },
-  header: { color: COLORS.textPrimary, fontSize: 22, fontWeight: '700', marginBottom: 4 },
-  card: { backgroundColor: COLORS.bgCard, padding: SPACING.lg, borderRadius: RADIUS.md, borderWidth: 1, borderColor: COLORS.borderSubtle, gap: 10 },
-  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  author: { color: COLORS.accentIndigo, fontSize: 13.5, fontWeight: '700' },
-  joinPill: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: COLORS.accentMagenta, paddingHorizontal: 10, paddingVertical: 5, borderRadius: RADIUS.full },
-  joinText: { color: COLORS.textPrimary, fontSize: 11, fontWeight: '700' },
-  body: { color: COLORS.textPrimary, fontSize: 14, lineHeight: 20 },
-  likeBtn: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  likeText: { color: COLORS.textSecondary, fontSize: 12, fontWeight: '600' },
+  container: { flex: 1, backgroundColor: COLORS.bgPrimary, paddingTop: 52, paddingHorizontal: SPACING.lg },
+  header: { color: COLORS.textPrimary, fontSize: 22, fontWeight: "700", marginBottom: SPACING.md },
+  list: { flex: 1 },
+  card: { flexDirection: "row", gap: SPACING.md, backgroundColor: COLORS.bgCard, padding: SPACING.lg, borderRadius: RADIUS.md, borderWidth: 1, borderColor: COLORS.borderSubtle, marginBottom: SPACING.md },
+  avatar: { width: 44, height: 44, borderRadius: 22, backgroundColor: "rgba(99,102,241,0.2)", alignItems: "center", justifyContent: "center" },
+  avatarText: { color: COLORS.accentIndigo, fontWeight: "800", fontSize: 18 },
+  cardBody: { flex: 1 },
+  userRow: { flexDirection: "row", alignItems: "center", gap: SPACING.md },
+  userName: { color: COLORS.textPrimary, fontSize: 15, fontWeight: "700" },
+  voiceTag: { width: 24, height: 24, borderRadius: RADIUS.sm, backgroundColor: "rgba(16,185,129,0.15)", alignItems: "center", justifyContent: "center" },
+  cardText: { color: COLORS.textSecondary, fontSize: 13, marginTop: 4 },
+  likeRow: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 6 },
+  likeText: { color: COLORS.textSecondary, fontSize: 12, fontWeight: "600" },
 });

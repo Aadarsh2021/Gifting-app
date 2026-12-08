@@ -17,7 +17,7 @@ interface Props {
 }
 
 export default function GiftTrayModal({ visible, roomId, onClose, onGiftSent }: Props) {
-  const { user, updateBalances } = useAppStore();
+  const { user } = useAppStore();
   const [activeTab, setActiveTab] = useState<GiftTab>('Popular');
   const [combo, setCombo] = useState<number>(1);
   const [selectedGift, setSelectedGift] = useState<GiftDef>(GIFTS_CATALOG[0]);
@@ -36,7 +36,6 @@ export default function GiftTrayModal({ visible, roomId, onClose, onGiftSent }: 
         ? Math.floor(2 + Math.random() * (selectedGift.maxMultiplier - 1))
         : 1;
     const luckyBonus = multiplier > 1 ? Math.floor(totalCost * 0.25 * multiplier) : 0;
-    const hostPoints = Math.floor((totalCost * 75) / 100);
 
     getSocket().emit('gift:send', {
       idempotencyKey: `${user.id}-${Date.now()}`,
@@ -51,8 +50,6 @@ export default function GiftTrayModal({ visible, roomId, onClose, onGiftSent }: 
       multiplier,
     });
 
-    updateBalances(-totalCost + luckyBonus, hostPoints);
-    onGiftSent?.(selectedGift, combo, luckyBonus, multiplier);
     onClose();
   };
 

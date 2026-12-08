@@ -2,9 +2,9 @@ import React, { useState } from "react";
 import { NavigationContainer, useNavigation } from "@react-navigation/native";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { createNativeStackNavigator, NativeStackNavigationProp } from "@react-navigation/native-stack";
-import { Text, View, TouchableOpacity, StyleSheet } from "react-native";
+import { Text, View, TouchableOpacity } from "react-native";
 import { Compass, Flame, PlusCircle, MessageCircle, User } from "lucide-react-native";
-import { COLORS, RADIUS, SPACING } from "../theme/tokens";
+import { COLORS, RADIUS } from "../theme/tokens";
 import AuthScreen from "../screens/AuthScreen";
 import ExploreScreen from "../screens/ExploreScreen";
 import VoiceRoomScreen from "../screens/VoiceRoomScreen";
@@ -25,7 +25,7 @@ function PlaceholderScreen({ label }: { label: string }) {
   return (
     <View style={{ flex: 1, backgroundColor: COLORS.bgPrimary, alignItems: "center", justifyContent: "center" }}>
       <Text style={{ color: COLORS.textPrimary, fontSize: 16, fontWeight: "600" }}>{label}</Text>
-      <Text style={{ color: COLORS.textSecondary, marginTop: 6 }}>Direct messages &amp; private audio calls</Text>
+      <Text style={{ color: COLORS.textSecondary, marginTop: 6 }}>Ready for Stitch UI implementation</Text>
     </View>
   );
 }
@@ -34,13 +34,13 @@ function GoLiveLauncher() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const [modalVisible, setModalVisible] = useState(false);
   return (
-    <View style={{ flex: 1, backgroundColor: COLORS.bgPrimary, alignItems: "center", justifyContent: "center", gap: SPACING.md, padding: SPACING.xl }}>
+    <View style={{ flex: 1, backgroundColor: COLORS.bgPrimary, alignItems: "center", justifyContent: "center", gap: 16, padding: 24 }}>
       <Text style={{ color: COLORS.textPrimary, fontSize: 18, fontWeight: "700" }}>Go Live (+)</Text>
       <TouchableOpacity
-        style={styles.goBtn}
+        style={{ backgroundColor: COLORS.accentMagenta, paddingHorizontal: 28, paddingVertical: 12, borderRadius: RADIUS.md }}
         onPress={() => setModalVisible(true)}
       >
-        <Text style={styles.goText}>Create Room</Text>
+        <Text style={{ color: COLORS.textPrimary, fontWeight: "700", fontSize: 14 }}>Create Room</Text>
       </TouchableOpacity>
       <GoLiveModal
         visible={modalVisible}
@@ -50,11 +50,6 @@ function GoLiveLauncher() {
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  goBtn: { backgroundColor: COLORS.accentMagenta, paddingHorizontal: 24, paddingVertical: 12, borderRadius: RADIUS.md },
-  goText: { color: COLORS.textPrimary, fontWeight: "700", fontSize: 14 },
-});
 
 function MainTabs() {
   return (
@@ -71,11 +66,33 @@ function MainTabs() {
         tabBarInactiveTintColor: COLORS.textSecondary,
       }}
     >
-      <Tab.Screen name="Party" component={ExploreScreen} />
-      <Tab.Screen name="Moments" component={MomentsScreen} />
-      <Tab.Screen name="GoLive">{() => <GoLiveLauncher />}</Tab.Screen>
-      <Tab.Screen name="Chat">{() => <PlaceholderScreen label="Chat & 1v1 VoIP" />}</Tab.Screen>
-      <Tab.Screen name="Me" component={WalletScreen} />
+      <Tab.Screen
+        name="Party"
+        component={ExploreScreen}
+        options={{ tabBarIcon: ({ color, size }) => <Compass color={color} size={size} /> }}
+      />
+      <Tab.Screen
+        name="Moments"
+        component={MomentsScreen}
+        options={{ tabBarIcon: ({ color, size }) => <Flame color={color} size={size} /> }}
+      />
+      <Tab.Screen
+        name="GoLive"
+        options={{ tabBarIcon: ({ color, size }) => <PlusCircle color={color} size={size} /> }}
+      >
+        {() => <GoLiveLauncher />}
+      </Tab.Screen>
+      <Tab.Screen
+        name="Chat"
+        options={{ tabBarIcon: ({ color, size }) => <MessageCircle color={color} size={size} /> }}
+      >
+        {() => <PlaceholderScreen label="Chat & 1v1 VoIP" />}
+      </Tab.Screen>
+      <Tab.Screen
+        name="Me"
+        component={WalletScreen}
+        options={{ tabBarIcon: ({ color, size }) => <User color={color} size={size} /> }}
+      />
     </Tab.Navigator>
   );
 }
