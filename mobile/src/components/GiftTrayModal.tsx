@@ -13,7 +13,7 @@ interface Props {
   visible: boolean;
   roomId: string;
   onClose: () => void;
-  onGiftSent: (gift: GiftDef, combo: number, luckyBonus: number, multiplier: number) => void;
+  onGiftSent?: (gift: GiftDef, combo: number, luckyBonus: number, multiplier: number) => void;
 }
 
 export default function GiftTrayModal({ visible, roomId, onClose, onGiftSent }: Props) {
@@ -52,7 +52,7 @@ export default function GiftTrayModal({ visible, roomId, onClose, onGiftSent }: 
     });
 
     updateBalances(-totalCost + luckyBonus, hostPoints);
-    onGiftSent(selectedGift, combo, luckyBonus, multiplier);
+    onGiftSent?.(selectedGift, combo, luckyBonus, multiplier);
     onClose();
   };
 
