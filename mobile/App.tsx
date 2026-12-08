@@ -1,5 +1,5 @@
 import 'react-native-gesture-handler';
-import React from 'react';
+import React, { useState } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { registerRootComponent } from 'expo';
 import { StatusBar } from 'expo-status-bar';
@@ -7,6 +7,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { registerGlobals } from '@livekit/react-native';
 import RootNavigator from './src/navigation/RootNavigator';
+import BootSplash from './src/components/BootSplash';
 
 try {
   registerGlobals();
@@ -41,12 +42,15 @@ class AppErrorBoundary extends React.Component<
 }
 
 function App() {
+  const [showBoot, setShowBoot] = useState(true);
+
   return (
     <GestureHandlerRootView style={styles.root}>
       <SafeAreaProvider>
         <AppErrorBoundary>
           <StatusBar style="light" />
           <RootNavigator />
+          {showBoot ? <BootSplash onFinish={() => setShowBoot(false)} /> : null}
         </AppErrorBoundary>
       </SafeAreaProvider>
     </GestureHandlerRootView>
