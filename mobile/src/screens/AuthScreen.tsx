@@ -21,10 +21,9 @@ import {
   Sparkles,
 } from 'lucide-react-native';
 import { COLORS, RADIUS, SPACING } from '../theme/tokens';
-import { useAppStore } from '../store/useAppStore';
+import { useAppStore, UserProfile } from '../store/useAppStore';
 import { RootStackParamList } from '../navigation/RootNavigator';
 import { authenticateUnified, updateDisplayName } from '../services/api';
-import { UserProfile } from '../types';
 
 export default function AuthScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();

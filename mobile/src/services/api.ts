@@ -1,5 +1,5 @@
 import { ENV } from '../config/env';
-import { UserProfile } from '../types';
+import { UserProfile } from '../store/useAppStore';
 
 export async function fetchLiveKitToken(params: {
   roomId: string;
