@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import {
   View,
   Text,
+  TextInput,
   TouchableOpacity,
   ScrollView,
   StyleSheet,
@@ -9,39 +10,30 @@ import {
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import {
+  Settings,
   Coins,
-  IndianRupee,
-  Trash2,
-  Crown,
-  Heart,
+  Shield,
   ShieldCheck,
-  Eye,
-  Sparkles,
-  Users,
-  Gift,
+  ChevronRight,
+  Zap,
+  Crown,
+  Trash2,
 } from "lucide-react-native";
 import { COLORS, RADIUS, SPACING } from "../theme/tokens";
 import { useAppStore } from "../store/useAppStore";
-import ProgressBar from "../components/ProgressBar";
 import VipPerksModal from "../components/VipPerksModal";
-
-const GIFT_WALL = [
-  { id: "gw-1", emoji: "🌹", name: "Rose", count: 148 },
-  { id: "gw-2", emoji: "👑", name: "Crown", count: 24 },
-  { id: "gw-3", emoji: "🏎️", name: "Sports Car", count: 6 },
-  { id: "gw-4", emoji: "🏰", name: "Castle", count: 2 },
-];
 
 export default function WalletScreen() {
   const { user } = useAppStore();
   const [vipVisible, setVipVisible] = useState(false);
+  const [upiId, setUpiId] = useState("aarav.mehta@okicici");
 
-  const inrValue = user ? ((user.points / 10000) * 80).toFixed(0) : "0";
-  const wealthLv = user?.wealthLevel ?? 4;
-  const charmLv = user?.charmLevel ?? 3;
-  const wealthPct = Math.min(100, wealthLv * 18);
-  const charmPct = Math.min(100, charmLv * 22);
-  const displayName = user?.name || "Aarav_Host";
+  const inrValue = user ? ((user.points / 10000) * 80).toFixed(2) : "0.00";
+  const wealthLv = user?.wealthLevel ?? 18;
+  const charmLv = user?.charmLevel ?? 14;
+  const wealthPct = Math.min(100, Math.max(74, wealthLv * 4));
+  const charmPct = Math.min(100, Math.max(62, charmLv * 4));
+  const displayName = user?.name || "Aarav Mehta";
   const displayId = user?.isVanityId ? "7777" : String(user?.uid ?? 7777);
 
   const deleteAccount = () => {
@@ -61,11 +53,22 @@ export default function WalletScreen() {
       contentContainerStyle={styles.content}
       showsVerticalScrollIndicator={false}
     >
-      {/* Profile Hero Card */}
-      <View style={styles.heroCard}>
-        <View style={styles.profileTop}>
+      {/* Top Header */}
+      <View style={styles.topHeader}>
+        <Text style={styles.headerTitle}>Profile &amp; Wallet</Text>
+        <TouchableOpacity
+          style={styles.iconBtn}
+          onPress={() => setVipVisible(true)}
+        >
+          <Settings size={18} color={COLORS.textPrimary} />
+        </TouchableOpacity>
+      </View>
+
+      {/* User Profile Block with Gold VIP Frame & Vanity VIP ID */}
+      <View style={styles.profileSection}>
+        <View style={styles.avatarWrap}>
           <LinearGradient
-            colors={[COLORS.gold, COLORS.accentMagenta]}
+            colors={[COLORS.gold, COLORS.goldSoft, COLORS.gold]}
             style={styles.avatarRing}
           >
             <View style={styles.avatarInner}>
@@ -74,148 +77,93 @@ export default function WalletScreen() {
               </Text>
             </View>
           </LinearGradient>
+          <View style={styles.vipOverlapBadge}>
+            <Text style={styles.vipOverlapText}>VIP 4</Text>
+          </View>
+        </View>
 
-          <View style={styles.profileMeta}>
-            <View style={styles.nameRow}>
-              <Text style={styles.name}>{displayName}</Text>
-              <View style={styles.vipPill}>
-                <Crown size={11} color="#2A1700" />
-                <Text style={styles.vipPillText}>VIP {wealthLv}</Text>
-              </View>
+        <View style={styles.profileMeta}>
+          <Text style={styles.profileName}>{displayName}</Text>
+          <View style={styles.profileSubRow}>
+            <View style={styles.idPill}>
+              <Text style={styles.idPillText}>ID: {displayId}</Text>
             </View>
-
-            <View style={styles.badgeRow}>
-              <View style={styles.idChip}>
-                <Text style={styles.idChipText}>ID: {displayId}</Text>
-              </View>
-              <View style={styles.cpBadge}>
-                <Heart size={10} color="#FFFFFF" />
-                <Text style={styles.cpText}>CP Lv.3</Text>
-              </View>
-              <Text style={styles.vipDaysText}>
-                {user?.vipDaysLeft ?? 30}d VIP left
-              </Text>
-            </View>
-          </View>
-        </View>
-
-        {/* Social Stats */}
-        <View style={styles.statsRow}>
-          <View style={styles.statBox}>
-            <Text style={styles.statVal}>1.8K</Text>
-            <Text style={styles.statLbl}>Followers</Text>
-          </View>
-          <View style={styles.statDivider} />
-          <View style={styles.statBox}>
-            <Text style={styles.statVal}>245</Text>
-            <Text style={styles.statLbl}>Following</Text>
-          </View>
-          <View style={styles.statDivider} />
-          <View style={styles.statBox}>
-            <Text style={styles.statVal}>64</Text>
-            <Text style={styles.statLbl}>Friends</Text>
+            <Text style={styles.locationText}>Mumbai, IN</Text>
           </View>
         </View>
       </View>
 
-      {/* Dual Wealth & Charm XP */}
-      <View style={styles.card}>
-        <View style={styles.cardTitleRow}>
-          <Text style={styles.cardTitle}>Wealth &amp; Charm XP</Text>
-          <Text style={styles.xpHint}>Level up for Entry Vehicles</Text>
-        </View>
-
-        <View style={styles.xpRow}>
-          <Text style={styles.xpLabel}>Wealth Lv.{wealthLv}</Text>
-          <Text style={[styles.xpPct, { color: COLORS.gold }]}>{wealthPct}%</Text>
-        </View>
-        <ProgressBar value={wealthPct} />
-
-        <View style={[styles.xpRow, { marginTop: 12 }]}>
-          <Text style={styles.xpLabel}>Charm Lv.{charmLv}</Text>
-          <Text style={[styles.xpPct, { color: COLORS.accentMagenta }]}>
-            {charmPct}%
-          </Text>
-        </View>
-        <ProgressBar value={charmPct} />
-      </View>
-
-      {/* Quick Action Cards: Visitor History & Nobility Store */}
-      <View style={styles.twoColRow}>
-        <TouchableOpacity
-          activeOpacity={0.85}
-          style={styles.miniActionCard}
-          onPress={() => setVipVisible(true)}
-        >
-          <View style={[styles.miniIconBox, { backgroundColor: "rgba(99, 102, 241, 0.16)" }]}>
-            <Eye size={16} color={COLORS.accentIndigoGlow} />
+      {/* 2-Column Wealth & Charm Level Progress Bars */}
+      <View style={styles.xpGridCard}>
+        <View style={styles.xpCol}>
+          <View style={styles.xpHeaderRow}>
+            <Text style={[styles.xpLabel, { color: COLORS.gold }]}>
+              Wealth Lv.{wealthLv}
+            </Text>
+            <Text style={styles.xpPct}>{wealthPct}%</Text>
           </View>
-          <Text style={styles.miniTitle}>Visitor History</Text>
-          <Text style={styles.miniSub}>18 recent visitors</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          activeOpacity={0.85}
-          style={[styles.miniActionCard, { borderColor: "rgba(245, 158, 11, 0.45)" }]}
-          onPress={() => setVipVisible(true)}
-        >
-          <View style={[styles.miniIconBox, { backgroundColor: "rgba(245, 158, 11, 0.16)" }]}>
-            <Sparkles size={16} color={COLORS.gold} />
+          <View style={styles.track}>
+            <View
+              style={[
+                styles.fill,
+                { width: `${wealthPct}%`, backgroundColor: COLORS.gold },
+              ]}
+            />
           </View>
-          <Text style={styles.miniTitle}>Nobility Store</Text>
-          <Text style={[styles.miniSub, { color: COLORS.gold }]}>30-Day VIP Perks</Text>
-        </TouchableOpacity>
-      </View>
-
-      {/* 4-Column Gift Wall */}
-      <View style={styles.card}>
-        <View style={styles.cardTitleRow}>
-          <View style={styles.rowGap}>
-            <Gift size={15} color={COLORS.accentMagenta} />
-            <Text style={styles.cardTitle}>Gift Wall</Text>
-          </View>
-          <Text style={styles.xpHint}>Total Received: 180</Text>
         </View>
-        <View style={styles.giftWallGrid}>
-          {GIFT_WALL.map((item) => (
-            <View key={item.id} style={styles.giftWallCell}>
-              <Text style={styles.giftEmoji}>{item.emoji}</Text>
-              <Text style={styles.giftName} numberOfLines={1}>
-                {item.name}
-              </Text>
-              <Text style={styles.giftCount}>x{item.count}</Text>
-            </View>
-          ))}
+
+        <View style={styles.xpCol}>
+          <View style={styles.xpHeaderRow}>
+            <Text style={[styles.xpLabel, { color: COLORS.accentMagenta }]}>
+              Charm Lv.{charmLv}
+            </Text>
+            <Text style={styles.xpPct}>{charmPct}%</Text>
+          </View>
+          <View style={styles.track}>
+            <View
+              style={[
+                styles.fill,
+                { width: `${charmPct}%`, backgroundColor: COLORS.accentMagenta },
+              ]}
+            />
+          </View>
         </View>
       </View>
 
-      {/* Family Card */}
-      <View style={styles.familyCard}>
-        <View style={styles.rowGap}>
-          <View style={styles.familyIcon}>
-            <Users size={16} color={COLORS.gold} />
-          </View>
+      {/* Family Guild Card */}
+      <TouchableOpacity
+        activeOpacity={0.85}
+        style={styles.familyCard}
+        onPress={() => setVipVisible(true)}
+      >
+        <View style={styles.familyLeft}>
+          <LinearGradient
+            colors={[COLORS.accentIndigoGlow, COLORS.accentMagenta]}
+            style={styles.familyBadge}
+          >
+            <Shield size={20} color="#FFFFFF" />
+          </LinearGradient>
           <View>
             <Text style={styles.familyTitle}>Family: Royal Royals</Text>
-            <Text style={styles.familySub}>Rank #4 Weekly Guild • 42 Members</Text>
+            <Text style={styles.familySub}>Rank #3 • 42 Members</Text>
           </View>
         </View>
-        <View style={styles.familyRankPill}>
-          <Text style={styles.familyRankText}>TOP 5</Text>
-        </View>
-      </View>
+        <ChevronRight size={20} color={COLORS.textSecondary} />
+      </TouchableOpacity>
 
-      {/* Coins Balance & UPI Recharge */}
-      <View style={styles.card}>
-        <Text style={styles.label}>Coins Balance</Text>
-        <View style={styles.valueRow}>
-          <Coins size={20} color={COLORS.gold} />
-          <Text style={styles.value}>
-            {(user?.coins ?? 5000).toLocaleString()} Coins
-          </Text>
+      {/* Coins Balance Card */}
+      <View style={styles.coinsCard}>
+        <View>
+          <Text style={styles.coinsLabel}>Coins Balance</Text>
+          <View style={styles.coinsRow}>
+            <Coins size={22} color={COLORS.gold} />
+            <Text style={styles.coinsValue}>
+              {(user?.coins ?? 14850).toLocaleString()}
+            </Text>
+          </View>
         </View>
         <TouchableOpacity
-          activeOpacity={0.9}
+          style={styles.rechargeBtn}
           onPress={() =>
             Alert.alert(
               "Web UPI Top-Up",
@@ -223,50 +171,76 @@ export default function WalletScreen() {
             )
           }
         >
-          <LinearGradient
-            colors={[COLORS.accentIndigo, COLORS.accentMagenta]}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 0 }}
-            style={styles.upiBtn}
-          >
-            <Text style={styles.btnText}>+ Recharge via UPI (10% Bonus)</Text>
-          </LinearGradient>
+          <Text style={styles.rechargeText}>+ Recharge</Text>
         </TouchableOpacity>
       </View>
 
-      {/* Host Earnings (75% Split) */}
-      <View style={styles.card}>
-        <View style={styles.cardTitleRow}>
-          <Text style={styles.label}>Host Earnings (75% Fair Split)</Text>
+      {/* Host Earnings (75% Split) Card with Instant UPI Withdraw CTA */}
+      <View style={styles.earningsCard}>
+        <View style={styles.earningsHeader}>
+          <Text style={styles.earningsTitle}>Host Earnings (75% Split)</Text>
           <View style={styles.kycBadge}>
-            <ShieldCheck size={11} color={COLORS.emerald} />
+            <ShieldCheck size={13} color={COLORS.emerald} />
             <Text style={styles.kycText}>Face KYC Verified</Text>
           </View>
         </View>
-        <View style={styles.valueRow}>
-          <IndianRupee size={20} color={COLORS.emerald} />
-          <Text style={styles.value}>
-            {(user?.points ?? 12500).toLocaleString()} Points (~₹{inrValue})
-          </Text>
+
+        <View style={styles.amountRow}>
+          <Text style={styles.amountValue}>₹{inrValue}</Text>
+          <Text style={styles.rateNote}>10,000 pts = ₹80</Text>
         </View>
+
+        <View style={styles.upiInputBox}>
+          <Text style={styles.upiPrefix}>UPI:</Text>
+          <TextInput
+            value={upiId}
+            onChangeText={setUpiId}
+            placeholder="yourname@okicici"
+            placeholderTextColor={COLORS.textSecondary}
+            autoCapitalize="none"
+            style={styles.upiInput}
+          />
+        </View>
+
         <TouchableOpacity
-          style={[styles.upiBtn, { backgroundColor: COLORS.emerald }]}
+          activeOpacity={0.9}
+          style={styles.withdrawBtn}
           onPress={() =>
             Alert.alert(
               "Instant UPI Payout",
-              "Minimum ₹100 • Instant UPI transfer queued!"
+              `Minimum ₹100 • Transfer queued to ${upiId || "your UPI ID"}!`
             )
           }
         >
-          <Text style={styles.btnText}>Instant UPI Withdraw (Min ₹100)</Text>
+          <Zap size={17} color={COLORS.bgPrimary} />
+          <Text style={styles.withdrawText}>
+            Instant UPI Withdraw (Min ₹100)
+          </Text>
         </TouchableOpacity>
+
+        <View style={styles.payoutFooter}>
+          <Text style={styles.payoutNote}>Last Payout: ₹1,200 (IMPS 18s)</Text>
+          <Text style={styles.payoutSettled}>Settled</Text>
+        </View>
       </View>
 
-      {/* DPDP Delete Account */}
-      <TouchableOpacity style={styles.deleteBtn} onPress={deleteAccount}>
-        <Trash2 size={14} color={COLORS.danger} />
-        <Text style={styles.deleteText}>Delete Account (DPDP)</Text>
-      </TouchableOpacity>
+      {/* VIP Perks & DPDP Account Actions */}
+      <View style={styles.footerActions}>
+        <TouchableOpacity
+          style={styles.vipPerksBtn}
+          onPress={() => setVipVisible(true)}
+        >
+          <Crown size={15} color={COLORS.gold} />
+          <Text style={styles.vipPerksText}>
+            30-Day VIP Perks ({user?.vipDaysLeft ?? 30}d Left)
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity style={styles.deleteBtn} onPress={deleteAccount}>
+          <Trash2 size={14} color={COLORS.danger} />
+          <Text style={styles.deleteText}>Delete Account (DPDP)</Text>
+        </TouchableOpacity>
+      </View>
 
       <VipPerksModal visible={vipVisible} onClose={() => setVipVisible(false)} />
     </ScrollView>
@@ -276,23 +250,47 @@ export default function WalletScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bgPrimary },
   content: {
-    paddingTop: 52,
+    paddingTop: 48,
     paddingBottom: 36,
     paddingHorizontal: SPACING.lg,
-    gap: 12,
+    gap: 14,
   },
-  heroCard: {
+  topHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  headerTitle: {
+    color: COLORS.textPrimary,
+    fontSize: 20,
+    fontWeight: "700",
+  },
+  iconBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     backgroundColor: COLORS.bgCard,
-    padding: SPACING.lg,
-    borderRadius: RADIUS.lg,
     borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
+    borderColor: "rgba(255,255,255,0.1)",
+    alignItems: "center",
+    justifyContent: "center",
   },
-  profileTop: { flexDirection: "row", alignItems: "center", gap: 14 },
+  profileSection: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+    paddingTop: 4,
+  },
+  avatarWrap: {
+    width: 78,
+    height: 78,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   avatarRing: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
+    width: 74,
+    height: 74,
+    borderRadius: 37,
     padding: 3,
     alignItems: "center",
     justifyContent: "center",
@@ -300,185 +298,185 @@ const styles = StyleSheet.create({
   avatarInner: {
     width: "100%",
     height: "100%",
-    borderRadius: 30,
-    backgroundColor: COLORS.bgPrimary,
+    borderRadius: 34,
+    backgroundColor: COLORS.bgCard,
+    borderWidth: 2,
+    borderColor: COLORS.bgPrimary,
     alignItems: "center",
     justifyContent: "center",
   },
-  avatarText: { color: COLORS.textPrimary, fontSize: 20, fontWeight: "800" },
-  profileMeta: { flex: 1 },
-  nameRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  name: { color: COLORS.textPrimary, fontSize: 19, fontWeight: "800" },
-  vipPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
+  avatarText: { color: COLORS.textPrimary, fontSize: 22, fontWeight: "800" },
+  vipOverlapBadge: {
+    position: "absolute",
+    bottom: -2,
     backgroundColor: COLORS.gold,
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: RADIUS.full,
   },
-  vipPillText: { color: "#2A1700", fontSize: 10, fontWeight: "800" },
-  badgeRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    marginTop: 6,
-  },
-  idChip: {
-    backgroundColor: COLORS.bgPrimary,
-    borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
+  vipOverlapText: { color: "#2A1700", fontSize: 10, fontWeight: "800" },
+  profileMeta: { flex: 1, gap: 6 },
+  profileName: { color: COLORS.textPrimary, fontSize: 20, fontWeight: "700" },
+  profileSubRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  idPill: {
+    backgroundColor: COLORS.gold,
     paddingHorizontal: 8,
-    paddingVertical: 2,
+    paddingVertical: 3,
     borderRadius: RADIUS.full,
   },
-  idChipText: { color: COLORS.goldSoft, fontSize: 11, fontWeight: "700" },
-  cpBadge: {
+  idPillText: { color: "#2A1700", fontSize: 11, fontWeight: "800" },
+  locationText: { color: COLORS.textSecondary, fontSize: 12 },
+  xpGridCard: {
     flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    backgroundColor: COLORS.accentMagenta,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: RADIUS.full,
-  },
-  cpText: { color: "#FFFFFF", fontSize: 10, fontWeight: "800" },
-  vipDaysText: { color: COLORS.textSecondary, fontSize: 11 },
-  statsRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginTop: 16,
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: "rgba(67, 70, 82, 0.5)",
-  },
-  statBox: { flex: 1, alignItems: "center" },
-  statVal: { color: COLORS.textPrimary, fontSize: 16, fontWeight: "800" },
-  statLbl: { color: COLORS.textSecondary, fontSize: 11, marginTop: 2 },
-  statDivider: { width: 1, height: 24, backgroundColor: COLORS.borderSubtle },
-  card: {
+    gap: 12,
     backgroundColor: COLORS.bgCard,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.1)",
     padding: SPACING.lg,
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
   },
-  cardTitleRow: {
+  xpCol: { flex: 1, gap: 6 },
+  xpHeaderRow: {
     flexDirection: "row",
+    alignItems: "center",
     justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 10,
   },
-  cardTitle: { color: COLORS.textPrimary, fontSize: 14, fontWeight: "700" },
-  xpHint: { color: COLORS.textSecondary, fontSize: 11 },
-  xpRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    marginBottom: 6,
+  xpLabel: { fontSize: 11, fontWeight: "700" },
+  xpPct: { color: COLORS.textSecondary, fontSize: 11, fontWeight: "600" },
+  track: {
+    height: 8,
+    borderRadius: RADIUS.full,
+    backgroundColor: "#2C303B",
+    overflow: "hidden",
   },
-  xpLabel: { color: COLORS.textPrimary, fontSize: 12, fontWeight: "600" },
-  xpPct: { fontSize: 12, fontWeight: "800" },
-  twoColRow: { flexDirection: "row", gap: 10 },
-  miniActionCard: {
-    flex: 1,
-    backgroundColor: COLORS.bgCard,
-    padding: 12,
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
-  },
-  miniIconBox: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: 8,
-  },
-  miniTitle: { color: COLORS.textPrimary, fontSize: 13, fontWeight: "700" },
-  miniSub: { color: COLORS.textSecondary, fontSize: 11, marginTop: 2 },
-  rowGap: { flexDirection: "row", alignItems: "center", gap: 6 },
-  giftWallGrid: { flexDirection: "row", gap: 8 },
-  giftWallCell: {
-    flex: 1,
-    backgroundColor: COLORS.bgPrimary,
-    borderRadius: RADIUS.sm,
-    borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
-    paddingVertical: 10,
-    alignItems: "center",
-  },
-  giftEmoji: { fontSize: 22 },
-  giftName: {
-    color: COLORS.textPrimary,
-    fontSize: 10,
-    fontWeight: "600",
-    marginTop: 4,
-  },
-  giftCount: { color: COLORS.gold, fontSize: 10, fontWeight: "800", marginTop: 2 },
+  fill: { height: "100%", borderRadius: RADIUS.full },
   familyCard: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     backgroundColor: COLORS.bgCard,
-    padding: 14,
     borderRadius: RADIUS.md,
     borderWidth: 1,
-    borderColor: "rgba(245, 158, 11, 0.35)",
+    borderColor: "rgba(99, 102, 241, 0.35)",
+    padding: SPACING.lg,
   },
-  familyIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: "rgba(245, 158, 11, 0.14)",
+  familyLeft: { flexDirection: "row", alignItems: "center", gap: 12 },
+  familyBadge: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
   },
-  familyTitle: { color: COLORS.textPrimary, fontSize: 13, fontWeight: "700" },
-  familySub: { color: COLORS.textSecondary, fontSize: 11, marginTop: 1 },
-  familyRankPill: {
-    backgroundColor: "rgba(245, 158, 11, 0.18)",
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+  familyTitle: { color: COLORS.textPrimary, fontSize: 15, fontWeight: "700" },
+  familySub: { color: COLORS.textSecondary, fontSize: 12, marginTop: 2 },
+  coinsCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: COLORS.bgCard,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: "rgba(245, 158, 11, 0.3)",
+    padding: SPACING.lg,
+  },
+  coinsLabel: { color: COLORS.textSecondary, fontSize: 12, fontWeight: "600" },
+  coinsRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 4 },
+  coinsValue: { color: COLORS.gold, fontSize: 24, fontWeight: "800" },
+  rechargeBtn: {
+    backgroundColor: COLORS.accentIndigo,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
     borderRadius: RADIUS.full,
   },
-  familyRankText: { color: COLORS.gold, fontSize: 10, fontWeight: "800" },
-  label: { color: COLORS.textSecondary, fontSize: 12, fontWeight: "600" },
-  valueRow: {
+  rechargeText: { color: "#FFFFFF", fontSize: 12, fontWeight: "700" },
+  earningsCard: {
+    backgroundColor: COLORS.bgCard,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: "rgba(16, 185, 129, 0.35)",
+    padding: SPACING.lg,
+    gap: 12,
+  },
+  earningsHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  earningsTitle: { color: COLORS.textPrimary, fontSize: 15, fontWeight: "700" },
+  kycBadge: { flexDirection: "row", alignItems: "center", gap: 4 },
+  kycText: { color: COLORS.emerald, fontSize: 11, fontWeight: "700" },
+  amountRow: {
+    flexDirection: "row",
+    alignItems: "baseline",
+    justifyContent: "space-between",
+  },
+  amountValue: { color: COLORS.textPrimary, fontSize: 28, fontWeight: "800" },
+  rateNote: { color: COLORS.textSecondary, fontSize: 12 },
+  upiInputBox: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    marginTop: 6,
-    marginBottom: 12,
-  },
-  value: { color: COLORS.textPrimary, fontSize: 20, fontWeight: "800" },
-  upiBtn: {
-    paddingVertical: 13,
+    backgroundColor: COLORS.bgPrimary,
     borderRadius: RADIUS.sm,
-    alignItems: "center",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.1)",
+    paddingHorizontal: 12,
+    paddingVertical: 10,
   },
-  btnText: { color: "#FFFFFF", fontSize: 14, fontWeight: "800" },
-  kycBadge: {
+  upiPrefix: { color: COLORS.textSecondary, fontSize: 12, fontWeight: "700" },
+  upiInput: {
+    flex: 1,
+    color: COLORS.textPrimary,
+    fontSize: 13,
+    fontWeight: "600",
+    padding: 0,
+  },
+  withdrawBtn: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 4,
-    backgroundColor: "rgba(16, 185, 129, 0.14)",
-    paddingHorizontal: 8,
-    paddingVertical: 3,
+    justifyContent: "center",
+    gap: 8,
+    backgroundColor: COLORS.emerald,
+    paddingVertical: 13,
     borderRadius: RADIUS.full,
   },
-  kycText: { color: COLORS.emerald, fontSize: 10, fontWeight: "700" },
-  deleteBtn: {
+  withdrawText: { color: COLORS.bgPrimary, fontSize: 14, fontWeight: "800" },
+  payoutFooter: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: "rgba(255,255,255,0.1)",
+  },
+  payoutNote: { color: COLORS.textSecondary, fontSize: 12 },
+  payoutSettled: { color: COLORS.emerald, fontSize: 12, fontWeight: "700" },
+  footerActions: { flexDirection: "row", gap: 10 },
+  vipPerksBtn: {
+    flex: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
-    paddingVertical: 12,
+    backgroundColor: COLORS.bgCard,
+    borderWidth: 1,
+    borderColor: "rgba(245, 158, 11, 0.35)",
     borderRadius: RADIUS.md,
+    paddingVertical: 12,
+  },
+  vipPerksText: { color: COLORS.gold, fontSize: 12, fontWeight: "700" },
+  deleteBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    backgroundColor: "rgba(186, 26, 26, 0.1)",
     borderWidth: 1,
     borderColor: "rgba(186, 26, 26, 0.4)",
-    backgroundColor: "rgba(186, 26, 26, 0.08)",
+    borderRadius: RADIUS.md,
+    paddingVertical: 12,
   },
-  deleteText: { color: COLORS.danger, fontSize: 13, fontWeight: "700" },
+  deleteText: { color: COLORS.danger, fontSize: 12, fontWeight: "700" },
 });
