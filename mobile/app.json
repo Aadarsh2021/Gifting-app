@@ -21,7 +21,8 @@
       ]
     },
     "plugins": [
-      "@livekit/react-native-expo-plugin"
+      "@livekit/react-native-expo-plugin",
+      "expo-asset"
     ],
     "extra": {
       "eas": {
