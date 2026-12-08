@@ -11,6 +11,7 @@ export interface UserProfile {
   charmLevel: number;
   vipDaysLeft: number;
   isVanityId: boolean;
+  kycStatus?: string;
 }
 
 interface AppState {
@@ -33,6 +34,7 @@ export const useAppStore = create<AppState>((set) => ({
     charmLevel: 5,
     vipDaysLeft: 30,
     isVanityId: true,
+    kycStatus: 'pending',
   },
   activeLanguage: 'All',
   setActiveLanguage: (lang) => set({ activeLanguage: lang }),
