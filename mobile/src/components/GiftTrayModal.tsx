@@ -4,6 +4,7 @@ import { COLORS, RADIUS, SPACING } from '../theme/tokens';
 import { GIFTS_CATALOG } from '../data/catalog';
 import { GiftDef, GiftTab } from '../types';
 import { useAppStore } from '../store/useAppStore';
+import { getSocket } from '../services/socket';
 
 const TABS: GiftTab[] = ['Popular', 'Lucky 2x-50x', 'Luxury', 'VIP'];
 const COMBOS = [1, 10, 99];
@@ -15,7 +16,7 @@ interface Props {
   onGiftSent: (gift: GiftDef, combo: number, luckyBonus: number, multiplier: number) => void;
 }
 
-export default function GiftTrayModal({ visible, onClose, onGiftSent }: Props) {
+export default function GiftTrayModal({ visible, roomId, onClose, onGiftSent }: Props) {
   const { user, updateBalances } = useAppStore();
   const [activeTab, setActiveTab] = useState<GiftTab>('Popular');
   const [combo, setCombo] = useState<number>(1);
@@ -36,6 +37,19 @@ export default function GiftTrayModal({ visible, onClose, onGiftSent }: Props) {
         : 1;
     const luckyBonus = multiplier > 1 ? Math.floor(totalCost * 0.25 * multiplier) : 0;
     const hostPoints = Math.floor((totalCost * 75) / 100);
+
+    getSocket().emit('gift:send', {
+      idempotencyKey: `${user.id}-${Date.now()}`,
+      senderId: user.id,
+      senderName: user.name,
+      receiverId: 'room-host',
+      roomId,
+      giftId: selectedGift.id,
+      giftName: `${selectedGift.name} x${combo}`,
+      coins: totalCost,
+      luckyBonus,
+      multiplier,
+    });
 
     updateBalances(-totalCost + luckyBonus, hostPoints);
     onGiftSent(selectedGift, combo, luckyBonus, multiplier);

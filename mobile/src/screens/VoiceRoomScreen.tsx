@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, TouchableOpacity, TextInput, ScrollView, StyleSheet, Alert } from 'react-native';
 import { RouteProp, useNavigation, useRoute } from '@react-navigation/native';
+import { LiveKitRoom } from '@livekit/react-native';
+import { Mic, MicOff, Swords, Gamepad2, Gift, Send, X } from 'lucide-react-native';
 import { COLORS, RADIUS, SPACING } from '../theme/tokens';
 import { RootStackParamList } from '../navigation/RootNavigator';
 import { useAppStore } from '../store/useAppStore';
@@ -9,17 +11,25 @@ import { usePKStore } from '../store/usePKStore';
 import { PROFANITY_BLOCKLIST } from '../data/catalog';
 import { ChatMessage, GiftDef, SeatInfo } from '../types';
 import GiftTrayModal from '../components/GiftTrayModal';
+import GiftAnimationOverlay from '../components/GiftAnimationOverlay';
+import GreedyGameModal from '../components/GreedyGameModal';
+import PenaltyWheelModal, { PKWinner } from '../components/PenaltyWheelModal';
 import { getSocket } from '../services/socket';
+import { fetchLiveKitToken } from '../services/api';
+import { ENV } from '../config/env';
 
 export default function VoiceRoomScreen() {
   const navigation = useNavigation();
   const route = useRoute<RouteProp<RootStackParamList, 'VoiceRoom'>>();
-  const { user } = useAppStore();
-  const { activeFullGift, comboBanner, marqueeText, enqueueGift, finishActiveGift } = useGiftStore();
-  const { status: pkStatus, redScore, blueScore, secondsLeft, startLocalPK, resetPK } = usePKStore();
+  const { user, updateBalances } = useAppStore();
+  const { enqueueGift } = useGiftStore();
+  const { status: pkStatus, redScore, blueScore, secondsLeft, is2xBuff, startLocalPK, syncPK, resetPK } = usePKStore();
 
   const [micMuted, setMicMuted] = useState(true);
+  const [lkToken, setLkToken] = useState<string | undefined>(undefined);
   const [giftModalVisible, setGiftModalVisible] = useState(false);
+  const [gameModalVisible, setGameModalVisible] = useState(false);
+  const [penaltyWinner, setPenaltyWinner] = useState<PKWinner | null>(null);
   const [chatInput, setChatInput] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>([
     { id: 'sys-1', user: 'System', text: 'Welcome! AI Noise Cancellation & 3-Strike Safety active.', kind: 'system' },
@@ -36,15 +46,92 @@ export default function VoiceRoomScreen() {
   );
 
   useEffect(() => {
+    let active = true;
+    fetchLiveKitToken({
+      roomId: route.params.roomId,
+      userId: user?.id ?? 'guest',
+      userName: user?.name ?? 'Guest',
+      canPublish: true,
+    })
+      .then((token) => {
+        if (active) setLkToken(token);
+      })
+      .catch(() => {
+        // Offline/local UI fallback when LiveKit server is not running
+      });
+
     const socket = getSocket();
     socket.connect();
     socket.emit('room:join', { roomId: route.params.roomId });
 
+    const onChat = (payload: { user: string; text: string }) => {
+      setMessages((prev) => [
+        ...prev.slice(-30),
+        { id: `sock-${Date.now()}`, user: payload.user, text: payload.text, kind: 'chat' },
+      ]);
+    };
+
+    const onGiftReceived = (payload: {
+      giftId: number;
+      giftName?: string;
+      senderId: string;
+      senderName?: string;
+      coins: number;
+      multiplier?: number;
+      ledger?: { host_points?: number; lucky_bonus?: number };
+    }) => {
+      if (payload.senderId === user?.id) return;
+      const hostPoints = payload.ledger?.host_points ?? Math.floor((payload.coins * 75) / 100);
+      const luckyBonus = payload.ledger?.lucky_bonus ?? 0;
+      enqueueGift({
+        id: `rx-${Date.now()}`,
+        giftId: payload.giftId,
+        name: payload.giftName ?? 'Gift',
+        coinsSpent: payload.coins,
+        hostPoints,
+        luckyBonus,
+        multiplier: payload.multiplier ?? 1,
+        senderName: payload.senderName ?? 'Guest',
+        roomId: route.params.roomId,
+      });
+      updateBalances(0, hostPoints);
+    };
+
+    const onPKUpdate = (payload: {
+      redScore: number;
+      blueScore: number;
+      secondsLeft: number;
+      is2xBuff: boolean;
+    }) => {
+      syncPK({
+        status: 'running',
+        redScore: payload.redScore,
+        blueScore: payload.blueScore,
+        secondsLeft: payload.secondsLeft,
+        is2xBuff: payload.is2xBuff,
+      });
+    };
+
+    const onPKEnded = (payload: { winner: PKWinner }) => {
+      syncPK({ status: 'finished', winner: payload.winner });
+      setPenaltyWinner(payload.winner);
+    };
+
+    socket.on('chat:message', onChat);
+    socket.on('gift:received', onGiftReceived);
+    socket.on('pk:update', onPKUpdate);
+    socket.on('pk:ended', onPKEnded);
+
     return () => {
+      active = false;
+      socket.off('chat:message', onChat);
+      socket.off('gift:received', onGiftReceived);
+      socket.off('pk:update', onPKUpdate);
+      socket.off('pk:ended', onPKEnded);
       socket.disconnect();
       resetPK();
     };
-  }, [route.params.roomId, resetPK]);
+  }, [route.params.roomId, user?.id, user?.name, enqueueGift, syncPK, resetPK, updateBalances]);
 
   const toggleSeatLock = (seatNo: number) => {
     setSeats((prev) =>
@@ -60,9 +147,11 @@ export default function VoiceRoomScreen() {
       Alert.alert('3-Strike Warning', 'Please keep room chat respectful. Warning 1/3.');
       return;
     }
+    const msg = { roomId: route.params.roomId, user: user?.name ?? 'Guest', text: trimmed };
+    getSocket().emit('chat:message', msg);
     setMessages((prev) => [
       ...prev.slice(-30),
-      { id: String(Date.now()), user: user?.name ?? 'Guest', text: trimmed, kind: 'chat' },
+      { id: String(Date.now()), user: msg.user, text: msg.text, kind: 'chat' },
     ]);
     setChatInput('');
   };
@@ -81,6 +170,9 @@ export default function VoiceRoomScreen() {
       senderName: user?.name ?? 'Guest',
       roomId: route.params.roomId,
     });
+    if (pkStatus === 'running') {
+      getSocket().emit('pk:score', { roomId: route.params.roomId, side: 'red', delta: totalCost });
+    }
     setMessages((prev) => [
       ...prev.slice(-30),
       {
@@ -92,31 +184,46 @@ export default function VoiceRoomScreen() {
     ]);
   };
 
+  const togglePK = () => {
+    if (pkStatus === 'running') {
+      resetPK();
+    } else {
+      startLocalPK();
+      getSocket().emit('pk:start', { roomId: route.params.roomId });
+    }
+  };
+
   const totalPK = Math.max(1, redScore + blueScore);
   const redPct = Math.round((redScore / totalPK) * 100);
 
   return (
     <View style={styles.container}>
+      {lkToken ? (
+        <LiveKitRoom
+          serverUrl={ENV.LIVEKIT_URL}
+          token={lkToken}
+          connect
+          audio={!micMuted ? { noiseSuppression: true, echoCancellation: true } : false}
+        >
+          <View />
+        </LiveKitRoom>
+      ) : null}
+
       <View style={styles.topBar}>
         <View>
           <Text style={styles.roomTitle}>{route.params.title}</Text>
           <Text style={styles.roomSub}>ID: {route.params.roomId} • AI Noise Cancel ON • 15 Seats</Text>
         </View>
         <TouchableOpacity onPress={() => navigation.goBack()} style={styles.closeBtn}>
-          <Text style={styles.closeText}>Leave</Text>
+          <X size={18} color={COLORS.danger} />
         </TouchableOpacity>
       </View>
-
-      {marqueeText && (
-        <View style={styles.marquee}>
-          <Text style={styles.marqueeText} numberOfLines={1}>{marqueeText}</Text>
-        </View>
-      )}
 
       {pkStatus === 'running' && (
         <View style={styles.pkBox}>
           <Text style={styles.pkText}>
-            1v1 PK • {Math.floor(secondsLeft / 60)}:{String(secondsLeft % 60).padStart(2, '0')} • Red {redScore} vs Blue {blueScore}
+            1v1 PK • {Math.floor(secondsLeft / 60)}:{String(secondsLeft % 60).padStart(2, '0')}
+            {is2xBuff ? ' (2x BUFF!)' : ''} • Red {redScore} vs Blue {blueScore}
           </Text>
           <View style={styles.pkTrack}>
             <View style={[styles.pkRed, { width: `${redPct}%` }]} />
@@ -139,16 +246,6 @@ export default function VoiceRoomScreen() {
         ))}
       </View>
 
-      {comboBanner && <Text style={styles.comboToast}>{comboBanner}</Text>}
-
-      {activeFullGift && (
-        <TouchableOpacity style={styles.fullGiftBanner} onPress={finishActiveGift}>
-          <Text style={styles.fullGiftText}>
-            MEGA GIFT: {activeFullGift.senderName} sent {activeFullGift.name}! (Tap to dismiss)
-          </Text>
-        </TouchableOpacity>
-      )}
-
       <ScrollView style={styles.chatBox}>
         {messages.map((m) => (
           <Text key={m.id} style={styles.chatLine}>
@@ -167,30 +264,44 @@ export default function VoiceRoomScreen() {
           onChangeText={setChatInput}
         />
         <TouchableOpacity style={styles.sendChatBtn} onPress={sendChat}>
-          <Text style={styles.sendChatText}>Send</Text>
+          <Send size={16} color={COLORS.textPrimary} />
         </TouchableOpacity>
       </View>
 
       <View style={styles.dock}>
         <TouchableOpacity onPress={() => setMicMuted(!micMuted)} style={styles.dockBtn}>
-          <Text style={styles.dockText}>{micMuted ? 'Mic Off' : 'Mic On'}</Text>
+          {micMuted ? <MicOff size={16} color={COLORS.textSecondary} /> : <Mic size={16} color={COLORS.emerald} />}
+          <Text style={styles.dockText}>{micMuted ? 'Muted' : 'Live'}</Text>
         </TouchableOpacity>
-        <TouchableOpacity
-          onPress={() => (pkStatus === 'running' ? resetPK() : startLocalPK())}
-          style={styles.dockBtn}
-        >
-          <Text style={styles.dockText}>{pkStatus === 'running' ? 'End PK' : 'Start PK'}</Text>
+        <TouchableOpacity onPress={togglePK} style={styles.dockBtn}>
+          <Swords size={16} color={COLORS.accentMagenta} />
+          <Text style={styles.dockText}>{pkStatus === 'running' ? 'End PK' : 'PK'}</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => setGameModalVisible(true)} style={styles.dockBtn}>
+          <Gamepad2 size={16} color={COLORS.accentIndigo} />
+          <Text style={styles.dockText}>Games</Text>
         </TouchableOpacity>
         <TouchableOpacity onPress={() => setGiftModalVisible(true)} style={[styles.dockBtn, styles.giftBtn]}>
-          <Text style={styles.giftText}>Gift Tray</Text>
+          <Gift size={16} color={COLORS.bgPrimary} />
+          <Text style={styles.giftText}>Gift</Text>
         </TouchableOpacity>
       </View>
+
+      <GiftAnimationOverlay />
 
       <GiftTrayModal
         visible={giftModalVisible}
         roomId={route.params.roomId}
         onClose={() => setGiftModalVisible(false)}
         onGiftSent={handleGiftSent}
+      />
+
+      <GreedyGameModal visible={gameModalVisible} onClose={() => setGameModalVisible(false)} />
+
+      <PenaltyWheelModal
+        visible={!!penaltyWinner}
+        winner={penaltyWinner}
+        onClose={() => setPenaltyWinner(null)}
       />
     </View>
   );
@@ -201,10 +312,7 @@ const styles = StyleSheet.create({
   topBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   roomTitle: { color: COLORS.textPrimary, fontSize: 17, fontWeight: '700' },
   roomSub: { color: COLORS.emerald, fontSize: 11.5, marginTop: 2 },
-  closeBtn: { backgroundColor: COLORS.bgCard, paddingHorizontal: 14, paddingVertical: 8, borderRadius: RADIUS.full },
-  closeText: { color: COLORS.danger, fontWeight: '700' },
-  marquee: { backgroundColor: 'rgba(245, 158, 11, 0.16)', paddingVertical: 6, paddingHorizontal: 10, borderRadius: RADIUS.sm },
-  marqueeText: { color: COLORS.gold, fontSize: 12, fontWeight: '700' },
+  closeBtn: { backgroundColor: COLORS.bgCard, padding: 8, borderRadius: RADIUS.full },
   pkBox: { backgroundColor: COLORS.bgCard, padding: 10, borderRadius: RADIUS.md, borderWidth: 1, borderColor: COLORS.accentMagenta },
   pkText: { color: COLORS.textPrimary, fontSize: 12, fontWeight: '700', marginBottom: 6, textAlign: 'center' },
   pkTrack: { height: 8, backgroundColor: COLORS.accentIndigo, borderRadius: RADIUS.full, overflow: 'hidden' },
@@ -216,19 +324,15 @@ const styles = StyleSheet.create({
   seatLocked: { borderColor: COLORS.danger },
   seatNum: { color: COLORS.textPrimary, fontWeight: '700', fontSize: 12 },
   seatLabel: { color: COLORS.textSecondary, fontSize: 10, marginTop: 3 },
-  comboToast: { color: COLORS.gold, fontSize: 12, fontWeight: '700' },
-  fullGiftBanner: { backgroundColor: COLORS.accentIndigo, padding: 10, borderRadius: RADIUS.md },
-  fullGiftText: { color: COLORS.textPrimary, fontWeight: '700', fontSize: 12.5, textAlign: 'center' },
   chatBox: { flex: 1, backgroundColor: 'rgba(22, 30, 46, 0.5)', borderRadius: RADIUS.md, padding: 10 },
   chatLine: { color: COLORS.textPrimary, fontSize: 12.5, marginBottom: 4 },
   chatUser: { color: COLORS.accentIndigo, fontWeight: '700' },
   chatInputRow: { flexDirection: 'row', gap: 8 },
   input: { flex: 1, backgroundColor: COLORS.bgCard, color: COLORS.textPrimary, paddingHorizontal: 12, paddingVertical: 10, borderRadius: RADIUS.sm, borderWidth: 1, borderColor: COLORS.borderSubtle },
-  sendChatBtn: { backgroundColor: COLORS.accentIndigo, paddingHorizontal: 16, justifyContent: 'center', borderRadius: RADIUS.sm },
-  sendChatText: { color: COLORS.textPrimary, fontWeight: '700' },
-  dock: { flexDirection: 'row', gap: 10 },
-  dockBtn: { flex: 1, backgroundColor: COLORS.bgCard, paddingVertical: 13, borderRadius: RADIUS.md, alignItems: 'center', borderWidth: 1, borderColor: COLORS.borderSubtle },
-  dockText: { color: COLORS.textPrimary, fontWeight: '600' },
+  sendChatBtn: { backgroundColor: COLORS.accentIndigo, paddingHorizontal: 14, justifyContent: 'center', borderRadius: RADIUS.sm },
+  dock: { flexDirection: 'row', gap: 8 },
+  dockBtn: { flex: 1, flexDirection: 'row', gap: 5, backgroundColor: COLORS.bgCard, paddingVertical: 12, borderRadius: RADIUS.md, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: COLORS.borderSubtle },
+  dockText: { color: COLORS.textPrimary, fontWeight: '600', fontSize: 12 },
   giftBtn: { backgroundColor: COLORS.gold, borderColor: COLORS.gold },
-  giftText: { color: COLORS.bgPrimary, fontWeight: '800' },
+  giftText: { color: COLORS.bgPrimary, fontWeight: '800', fontSize: 12.5 },
 });

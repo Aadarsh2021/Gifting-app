@@ -5,12 +5,12 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
-    "newArchEnabled": true,
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.lushsoftware.voiceparty",
       "infoPlist": {
-        "NSMicrophoneUsageDescription": "Voice party rooms mein baat karne ke liye microphone permission zaroori hai."
+        "NSMicrophoneUsageDescription": "Voice party rooms mein baat karne ke liye microphone permission zaroori hai.",
+        "ITSAppUsesNonExemptEncryption": false
       }
     },
     "android": {
@@ -22,7 +22,14 @@
       ]
     },
     "plugins": [
-      "@livekit/react-native-expo-plugin"
-    ]
+      "@livekit/react-native-expo-plugin",
+      "expo-asset"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "e1c67ce3-08b5-420d-bb63-46b07e38e3b7"
+      }
+    },
+    "owner": "aadarsh-93105"
   }
 }
