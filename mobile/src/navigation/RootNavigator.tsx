@@ -1,16 +1,16 @@
-import React from 'react';
-import { NavigationContainer } from '@react-navigation/native';
-import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import { Text, View } from 'react-native';
-import { Compass, Flame, PlusCircle, MessageCircle, User } from 'lucide-react-native';
-import { COLORS } from '../theme/tokens';
-import AuthScreen from '../screens/AuthScreen';
-import ExploreScreen from '../screens/ExploreScreen';
-import MomentsScreen from '../screens/MomentsScreen';
-import GoLiveScreen from '../screens/GoLiveScreen';
-import VoiceRoomScreen from '../screens/VoiceRoomScreen';
-import WalletScreen from '../screens/WalletScreen';
+import React, { useState } from "react";
+import { NavigationContainer, useNavigation } from "@react-navigation/native";
+import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
+import { createNativeStackNavigator, NativeStackNavigationProp } from "@react-navigation/native-stack";
+import { Text, View, TouchableOpacity, StyleSheet } from "react-native";
+import { Compass, Flame, PlusCircle, MessageCircle, User } from "lucide-react-native";
+import { COLORS, RADIUS, SPACING } from "../theme/tokens";
+import AuthScreen from "../screens/AuthScreen";
+import ExploreScreen from "../screens/ExploreScreen";
+import VoiceRoomScreen from "../screens/VoiceRoomScreen";
+import WalletScreen from "../screens/WalletScreen";
+import MomentsScreen from "../screens/MomentsScreen";
+import GoLiveModal from "../components/GoLiveModal";
 
 export type RootStackParamList = {
   Auth: undefined;
@@ -21,14 +21,40 @@ export type RootStackParamList = {
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
-function ChatPlaceholderScreen() {
+function PlaceholderScreen({ label }: { label: string }) {
   return (
-    <View style={{ flex: 1, backgroundColor: COLORS.bgPrimary, alignItems: 'center', justifyContent: 'center' }}>
-      <Text style={{ color: COLORS.textPrimary, fontSize: 16, fontWeight: '600' }}>Chat &amp; 1v1 VoIP</Text>
+    <View style={{ flex: 1, backgroundColor: COLORS.bgPrimary, alignItems: "center", justifyContent: "center" }}>
+      <Text style={{ color: COLORS.textPrimary, fontSize: 16, fontWeight: "600" }}>{label}</Text>
       <Text style={{ color: COLORS.textSecondary, marginTop: 6 }}>Direct messages &amp; private audio calls</Text>
     </View>
   );
 }
+
+function GoLiveLauncher() {
+  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const [modalVisible, setModalVisible] = useState(false);
+  return (
+    <View style={{ flex: 1, backgroundColor: COLORS.bgPrimary, alignItems: "center", justifyContent: "center", gap: SPACING.md, padding: SPACING.xl }}>
+      <Text style={{ color: COLORS.textPrimary, fontSize: 18, fontWeight: "700" }}>Go Live (+)</Text>
+      <TouchableOpacity
+        style={styles.goBtn}
+        onPress={() => setModalVisible(true)}
+      >
+        <Text style={styles.goText}>Create Room</Text>
+      </TouchableOpacity>
+      <GoLiveModal
+        visible={modalVisible}
+        onClose={() => setModalVisible(false)}
+        onCreate={(roomId, title) => navigation.navigate("VoiceRoom", { roomId, title })}
+      />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  goBtn: { backgroundColor: COLORS.accentMagenta, paddingHorizontal: 24, paddingVertical: 12, borderRadius: RADIUS.md },
+  goText: { color: COLORS.textPrimary, fontWeight: "700", fontSize: 14 },
+});
 
 function MainTabs() {
   return (
@@ -45,31 +71,11 @@ function MainTabs() {
         tabBarInactiveTintColor: COLORS.textSecondary,
       }}
     >
-      <Tab.Screen
-        name="Party"
-        component={ExploreScreen}
-        options={{ tabBarIcon: ({ color, size }) => <Compass color={color} size={size} /> }}
-      />
-      <Tab.Screen
-        name="Moments"
-        component={MomentsScreen}
-        options={{ tabBarIcon: ({ color, size }) => <Flame color={color} size={size} /> }}
-      />
-      <Tab.Screen
-        name="GoLive"
-        component={GoLiveScreen}
-        options={{ tabBarIcon: ({ color, size }) => <PlusCircle color={color} size={size} /> }}
-      />
-      <Tab.Screen
-        name="Chat"
-        component={ChatPlaceholderScreen}
-        options={{ tabBarIcon: ({ color, size }) => <MessageCircle color={color} size={size} /> }}
-      />
-      <Tab.Screen
-        name="Me"
-        component={WalletScreen}
-        options={{ tabBarIcon: ({ color, size }) => <User color={color} size={size} /> }}
-      />
+      <Tab.Screen name="Party" component={ExploreScreen} />
+      <Tab.Screen name="Moments" component={MomentsScreen} />
+      <Tab.Screen name="GoLive">{() => <GoLiveLauncher />}</Tab.Screen>
+      <Tab.Screen name="Chat">{() => <PlaceholderScreen label="Chat & 1v1 VoIP" />}</Tab.Screen>
+      <Tab.Screen name="Me" component={WalletScreen} />
     </Tab.Navigator>
   );
 }
@@ -85,3 +91,4 @@ export default function RootNavigator() {
     </NavigationContainer>
   );
 }
+
