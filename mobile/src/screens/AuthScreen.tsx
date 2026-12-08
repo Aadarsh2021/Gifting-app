@@ -6,6 +6,7 @@ import {
   TouchableOpacity,
   KeyboardAvoidingView,
   Platform,
+  ActivityIndicator,
   StyleSheet,
 } from 'react-native';
 import { LinearGradient } from '../components/LinearGradient';
@@ -17,10 +18,13 @@ import {
   Smartphone,
   UserCircle2,
   ArrowRight,
+  Sparkles,
 } from 'lucide-react-native';
 import { COLORS, RADIUS, SPACING } from '../theme/tokens';
 import { useAppStore } from '../store/useAppStore';
 import { RootStackParamList } from '../navigation/RootNavigator';
+import { authenticateUnified, updateDisplayName } from '../services/api';
+import { UserProfile } from '../types';
 
 export default function AuthScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -29,24 +33,75 @@ export default function AuthScreen() {
   const [phone, setPhone] = useState('');
   const [otpSent, setOtpSent] = useState(false);
   const [otp, setOtp] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [newUserMode, setNewUserMode] = useState(false);
+  const [displayName, setDisplayName] = useState('');
+  const [pendingIdentifier, setPendingIdentifier] = useState('');
+  const [pendingUser, setPendingUser] = useState<UserProfile | null>(null);
 
-  const handleEnter = (method: 'OTP' | 'Google' | 'Apple') => {
-    const uid = Math.floor(100000 + Math.random() * 899999);
-    const digits = phone.replace(/\D/g, '');
-    setActiveLanguage('Hindi');
-    setUser({
-      id: `user-${uid}`,
-      uid,
-      name: digits.length >= 4 ? `User_${digits.slice(-4)}` : `${method}_Host`,
-      language: 'Hindi',
-      coins: 5000,
-      points: 12500,
-      wealthLevel: 1,
-      charmLevel: 1,
-      vipDaysLeft: 3,
-      isVanityId: false,
-    });
+  const finishLogin = (profile: UserProfile) => {
+    setActiveLanguage(profile.language || 'Hindi');
+    setUser(profile);
     navigation.replace('MainTabs');
+  };
+
+  const handleAuth = async (method: 'OTP' | 'Google' | 'Apple') => {
+    const digits = phone.replace(/\D/g, '');
+    const identifier =
+      method === 'OTP'
+        ? `phone:${digits || '9820477190'}`
+        : `${method.toLowerCase()}:demo`;
+
+    setLoading(true);
+    try {
+      const res = await authenticateUnified({ identifier, method });
+      if (res.isNewUser) {
+        setPendingIdentifier(identifier);
+        setPendingUser(res.user);
+        setDisplayName(res.user.name);
+        setNewUserMode(true);
+      } else {
+        finishLogin(res.user);
+      }
+    } catch {
+      // Offline demo fallback when backend is not running locally
+      const uid = Math.floor(100000 + Math.random() * 899999);
+      const fallbackUser: UserProfile = {
+        id: `user-${uid}`,
+        uid,
+        name: digits.length >= 4 ? `User_${digits.slice(-4)}` : `${method}_Host`,
+        language: 'Hindi',
+        coins: 5000,
+        points: 12500,
+        wealthLevel: 1,
+        charmLevel: 1,
+        vipDaysLeft: 3,
+        isVanityId: false,
+      };
+      setPendingIdentifier(identifier);
+      setPendingUser(fallbackUser);
+      setDisplayName(fallbackUser.name);
+      setNewUserMode(true);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCompleteRegister = async () => {
+    if (!pendingUser) return;
+    const finalName = displayName.trim() || pendingUser.name;
+    setLoading(true);
+    try {
+      const { user } = await updateDisplayName({
+        identifier: pendingIdentifier,
+        name: finalName,
+      });
+      finishLogin(user);
+    } catch {
+      finishLogin({ ...pendingUser, name: finalName });
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -70,82 +125,127 @@ export default function AuthScreen() {
 
       {/* Single Glass Card */}
       <View style={styles.card}>
-        <View style={styles.phoneBox}>
-          <Text style={styles.prefix}>+91</Text>
-          <TextInput
-            style={styles.phoneInput}
-            value={phone}
-            onChangeText={setPhone}
-            placeholder="Enter mobile number"
-            placeholderTextColor={COLORS.textSecondary}
-            keyboardType="phone-pad"
-            maxLength={14}
-          />
-        </View>
-
-        {otpSent ? (
+        {newUserMode ? (
           <View style={styles.otpSection}>
+            <View style={styles.newBadge}>
+              <Sparkles size={13} color={COLORS.emerald} />
+              <Text style={styles.newBadgeText}>New Account Detected • Welcome Bonus: 5,000 Coins</Text>
+            </View>
+            <Text style={styles.setupLabel}>Choose your Display Name</Text>
             <TextInput
-              style={styles.otpInput}
-              value={otp}
-              onChangeText={(v) => setOtp(v.replace(/\D/g, '').slice(0, 6))}
-              placeholder="Enter 6-digit OTP"
+              style={styles.nameInput}
+              value={displayName}
+              onChangeText={setDisplayName}
+              placeholder="Your stage name"
               placeholderTextColor={COLORS.textSecondary}
-              keyboardType="number-pad"
-              maxLength={6}
+              maxLength={24}
             />
-            <TouchableOpacity activeOpacity={0.9} onPress={() => handleEnter('OTP')}>
+            <TouchableOpacity activeOpacity={0.9} disabled={loading} onPress={handleCompleteRegister}>
               <LinearGradient
                 colors={[COLORS.accentIndigo, COLORS.accentMagenta]}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 0 }}
                 style={styles.ctaBtn}
               >
-                <Text style={styles.ctaText}>Verify &amp; Continue</Text>
-                <ArrowRight size={17} color="#FFFFFF" />
+                {loading ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <>
+                    <Text style={styles.ctaText}>Create Account &amp; Enter</Text>
+                    <ArrowRight size={17} color="#FFFFFF" />
+                  </>
+                )}
               </LinearGradient>
-            </TouchableOpacity>
-            <TouchableOpacity onPress={() => setOtpSent(false)}>
-              <Text style={styles.changeNumber}>Change number</Text>
             </TouchableOpacity>
           </View>
         ) : (
-          <TouchableOpacity activeOpacity={0.9} onPress={() => setOtpSent(true)}>
-            <LinearGradient
-              colors={[COLORS.accentIndigo, COLORS.accentMagenta]}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 0 }}
-              style={styles.ctaBtn}
-            >
-              <Text style={styles.ctaText}>Get Instant OTP</Text>
-              <Zap size={16} color="#FFFFFF" />
-            </LinearGradient>
-          </TouchableOpacity>
+          <>
+            <View style={styles.phoneBox}>
+              <Text style={styles.prefix}>+91</Text>
+              <TextInput
+                style={styles.phoneInput}
+                value={phone}
+                onChangeText={setPhone}
+                placeholder="Enter mobile number"
+                placeholderTextColor={COLORS.textSecondary}
+                keyboardType="phone-pad"
+                maxLength={14}
+              />
+            </View>
+
+            {otpSent ? (
+              <View style={styles.otpSection}>
+                <TextInput
+                  style={styles.otpInput}
+                  value={otp}
+                  onChangeText={(v) => setOtp(v.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="Enter 6-digit OTP"
+                  placeholderTextColor={COLORS.textSecondary}
+                  keyboardType="number-pad"
+                  maxLength={6}
+                />
+                <TouchableOpacity activeOpacity={0.9} disabled={loading} onPress={() => handleAuth('OTP')}>
+                  <LinearGradient
+                    colors={[COLORS.accentIndigo, COLORS.accentMagenta]}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 0 }}
+                    style={styles.ctaBtn}
+                  >
+                    {loading ? (
+                      <ActivityIndicator color="#FFFFFF" />
+                    ) : (
+                      <>
+                        <Text style={styles.ctaText}>Verify &amp; Continue</Text>
+                        <ArrowRight size={17} color="#FFFFFF" />
+                      </>
+                    )}
+                  </LinearGradient>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => setOtpSent(false)}>
+                  <Text style={styles.changeNumber}>Change number</Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <TouchableOpacity activeOpacity={0.9} onPress={() => setOtpSent(true)}>
+                <LinearGradient
+                  colors={[COLORS.accentIndigo, COLORS.accentMagenta]}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 0 }}
+                  style={styles.ctaBtn}
+                >
+                  <Text style={styles.ctaText}>Continue with OTP</Text>
+                  <Zap size={16} color="#FFFFFF" />
+                </LinearGradient>
+              </TouchableOpacity>
+            )}
+
+            <View style={styles.dividerRow}>
+              <View style={styles.dividerLine} />
+              <Text style={styles.dividerText}>OR</Text>
+              <View style={styles.dividerLine} />
+            </View>
+
+            <View style={styles.socialRow}>
+              <TouchableOpacity
+                style={styles.socialBtn}
+                disabled={loading}
+                onPress={() => handleAuth('Google')}
+              >
+                <UserCircle2 size={17} color={COLORS.textPrimary} />
+                <Text style={styles.socialText}>Google</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.socialBtn}
+                disabled={loading}
+                onPress={() => handleAuth('Apple')}
+              >
+                <Smartphone size={17} color={COLORS.textPrimary} />
+                <Text style={styles.socialText}>Apple</Text>
+              </TouchableOpacity>
+            </View>
+          </>
         )}
-
-        <View style={styles.dividerRow}>
-          <View style={styles.dividerLine} />
-          <Text style={styles.dividerText}>OR</Text>
-          <View style={styles.dividerLine} />
-        </View>
-
-        <View style={styles.socialRow}>
-          <TouchableOpacity
-            style={styles.socialBtn}
-            onPress={() => handleEnter('Google')}
-          >
-            <UserCircle2 size={17} color={COLORS.textPrimary} />
-            <Text style={styles.socialText}>Google</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.socialBtn}
-            onPress={() => handleEnter('Apple')}
-          >
-            <Smartphone size={17} color={COLORS.textPrimary} />
-            <Text style={styles.socialText}>Apple</Text>
-          </TouchableOpacity>
-        </View>
       </View>
 
       <Text style={styles.consentText}>
@@ -225,6 +325,31 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: 4,
     textAlign: 'center',
+    paddingVertical: 12,
+  },
+  newBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(16, 185, 129, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(16, 185, 129, 0.4)',
+    borderRadius: RADIUS.full,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+  },
+  newBadgeText: { color: COLORS.emerald, fontSize: 11, fontWeight: '700' },
+  setupLabel: { color: COLORS.textSecondary, fontSize: 12, fontWeight: '600' },
+  nameInput: {
+    backgroundColor: COLORS.bgPrimary,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: COLORS.accentIndigoGlow,
+    color: COLORS.textPrimary,
+    fontSize: 15,
+    fontWeight: '700',
+    paddingHorizontal: 14,
     paddingVertical: 12,
   },
   changeNumber: {
