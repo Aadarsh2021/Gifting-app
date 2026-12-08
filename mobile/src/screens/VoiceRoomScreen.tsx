@@ -19,6 +19,8 @@ import { getSocket } from '../services/socket';
 import { fetchLiveKitToken } from '../services/api';
 import { ENV } from '../config/env';
 
+const LIVEKIT_AUDIO_OPTIONS = { noiseSuppression: true, echoCancellation: true };
+
 function LiveKitMicSync({ muted }: { muted: boolean }) {
   const { localParticipant } = useLocalParticipant();
   useEffect(() => {
@@ -199,7 +201,8 @@ export default function VoiceRoomScreen() {
           serverUrl={ENV.LIVEKIT_URL}
           token={lkToken}
           connect
-          audio={{ noiseSuppression: true, echoCancellation: true }}
+          audio={LIVEKIT_AUDIO_OPTIONS}
+          onError={() => setLkToken(null)}
         >
           <LiveKitMicSync muted={micMuted} />
         </LiveKitRoom>
