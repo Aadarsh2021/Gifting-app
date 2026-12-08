@@ -1,16 +1,17 @@
-import React, { useState } from "react";
-import { NavigationContainer, useNavigation } from "@react-navigation/native";
-import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
-import { createNativeStackNavigator, NativeStackNavigationProp } from "@react-navigation/native-stack";
-import { Text, View, TouchableOpacity } from "react-native";
-import { Compass, Flame, PlusCircle, MessageCircle, User } from "lucide-react-native";
-import { COLORS, RADIUS } from "../theme/tokens";
-import AuthScreen from "../screens/AuthScreen";
-import ExploreScreen from "../screens/ExploreScreen";
-import VoiceRoomScreen from "../screens/VoiceRoomScreen";
-import WalletScreen from "../screens/WalletScreen";
-import MomentsScreen from "../screens/MomentsScreen";
-import GoLiveModal from "../components/GoLiveModal";
+import React, { useState } from 'react';
+import { NavigationContainer, useNavigation } from '@react-navigation/native';
+import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { createNativeStackNavigator, NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { Text, View, TouchableOpacity, StyleSheet } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
+import { PartyPopper, Sparkles, Plus, MessageCircle, User } from 'lucide-react-native';
+import { COLORS, RADIUS, SPACING } from '../theme/tokens';
+import AuthScreen from '../screens/AuthScreen';
+import ExploreScreen from '../screens/ExploreScreen';
+import VoiceRoomScreen from '../screens/VoiceRoomScreen';
+import WalletScreen from '../screens/WalletScreen';
+import MomentsScreen from '../screens/MomentsScreen';
+import GoLiveModal from '../components/GoLiveModal';
 
 export type RootStackParamList = {
   Auth: undefined;
@@ -21,31 +22,57 @@ export type RootStackParamList = {
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
-function PlaceholderScreen({ label }: { label: string }) {
+function ChatScreenPlaceholder() {
   return (
-    <View style={{ flex: 1, backgroundColor: COLORS.bgPrimary, alignItems: "center", justifyContent: "center" }}>
-      <Text style={{ color: COLORS.textPrimary, fontSize: 16, fontWeight: "600" }}>{label}</Text>
-      <Text style={{ color: COLORS.textSecondary, marginTop: 6 }}>Ready for Stitch UI implementation</Text>
+    <View style={styles.chatContainer}>
+      <Text style={styles.chatHeader}>Messages &amp; 1v1 VoIP</Text>
+      <View style={styles.chatCard}>
+        <View style={styles.avatar}>
+          <Text style={styles.avatarText}>A</Text>
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.chatName}>Ananya • VIP 4</Text>
+          <Text style={styles.chatPreview}>Join Bollywood Jam — 15 seats open!</Text>
+        </View>
+        <Text style={styles.chatTime}>2m</Text>
+      </View>
+      <View style={styles.chatCard}>
+        <View style={[styles.avatar, { backgroundColor: COLORS.accentMagentaDeep }]}>
+          <Text style={styles.avatarText}>K</Text>
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.chatName}>Kabir • Family Leader</Text>
+          <Text style={styles.chatPreview}>Ready for 1v1 PK tonight?</Text>
+        </View>
+        <Text style={styles.chatTime}>14m</Text>
+      </View>
     </View>
   );
 }
 
 function GoLiveLauncher() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const [modalVisible, setModalVisible] = useState(false);
+  const [modalVisible, setModalVisible] = useState(true);
+
   return (
-    <View style={{ flex: 1, backgroundColor: COLORS.bgPrimary, alignItems: "center", justifyContent: "center", gap: 16, padding: 24 }}>
-      <Text style={{ color: COLORS.textPrimary, fontSize: 18, fontWeight: "700" }}>Go Live (+)</Text>
-      <TouchableOpacity
-        style={{ backgroundColor: COLORS.accentMagenta, paddingHorizontal: 28, paddingVertical: 12, borderRadius: RADIUS.md }}
-        onPress={() => setModalVisible(true)}
-      >
-        <Text style={{ color: COLORS.textPrimary, fontWeight: "700", fontSize: 14 }}>Create Room</Text>
+    <View style={styles.goLiveWrap}>
+      <Text style={styles.goLiveTitle}>Start Your Live Voice Party</Text>
+      <Text style={styles.goLiveSub}>Up to 30 Mic Seats • AI Noise Cancellation • PK Ready</Text>
+      <TouchableOpacity onPress={() => setModalVisible(true)}>
+        <LinearGradient
+          colors={[COLORS.accentIndigoGlow, COLORS.accentMagenta]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 0 }}
+          style={styles.goLiveCta}
+        >
+          <Plus size={18} color={COLORS.textPrimary} />
+          <Text style={styles.goLiveCtaText}>Create Party Room</Text>
+        </LinearGradient>
       </TouchableOpacity>
       <GoLiveModal
         visible={modalVisible}
         onClose={() => setModalVisible(false)}
-        onCreate={(roomId, title) => navigation.navigate("VoiceRoom", { roomId, title })}
+        onCreate={(roomId, title) => navigation.navigate('VoiceRoom', { roomId, title })}
       />
     </View>
   );
@@ -57,41 +84,56 @@ function MainTabs() {
       screenOptions={{
         headerShown: false,
         tabBarStyle: {
-          backgroundColor: COLORS.bgCard,
+          backgroundColor: COLORS.bgPrimary,
           borderTopColor: COLORS.borderSubtle,
-          height: 62,
+          borderTopWidth: 0.7,
+          height: 66,
           paddingBottom: 8,
+          paddingTop: 6,
         },
-        tabBarActiveTintColor: COLORS.accentIndigo,
+        tabBarActiveTintColor: COLORS.accentIndigoGlow,
         tabBarInactiveTintColor: COLORS.textSecondary,
+        tabBarLabelStyle: { fontSize: 11, fontWeight: '600' },
       }}
     >
       <Tab.Screen
         name="Party"
         component={ExploreScreen}
-        options={{ tabBarIcon: ({ color, size }) => <Compass color={color} size={size} /> }}
+        options={{ tabBarIcon: ({ color, size }) => <PartyPopper color={color} size={size - 1} /> }}
       />
       <Tab.Screen
         name="Moments"
         component={MomentsScreen}
-        options={{ tabBarIcon: ({ color, size }) => <Flame color={color} size={size} /> }}
+        options={{ tabBarIcon: ({ color, size }) => <Sparkles color={color} size={size - 1} /> }}
       />
       <Tab.Screen
         name="GoLive"
-        options={{ tabBarIcon: ({ color, size }) => <PlusCircle color={color} size={size} /> }}
+        options={{
+          tabBarLabel: () => null,
+          tabBarIcon: () => (
+            <LinearGradient
+              colors={[COLORS.accentIndigoGlow, COLORS.accentMagenta]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.centerPlus}
+            >
+              <Plus size={24} color={COLORS.textPrimary} strokeWidth={2.8} />
+            </LinearGradient>
+          ),
+        }}
       >
         {() => <GoLiveLauncher />}
       </Tab.Screen>
       <Tab.Screen
         name="Chat"
-        options={{ tabBarIcon: ({ color, size }) => <MessageCircle color={color} size={size} /> }}
+        options={{ tabBarIcon: ({ color, size }) => <MessageCircle color={color} size={size - 1} /> }}
       >
-        {() => <PlaceholderScreen label="Chat & 1v1 VoIP" />}
+        {() => <ChatScreenPlaceholder />}
       </Tab.Screen>
       <Tab.Screen
         name="Me"
         component={WalletScreen}
-        options={{ tabBarIcon: ({ color, size }) => <User color={color} size={size} /> }}
+        options={{ tabBarIcon: ({ color, size }) => <User color={color} size={size - 1} /> }}
       />
     </Tab.Navigator>
   );
@@ -109,3 +151,28 @@ export default function RootNavigator() {
   );
 }
 
+const styles = StyleSheet.create({
+  centerPlus: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 18,
+    borderWidth: 2,
+    borderColor: COLORS.bgPrimary,
+  },
+  goLiveWrap: { flex: 1, backgroundColor: COLORS.bgPrimary, alignItems: 'center', justifyContent: 'center', padding: SPACING.xl, gap: 10 },
+  goLiveTitle: { color: COLORS.textPrimary, fontSize: 20, fontWeight: '800' },
+  goLiveSub: { color: COLORS.textSecondary, fontSize: 12.5, textAlign: 'center', marginBottom: 8 },
+  goLiveCta: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 24, paddingVertical: 14, borderRadius: RADIUS.full },
+  goLiveCtaText: { color: COLORS.textPrimary, fontWeight: '800', fontSize: 15 },
+  chatContainer: { flex: 1, backgroundColor: COLORS.bgPrimary, paddingTop: 54, paddingHorizontal: SPACING.lg, gap: 12 },
+  chatHeader: { color: COLORS.textPrimary, fontSize: 22, fontWeight: '800', marginBottom: 4 },
+  chatCard: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: COLORS.bgCard, padding: 14, borderRadius: RADIUS.md, borderWidth: 1, borderColor: COLORS.borderSubtle },
+  avatar: { width: 44, height: 44, borderRadius: 22, backgroundColor: COLORS.accentIndigo, alignItems: 'center', justifyContent: 'center' },
+  avatarText: { color: COLORS.textPrimary, fontWeight: '800', fontSize: 16 },
+  chatName: { color: COLORS.textPrimary, fontWeight: '700', fontSize: 14 },
+  chatPreview: { color: COLORS.textSecondary, fontSize: 12.5, marginTop: 2 },
+  chatTime: { color: COLORS.textSecondary, fontSize: 11 },
+});
