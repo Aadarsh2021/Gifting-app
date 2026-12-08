@@ -209,7 +209,7 @@ function RoomScreenContent({ roomId, title }: { roomId: string; title: string })
       <View style={styles.topBar}>
         <View>
           <Text style={styles.roomTitle}>{title}</Text>
-          <Text style={styles.roomSub}>ID: {roomId} � AI Noise Cancel ON � 15 Seats</Text>
+          <Text style={styles.roomSub}>ID: {roomId} • AI Noise Cancel ON • 15 Seats</Text>
         </View>
         <TouchableOpacity onPress={() => navigation.goBack()} style={styles.closeBtn}>
           <Text style={styles.closeText}>Leave</Text>
@@ -219,7 +219,7 @@ function RoomScreenContent({ roomId, title }: { roomId: string; title: string })
       {pkStatus === "running" && (
         <View style={styles.pkBox}>
           <Text style={styles.pkText}>
-            1v1 PK � {Math.floor(secondsLeft / 60)}:{String(secondsLeft % 60).padStart(2, "0")} � Red {redScore} vs Blue {blueScore}
+            1v1 PK • {Math.floor(secondsLeft / 60)}:{String(secondsLeft % 60).padStart(2, "0")} • Red {redScore} vs Blue {blueScore}
           </Text>
           <View style={styles.pkTrack}>
             <View style={[styles.pkRed, { width: `${redPct}%` }]} />

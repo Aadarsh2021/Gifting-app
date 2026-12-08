@@ -39,7 +39,7 @@ export default function GreedyGameModal({ visible, onClose }: Props) {
     const parity = n % 2 === 0 ? "Even" : "Odd";
     const win = dicePick === parity;
     setPhase("result");
-    setResult(win ? `Rolled ${n} (${parity}) — You win!` : `Rolled ${n} (${parity}) — You lose.`);
+    setResult(win ? `Rolled ${n} (${parity}) â€¢ You win!` : `Rolled ${n} (${parity}) â€¢ You lose.`);
   };
 
   const canStart = game === "Greedy" ? greedyPick !== null : dicePick !== null;
@@ -123,7 +123,7 @@ export default function GreedyGameModal({ visible, onClose }: Props) {
           {phase === "result" ? <Text style={styles.result}>{result}</Text> : null}
 
           <Text style={styles.note}>
-            Transparent RNG odds shown above • 5% house sink • Virtual coins only, non-withdrawable
+            Transparent RNG odds shown above â€¢ 5% house sink â€¢ Virtual coins only, non-withdrawable
           </Text>
         </View>
       </View>

@@ -54,13 +54,13 @@ export default function WalletScreen() {
         <Text style={styles.label}>Host Earnings (75% Fair Split)</Text>
         <View style={styles.valueRow}>
           <IndianRupee size={18} color={COLORS.emerald} />
-          <Text style={styles.value}>{user?.points.toLocaleString()} Points (~?{inrValue})</Text>
+          <Text style={styles.value}>{user?.points.toLocaleString()} Points (~₹{inrValue})</Text>
         </View>
         <TouchableOpacity
           style={[styles.upiBtn, { backgroundColor: COLORS.emerald }]}
-          onPress={() => Alert.alert("Instant UPI Payout", "Minimum ?100 � Instant UPI transfer queued!")}
+          onPress={() => Alert.alert("Instant UPI Payout", "Minimum ₹100 • Instant UPI transfer queued!")}
         >
-          <Text style={styles.btnText}>Instant UPI Withdraw (Min ?100)</Text>
+          <Text style={styles.btnText}>Instant UPI Withdraw (Min ₹100)</Text>
         </TouchableOpacity>
       </View>
 
