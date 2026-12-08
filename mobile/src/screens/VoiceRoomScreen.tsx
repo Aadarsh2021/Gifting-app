@@ -120,20 +120,20 @@ function RoomScreenContent({ roomId, title }: { roomId: string; title: string })
     };
     const onGiftReceived = (payload: unknown) => {
       const p = payload as Record<string, unknown>;
-      const giftDef = GIFTS_CATALOG.find((g) => g.id === p.giftId);
-      const coins = Number(p.coins ?? 0);
       const ledger = p.ledger as Record<string, unknown> | undefined;
+      const coins = Number(p.coins ?? 0);
       const luckyBonus = Number(p.luckyBonus ?? ledger?.lucky_bonus ?? 0);
       const hostPoints = Number(ledger?.host_points ?? Math.floor((coins * 75) / 100));
+      const giftDef = GIFTS_CATALOG.find((g) => g.id === p.giftId);
       const event: GiftEvent = {
         id: String(p.idempotencyKey ?? Date.now()),
         giftId: Number(p.giftId ?? 0),
-        name: giftDef ? giftDef.name : "Gift",
+        name: typeof p.giftName === "string" ? p.giftName : giftDef ? giftDef.name : "Gift",
         coinsSpent: coins,
         hostPoints: hostPoints,
         luckyBonus: luckyBonus,
-        multiplier: giftDef && giftDef.isLucky ? (luckyBonus > 0 ? 2 : 1) : 1,
-        senderName: user?.name ?? "Guest",
+        multiplier: typeof p.multiplier === "number" ? p.multiplier : giftDef && giftDef.isLucky ? (luckyBonus > 0 ? 2 : 1) : 1,
+        senderName: typeof p.senderName === "string" ? p.senderName : user?.name ?? "Guest",
         roomId: String(p.roomId ?? roomId),
       };
       updateBalances(-coins + luckyBonus, hostPoints);

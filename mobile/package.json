@@ -21,6 +21,7 @@
     "@supabase/supabase-js": "^2.49.1",
     "expo": "~52.0.0",
     "expo-asset": "~11.0.5",
+    "expo-dev-client": "~5.0.20",
     "expo-status-bar": "~2.0.0",
     "livekit-client": "^2.26.2",
     "lottie-react-native": "~7.1.0",
