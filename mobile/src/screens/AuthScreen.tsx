@@ -39,7 +39,7 @@ export default function AuthScreen() {
   const [pendingUser, setPendingUser] = useState<UserProfile | null>(null);
 
   const finishLogin = (profile: UserProfile) => {
-    setActiveLanguage(profile.language || 'Hindi');
+    setActiveLanguage('All');
     setUser(profile);
     navigation.replace('MainTabs');
   };
