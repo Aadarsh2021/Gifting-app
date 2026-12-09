@@ -7,12 +7,31 @@ import {
   ScrollView,
   Modal,
   Image,
+  KeyboardAvoidingView,
+  Platform,
   StyleSheet,
   useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Search, Send, X, Volume2, VolumeX, Radio, Mic, MicOff, PhoneOff, Plus } from 'lucide-react-native';
+import {
+  Search,
+  Send,
+  X,
+  Volume2,
+  VolumeX,
+  Phone,
+  Video,
+  VideoOff,
+  RefreshCw,
+  Mic,
+  MicOff,
+  PhoneOff,
+  Plus,
+  Bell,
+} from 'lucide-react-native';
+import { LinearGradient } from '../components/LinearGradient';
 import { COLORS, RADIUS, SPACING } from '../theme/tokens';
+import { useAppStore } from '../store/useAppStore';
 import UserProfileModal, { PublicProfileData } from '../components/UserProfileModal';
 
 interface DmMessage {
@@ -44,13 +63,13 @@ const INITIAL_THREADS: ChatThread[] = [
     time: '2m',
     messages: [
       { id: 'm1', fromMe: false, text: 'Join Bollywood Jam — 15 seats open!', time: '2:12 PM' },
-      { id: 'm2', fromMe: false, text: 'Need a co-host for tonight PK!', time: '2:14 PM' },
+      { id: 'm2', fromMe: false, text: 'Need a co-host for tonight PK.', time: '2:14 PM' },
     ],
   },
   {
     id: 't2',
     name: 'Kabir',
-    badge: 'Family Leader',
+    badge: 'Mumbai Mavericks',
     avatar: 'https://i.pravatar.cc/120?u=indigo-kabir',
     online: true,
     unread: 1,
@@ -68,10 +87,16 @@ const INITIAL_THREADS: ChatThread[] = [
     unread: 0,
     time: '1h',
     messages: [
-      { id: 'm4', fromMe: true, text: 'Great Ludo + Greedy session!', time: '1:05 PM' },
-      { id: 'm5', fromMe: false, text: 'Same time tomorrow!', time: '1:10 PM' },
+      { id: 'm4', fromMe: true, text: 'Great Ludo & Greedy session!', time: '1:05 PM' },
+      { id: 'm5', fromMe: false, text: 'Same time tomorrow.', time: '1:10 PM' },
     ],
   },
+];
+
+const SYSTEM_ALERTS = [
+  { id: 's1', title: 'Welcome Gift', body: '5,000 coins credited to your Indigo wallet.', time: 'Today' },
+  { id: 's2', title: 'Weekly PK Pool', body: 'Mumbai Mavericks are #1 on the Family board.', time: 'Yesterday' },
+  { id: 's3', title: 'Payout Settled', body: '₹1,200 IMPS transfer completed.', time: '2d ago' },
 ];
 
 function ThreadAvatar({ uri, name }: { uri: string; name: string }) {
@@ -89,7 +114,7 @@ function ThreadAvatar({ uri, name }: { uri: string; name: string }) {
   return <Text style={styles.avatarText}>{name.charAt(0)}</Text>;
 }
 
-const QUICK_REPLIES = ['Join Room?', 'Ready for PK!', 'GG!'];
+const QUICK_REPLIES = ['Join my room', 'Ready for PK?', 'On my way'];
 const NEW_CONTACTS = [
   { name: 'Riya', badge: 'Shayari Host', avatar: 'https://i.pravatar.cc/120?u=indigo-riya2' },
   { name: 'Aarav', badge: 'VIP 6', avatar: 'https://i.pravatar.cc/120?u=indigo-aarav' },
@@ -98,8 +123,10 @@ const NEW_CONTACTS = [
 
 export default function ChatScreen() {
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
+  const { user } = useAppStore();
 
+  const [inboxTab, setInboxTab] = useState<'Chats' | 'System'>('Chats');
   const [threads, setThreads] = useState<ChatThread[]>(INITIAL_THREADS);
   const [query, setQuery] = useState('');
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -107,15 +134,32 @@ export default function ChatScreen() {
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [viewedProfile, setViewedProfile] = useState<PublicProfileData | null>(null);
 
-  // 1v1 VoIP Call State
+  // 1v1 Voice & Video Call State
   const [callTarget, setCallTarget] = useState<ChatThread | null>(null);
+  const [callMode, setCallMode] = useState<'voice' | 'video'>('voice');
+  const [callCameraOn, setCallCameraOn] = useState(false);
+  const [callFrontCamera, setCallFrontCamera] = useState(true);
   const [callState, setCallState] = useState<'ringing' | 'connected'>('ringing');
   const [callSeconds, setCallSeconds] = useState(0);
   const [callMuted, setCallMuted] = useState(false);
   const [callSpeaker, setCallSpeaker] = useState(true);
   const replyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dmScrollRef = useRef<ScrollView>(null);
 
-  const horizontalPad = width >= 600 ? 24 : width < 360 ? 12 : 16;
+  const startCall = (target: ChatThread, mode: 'voice' | 'video') => {
+    setActiveId(null);
+    setCallMode(mode);
+    setCallCameraOn(mode === 'video');
+    setCallFrontCamera(true);
+    setCallMuted(false);
+    setCallSpeaker(true);
+    setCallTarget(target);
+  };
+
+  const isCompact = width < 360;
+  const isTablet = width >= 600;
+  const isShort = height < 640;
+  const horizontalPad = isTablet ? 24 : isCompact ? 14 : 16;
 
   useEffect(() => {
     return () => {
@@ -152,6 +196,13 @@ export default function ChatScreen() {
     [threads, activeId],
   );
 
+  useEffect(() => {
+    if (activeThread) {
+      const t = setTimeout(() => dmScrollRef.current?.scrollToEnd({ animated: false }), 60);
+      return () => clearTimeout(t);
+    }
+  }, [activeThread?.id, activeThread?.messages.length]);
+
   const openThread = (id: string) => {
     setActiveId(id);
     setThreads((prev) => prev.map((t) => (t.id === id ? { ...t, unread: 0 } : t)));
@@ -174,7 +225,7 @@ export default function ChatScreen() {
       unread: 0,
       time: 'Now',
       messages: [
-        { id: `m-${Date.now()}`, fromMe: false, text: `Hey! Up for a voice room or 1v1 PK?`, time: 'Now' },
+        { id: `m-${Date.now()}`, fromMe: false, text: 'Hey! Up for a voice room?', time: 'Now' },
       ],
     };
     setThreads((prev) => [created, ...prev]);
@@ -205,9 +256,9 @@ export default function ChatScreen() {
     replyTimerRef.current = setTimeout(() => {
       replyTimerRef.current = null;
       const replies = [
-        'Sounds good! Jumping on the mic now.',
-        'Awesome, send me the room invite!',
-        'Let’s go! Ready for 2x buff!',
+        'Sounds good, hopping on the mic now.',
+        'Send me the room invite!',
+        'Let’s go! Ready for tonight.',
       ];
       const reply = replies[Math.floor(Math.random() * replies.length)];
       setThreads((prev) =>
@@ -224,115 +275,170 @@ export default function ChatScreen() {
             : t,
         ),
       );
-    }, 900);
+    }, 850);
   };
 
   return (
     <View style={styles.screen}>
-      <View
-        style={[
-          styles.shell,
-          {
-            paddingTop: Math.max(insets.top + 8, 16),
-            paddingHorizontal: horizontalPad,
-          },
-        ]}
-      >
-        <View style={styles.headerRow}>
-          <Text style={styles.chatHeader}>Messages &amp; 1v1 VoIP</Text>
-          <View style={styles.headerActions}>
-            <View style={styles.onlineChip}>
-              <View style={styles.greenDot} />
-              <Text style={styles.onlineChipText}>Online</Text>
-            </View>
-            <TouchableOpacity
-              style={styles.newChatBtn}
-              onPress={() => setNewChatOpen(true)}
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              accessibilityRole="button"
-              accessibilityLabel="Start new chat"
-            >
-              <Plus size={16} color="#FFFFFF" />
-            </TouchableOpacity>
-          </View>
+      <View style={[styles.shell, { paddingTop: Math.max(insets.top + 8, 16) }]}>
+        {/* Header */}
+        <View style={[styles.headerRow, { paddingHorizontal: horizontalPad }]}>
+          <Text style={styles.chatHeader}>Messages</Text>
+          <TouchableOpacity
+            style={styles.newChatBtn}
+            onPress={() => setNewChatOpen(true)}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            accessibilityRole="button"
+            accessibilityLabel="Start new chat"
+          >
+            <Plus size={16} color="#05060A" />
+          </TouchableOpacity>
         </View>
 
-        <View style={styles.searchBar}>
-          <Search size={14} color={COLORS.textSecondary} />
-          <TextInput
-            value={query}
-            onChangeText={setQuery}
-            placeholder="Search friends or family leaders..."
-            placeholderTextColor={COLORS.textSecondary}
-            style={styles.searchInput}
-          />
-          {query ? (
-            <TouchableOpacity
-              onPress={() => setQuery('')}
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              accessibilityRole="button"
-              accessibilityLabel="Clear search"
-            >
-              <X size={14} color={COLORS.textSecondary} />
-            </TouchableOpacity>
-          ) : null}
-        </View>
-
-        <ScrollView
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingBottom: Math.max(insets.bottom + 24, 30), gap: 10 }}
-        >
-          {filtered.map((t) => {
-            const lastMsg = t.messages[t.messages.length - 1];
+        {/* Inbox Tabs */}
+        <View style={[styles.tabBar, { paddingHorizontal: horizontalPad }]}>
+          {(['Chats', 'System'] as const).map((tab) => {
+            const active = inboxTab === tab;
             return (
               <TouchableOpacity
-                key={t.id}
+                key={tab}
+                onPress={() => setInboxTab(tab)}
+                style={styles.tabBtn}
                 activeOpacity={0.85}
-                style={styles.chatCard}
-                onPress={() => openThread(t.id)}
               >
-                <View style={styles.avatarWrap}>
-                  <View style={styles.avatar}>
-                    <ThreadAvatar uri={t.avatar} name={t.name} />
-                  </View>
-                  {t.online ? <View style={styles.statusDot} /> : null}
-                </View>
-
-                <View style={{ flex: 1 }}>
-                  <View style={styles.nameRow}>
-                    <Text style={styles.chatName}>{t.name}</Text>
-                    <View style={styles.badgePill}>
-                      <Text style={styles.badgeText}>{t.badge}</Text>
-                    </View>
-                  </View>
-                  <Text style={styles.chatPreview} numberOfLines={1}>
-                    {lastMsg?.fromMe ? `You: ${lastMsg.text}` : lastMsg?.text}
-                  </Text>
-                </View>
-
-                <View style={styles.rightCol}>
-                  <Text style={styles.chatTime}>{t.time}</Text>
-                  {t.unread > 0 ? (
-                    <View style={styles.unreadBadge}>
-                      <Text style={styles.unreadText}>{t.unread}</Text>
-                    </View>
-                  ) : null}
-                </View>
+                <Text style={[styles.tabText, active && styles.tabTextActive]}>{tab}</Text>
+                <View style={[styles.tabUnderline, !active && { opacity: 0 }]} />
               </TouchableOpacity>
             );
           })}
-        </ScrollView>
+        </View>
+
+        {inboxTab === 'Chats' ? (
+          <>
+            <View style={[styles.searchBar, { marginHorizontal: horizontalPad }]}>
+              <Search size={14} color="#64748B" />
+              <TextInput
+                value={query}
+                onChangeText={setQuery}
+                placeholder="Search conversations..."
+                placeholderTextColor="#5C6478"
+                style={styles.searchInput}
+              />
+              {query ? (
+                <TouchableOpacity
+                  onPress={() => setQuery('')}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear search"
+                >
+                  <X size={14} color="#64748B" />
+                </TouchableOpacity>
+              ) : null}
+            </View>
+
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={{ paddingBottom: Math.max(insets.bottom + 24, 30) }}
+            >
+              {filtered.map((t) => {
+                const lastMsg = t.messages[t.messages.length - 1];
+                return (
+                  <TouchableOpacity
+                    key={t.id}
+                    activeOpacity={0.85}
+                    style={[styles.threadRow, { paddingHorizontal: horizontalPad }]}
+                    onPress={() => openThread(t.id)}
+                  >
+                    <View style={styles.avatarWrap}>
+                      <View style={styles.avatar}>
+                        <ThreadAvatar uri={t.avatar} name={t.name} />
+                      </View>
+                      {t.online ? <View style={styles.statusDot} /> : null}
+                    </View>
+
+                    <View style={styles.threadMid}>
+                      <View style={styles.nameRow}>
+                        <Text style={styles.chatName} numberOfLines={1}>
+                          {t.name}
+                        </Text>
+                        <Text style={styles.badgeText} numberOfLines={1}>
+                          {t.badge}
+                        </Text>
+                      </View>
+                      <Text
+                        style={[
+                          styles.chatPreview,
+                          t.unread > 0 && { color: '#E2E8F0', fontWeight: '600' },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {lastMsg?.fromMe ? `You: ${lastMsg.text}` : lastMsg?.text}
+                      </Text>
+                    </View>
+
+                    <View style={styles.rightCol}>
+                      <Text style={styles.chatTime}>{t.time}</Text>
+                      {t.unread > 0 ? (
+                        <View style={styles.unreadBadge}>
+                          <Text style={styles.unreadText}>{t.unread}</Text>
+                        </View>
+                      ) : null}
+                    </View>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </>
+        ) : (
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{ paddingBottom: Math.max(insets.bottom + 24, 30) }}
+          >
+            {SYSTEM_ALERTS.map((alert) => (
+              <View
+                key={alert.id}
+                style={[styles.threadRow, { paddingHorizontal: horizontalPad }]}
+              >
+                <View style={styles.systemIconWrap}>
+                  <Bell size={17} color="#F5D08A" />
+                </View>
+                <View style={styles.threadMid}>
+                  <Text style={styles.chatName}>{alert.title}</Text>
+                  <Text style={styles.chatPreview} numberOfLines={2}>
+                    {alert.body}
+                  </Text>
+                </View>
+                <Text style={styles.chatTime}>{alert.time}</Text>
+              </View>
+            ))}
+          </ScrollView>
+        )}
       </View>
 
-      {/* 1v1 DM & VoIP Call Sheet */}
+      {/* 1v1 DM Sheet */}
       <Modal
         visible={!!activeThread}
         transparent
         animationType="slide"
         onRequestClose={() => setActiveId(null)}
       >
-        <View style={styles.backdrop}>
-          <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom + 14, 20) }]}>
+        <KeyboardAvoidingView
+          style={styles.backdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <View
+            style={[
+              styles.sheet,
+              {
+                maxWidth: isTablet ? 560 : 500,
+                height: Math.min(Math.round(height * 0.82), 620),
+                paddingHorizontal: horizontalPad,
+                paddingBottom: Math.max(insets.bottom + 14, 20),
+              },
+            ]}
+          >
+            <View style={styles.handle} />
             {activeThread ? (
               <>
                 <View style={styles.dmHeader}>
@@ -347,24 +453,31 @@ export default function ChatScreen() {
                     <View style={styles.avatarSmall}>
                       <ThreadAvatar uri={activeThread.avatar} name={activeThread.name} />
                     </View>
-                    <View>
-                      <Text style={styles.dmName}>{activeThread.name}</Text>
-                      <Text style={styles.dmStatus}>
-                        {activeThread.online ? 'Active now • Tap to view profile' : 'Last seen recently'}
+                    <View style={{ flexShrink: 1 }}>
+                      <Text style={styles.dmName} numberOfLines={1}>
+                        {activeThread.name}
+                      </Text>
+                      <Text style={[styles.dmStatus, !activeThread.online && { color: '#64748B' }]}>
+                        {activeThread.online ? 'Active now' : 'Offline'}
                       </Text>
                     </View>
                   </TouchableOpacity>
                   <View style={styles.dmActions}>
                     <TouchableOpacity
-                      style={styles.voipBtn}
-                      onPress={() => {
-                        const target = activeThread;
-                        setActiveId(null);
-                        setCallTarget(target);
-                      }}
+                      style={styles.callIconBtn}
+                      onPress={() => startCall(activeThread, 'voice')}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Voice call ${activeThread.name}`}
                     >
-                      <Radio size={14} color={COLORS.bgPrimary} />
-                      <Text style={styles.voipText}>Call</Text>
+                      <Phone size={15} color="#F8FAFC" />
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.voipBtn}
+                      onPress={() => startCall(activeThread, 'video')}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Video call ${activeThread.name}`}
+                    >
+                      <Video size={15} color="#05060A" />
                     </TouchableOpacity>
                     <TouchableOpacity
                       onPress={() => setActiveId(null)}
@@ -378,19 +491,36 @@ export default function ChatScreen() {
                   </View>
                 </View>
 
-                <ScrollView style={styles.dmList} contentContainerStyle={{ gap: 8 }}>
+                <ScrollView
+                  ref={dmScrollRef}
+                  style={styles.dmList}
+                  keyboardShouldPersistTaps="handled"
+                  showsVerticalScrollIndicator={false}
+                  contentContainerStyle={{ gap: 8, paddingVertical: 6 }}
+                  onContentSizeChange={() => dmScrollRef.current?.scrollToEnd({ animated: true })}
+                >
                   {activeThread.messages.map((m) => (
                     <View
                       key={m.id}
                       style={[styles.bubble, m.fromMe ? styles.bubbleMe : styles.bubbleThem]}
                     >
-                      <Text style={styles.bubbleText}>{m.text}</Text>
-                      <Text style={styles.bubbleTime}>{m.time}</Text>
+                      <Text style={[styles.bubbleText, m.fromMe && { color: '#05060A' }]}>
+                        {m.text}
+                      </Text>
+                      <Text style={[styles.bubbleTime, m.fromMe && { color: 'rgba(5,6,10,0.55)' }]}>
+                        {m.time}
+                      </Text>
                     </View>
                   ))}
                 </ScrollView>
 
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.quickReplyRow}>
+                <ScrollView
+                  horizontal
+                  keyboardShouldPersistTaps="handled"
+                  showsHorizontalScrollIndicator={false}
+                  style={{ flexGrow: 0 }}
+                  contentContainerStyle={styles.quickReplyRow}
+                >
                   {QUICK_REPLIES.map((qr) => (
                     <TouchableOpacity key={qr} style={styles.quickChip} onPress={() => sendDm(qr)}>
                       <Text style={styles.quickChipText}>{qr}</Text>
@@ -403,7 +533,8 @@ export default function ChatScreen() {
                     value={draft}
                     onChangeText={setDraft}
                     placeholder={`Message ${activeThread.name}...`}
-                    placeholderTextColor={COLORS.textSecondary}
+                    placeholderTextColor="#5C6478"
+                    returnKeyType="send"
                     onSubmitEditing={() => sendDm()}
                     style={styles.dmInput}
                   />
@@ -414,88 +545,272 @@ export default function ChatScreen() {
                     accessibilityRole="button"
                     accessibilityLabel="Send message"
                   >
-                    <Send size={15} color="#FFFFFF" />
+                    <Send size={15} color="#05060A" />
                   </TouchableOpacity>
                 </View>
               </>
             ) : null}
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* New Chat Contact Picker Modal */}
-      <Modal visible={newChatOpen} transparent animationType="slide" onRequestClose={() => setNewChatOpen(false)}>
+      <Modal
+        visible={newChatOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setNewChatOpen(false)}
+      >
         <View style={styles.backdrop}>
-          <View style={[styles.newChatSheet, { paddingBottom: Math.max(insets.bottom + 16, 22) }]}>
+          <View
+            style={[
+              styles.newChatSheet,
+              {
+                maxWidth: isTablet ? 520 : 480,
+                maxHeight: Math.min(Math.round(height * 0.72), 460),
+                paddingHorizontal: horizontalPad,
+                paddingBottom: Math.max(insets.bottom + 16, 22),
+              },
+            ]}
+          >
+            <View style={styles.handle} />
             <View style={styles.dmHeader}>
-              <Text style={styles.dmName}>Start New Chat</Text>
+              <Text style={styles.dmName}>New message</Text>
               <TouchableOpacity
                 onPress={() => setNewChatOpen(false)}
                 style={styles.closeBtn}
                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                accessibilityRole="button"
-                accessibilityLabel="Close new chat"
               >
                 <X size={16} color={COLORS.textSecondary} />
               </TouchableOpacity>
             </View>
-            {NEW_CONTACTS.map((c) => (
-              <TouchableOpacity key={c.name} style={styles.chatCard} onPress={() => startThreadWith(c)}>
-                <View style={styles.avatar}>
-                  <ThreadAvatar uri={c.avatar} name={c.name} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.chatName}>{c.name}</Text>
-                  <Text style={styles.chatPreview}>{c.badge} • Tap to message</Text>
-                </View>
-              </TouchableOpacity>
-            ))}
+            <ScrollView showsVerticalScrollIndicator={false} style={{ flexGrow: 0 }}>
+              {NEW_CONTACTS.map((c) => (
+                <TouchableOpacity key={c.name} style={styles.newContactRow} onPress={() => startThreadWith(c)}>
+                  <View style={styles.avatarSmall}>
+                    <ThreadAvatar uri={c.avatar} name={c.name} />
+                  </View>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.chatName} numberOfLines={1}>
+                      {c.name}
+                    </Text>
+                    <Text style={styles.chatPreview} numberOfLines={1}>
+                      {c.badge}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
           </View>
         </View>
       </Modal>
 
-      {/* Interactive 1v1 VoIP Call Modal */}
-      <Modal visible={!!callTarget} transparent animationType="fade" onRequestClose={() => setCallTarget(null)}>
+      {/* 1v1 Voice & Video Call Modal */}
+      <Modal
+        visible={!!callTarget}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setCallTarget(null)}
+      >
         <View style={styles.callOverlay}>
           {callTarget ? (
-            <View style={[styles.callCard, { paddingBottom: Math.max(insets.bottom + 24, 32) }]}>
-              <Text style={styles.callTag}>INDIGO HD 1v1 VOIP</Text>
-              <View style={styles.callAvatar}>
-                <ThreadAvatar uri={callTarget.avatar} name={callTarget.name} />
+            callMode === 'video' ? (
+              <View style={styles.videoStage}>
+                {/* Remote Video Feed */}
+                <Image
+                  source={{ uri: callTarget.avatar }}
+                  style={styles.remoteVideoBg}
+                  resizeMode="cover"
+                  blurRadius={callState === 'ringing' ? 8 : 0}
+                />
+                <LinearGradient
+                  colors={['rgba(5,6,10,0.75)', 'rgba(5,6,10,0.12)', 'rgba(5,6,10,0.88)']}
+                  locations={[0, 0.45, 1]}
+                  style={StyleSheet.absoluteFillObject}
+                />
+
+                {/* Top Info + Floating Self Preview */}
+                <View
+                  style={[
+                    styles.videoTopBar,
+                    {
+                      paddingTop: Math.max(insets.top + 12, 22),
+                      paddingHorizontal: horizontalPad,
+                    },
+                  ]}
+                >
+                  <View style={styles.videoMeta}>
+                    <Text style={styles.videoName} numberOfLines={1}>
+                      {callTarget.name}
+                    </Text>
+                    <Text style={styles.videoTimer}>
+                      {callState === 'ringing'
+                        ? 'Video calling...'
+                        : `${String(Math.floor(callSeconds / 60)).padStart(2, '0')}:${String(callSeconds % 60).padStart(2, '0')}`}
+                    </Text>
+                  </View>
+
+                  <View
+                    style={[
+                      styles.selfPip,
+                      isCompact && { width: 80, height: 112 },
+                    ]}
+                  >
+                    {callCameraOn ? (
+                      <>
+                        <Image
+                          source={{
+                            uri: user?.avatar || 'https://i.pravatar.cc/200?u=indigo-you',
+                          }}
+                          style={styles.selfPipImg}
+                          resizeMode="cover"
+                        />
+                        <View style={styles.selfPipTag}>
+                          <Text style={styles.selfPipTagText}>
+                            {callFrontCamera ? 'Front' : 'Rear'}
+                          </Text>
+                        </View>
+                      </>
+                    ) : (
+                      <View style={styles.selfPipOff}>
+                        <VideoOff size={18} color="#94A3B8" />
+                        <Text style={styles.selfPipOffText}>Cam off</Text>
+                      </View>
+                    )}
+                  </View>
+                </View>
+
+                {/* Bottom Video Controls */}
+                <View
+                  style={[
+                    styles.videoDock,
+                    {
+                      paddingBottom: Math.max(insets.bottom + 20, 28),
+                      paddingHorizontal: horizontalPad,
+                    },
+                  ]}
+                >
+                  <View style={[styles.callControls, { marginTop: 0 }, isCompact && { gap: 12 }]}>
+                    <TouchableOpacity
+                      style={[styles.callCtrlBtn, callMuted && styles.callCtrlActive]}
+                      onPress={() => setCallMuted((m) => !m)}
+                    >
+                      {callMuted ? <MicOff size={20} color="#F8FAFC" /> : <Mic size={20} color="#F8FAFC" />}
+                      <Text style={styles.callCtrlLabel}>{callMuted ? 'Muted' : 'Mic'}</Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={[styles.callCtrlBtn, !callCameraOn && styles.callCtrlActive]}
+                      onPress={() => setCallCameraOn((c) => !c)}
+                    >
+                      {callCameraOn ? <Video size={20} color="#F8FAFC" /> : <VideoOff size={20} color="#F8FAFC" />}
+                      <Text style={styles.callCtrlLabel}>{callCameraOn ? 'Cam' : 'Cam off'}</Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={styles.callCtrlBtn}
+                      onPress={() => {
+                        if (callCameraOn) {
+                          setCallFrontCamera((f) => !f);
+                        } else {
+                          setCallSpeaker((s) => !s);
+                        }
+                      }}
+                    >
+                      {callCameraOn ? (
+                        <>
+                          <RefreshCw size={19} color="#F8FAFC" />
+                          <Text style={styles.callCtrlLabel}>Flip</Text>
+                        </>
+                      ) : callSpeaker ? (
+                        <>
+                          <Volume2 size={20} color="#F8FAFC" />
+                          <Text style={styles.callCtrlLabel}>Speaker</Text>
+                        </>
+                      ) : (
+                        <>
+                          <VolumeX size={20} color="#F8FAFC" />
+                          <Text style={styles.callCtrlLabel}>Earpiece</Text>
+                        </>
+                      )}
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={[styles.callCtrlBtn, styles.hangupBtn]}
+                      onPress={() => setCallTarget(null)}
+                    >
+                      <PhoneOff size={20} color="#FFFFFF" />
+                      <Text style={styles.callCtrlLabel}>End</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
               </View>
-              <Text style={styles.callName}>{callTarget.name}</Text>
-              <Text style={styles.callStatus}>
-                {callState === 'ringing'
-                  ? 'Ringing...'
-                  : `${String(Math.floor(callSeconds / 60)).padStart(2, '0')}:${String(callSeconds % 60).padStart(2, '0')} • Encrypted`}
-              </Text>
+            ) : (
+              <ScrollView
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={[
+                  styles.callScroll,
+                  {
+                    paddingTop: Math.max(insets.top + 20, 28),
+                    paddingBottom: Math.max(insets.bottom + 24, 32),
+                  },
+                ]}
+              >
+                <View style={styles.callCard}>
+                  <View
+                    style={[
+                      styles.callAvatar,
+                      isShort && { width: 84, height: 84, borderRadius: 42 },
+                    ]}
+                  >
+                    <ThreadAvatar uri={callTarget.avatar} name={callTarget.name} />
+                  </View>
+                  <Text style={styles.callName}>{callTarget.name}</Text>
+                  <Text style={styles.callStatus}>
+                    {callState === 'ringing'
+                      ? 'Ringing...'
+                      : `${String(Math.floor(callSeconds / 60)).padStart(2, '0')}:${String(callSeconds % 60).padStart(2, '0')}`}
+                  </Text>
 
-              <View style={styles.callControls}>
-                <TouchableOpacity
-                  style={[styles.callCtrlBtn, callMuted && styles.callCtrlActive]}
-                  onPress={() => setCallMuted((m) => !m)}
-                >
-                  {callMuted ? <MicOff size={20} color="#FFFFFF" /> : <Mic size={20} color="#FFFFFF" />}
-                  <Text style={styles.callCtrlLabel}>{callMuted ? 'Muted' : 'Mic'}</Text>
-                </TouchableOpacity>
+                  <View style={[styles.callControls, isCompact && { gap: 12 }]}>
+                    <TouchableOpacity
+                      style={[styles.callCtrlBtn, callMuted && styles.callCtrlActive]}
+                      onPress={() => setCallMuted((m) => !m)}
+                    >
+                      {callMuted ? <MicOff size={20} color="#F8FAFC" /> : <Mic size={20} color="#F8FAFC" />}
+                      <Text style={styles.callCtrlLabel}>{callMuted ? 'Muted' : 'Mic'}</Text>
+                    </TouchableOpacity>
 
-                <TouchableOpacity
-                  style={[styles.callCtrlBtn, callSpeaker && styles.callCtrlActive]}
-                  onPress={() => setCallSpeaker((s) => !s)}
-                >
-                  {callSpeaker ? <Volume2 size={20} color="#FFFFFF" /> : <VolumeX size={20} color="#FFFFFF" />}
-                  <Text style={styles.callCtrlLabel}>{callSpeaker ? 'Speaker' : 'Earpiece'}</Text>
-                </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.callCtrlBtn}
+                      onPress={() => {
+                        setCallMode('video');
+                        setCallCameraOn(true);
+                      }}
+                    >
+                      <Video size={20} color="#F8FAFC" />
+                      <Text style={styles.callCtrlLabel}>Video</Text>
+                    </TouchableOpacity>
 
-                <TouchableOpacity
-                  style={[styles.callCtrlBtn, styles.hangupBtn]}
-                  onPress={() => setCallTarget(null)}
-                >
-                  <PhoneOff size={20} color="#FFFFFF" />
-                  <Text style={styles.callCtrlLabel}>End</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
+                    <TouchableOpacity
+                      style={[styles.callCtrlBtn, callSpeaker && styles.callCtrlActive]}
+                      onPress={() => setCallSpeaker((s) => !s)}
+                    >
+                      {callSpeaker ? <Volume2 size={20} color="#F8FAFC" /> : <VolumeX size={20} color="#F8FAFC" />}
+                      <Text style={styles.callCtrlLabel}>Speaker</Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={[styles.callCtrlBtn, styles.hangupBtn]}
+                      onPress={() => setCallTarget(null)}
+                    >
+                      <PhoneOff size={20} color="#FFFFFF" />
+                      <Text style={styles.callCtrlLabel}>End</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              </ScrollView>
+            )
           ) : null}
         </View>
       </Modal>
@@ -510,94 +825,299 @@ export default function ChatScreen() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: COLORS.bgPrimary },
-  shell: { flex: 1, width: '100%', maxWidth: 720, alignSelf: 'center', gap: 12 },
+  screen: { flex: 1, backgroundColor: '#05060A' },
+  shell: { flex: 1, width: '100%', maxWidth: 680, alignSelf: 'center', gap: 10 },
   headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  chatHeader: { color: COLORS.textPrimary, fontSize: 22, fontWeight: '800' },
-  onlineChip: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: 'rgba(16,185,129,0.14)', paddingHorizontal: 10, paddingVertical: 4, borderRadius: RADIUS.full },
-  greenDot: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: COLORS.emerald },
-  onlineChipText: { color: COLORS.emerald, fontSize: 11, fontWeight: '700' },
+  chatHeader: { color: '#F8FAFC', fontSize: 22, fontWeight: '800', letterSpacing: -0.5 },
+  newChatBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#F5D08A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tabBar: {
+    flexDirection: 'row',
+    gap: 24,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.06)',
+  },
+  tabBtn: { paddingTop: 4, alignItems: 'center' },
+  tabText: { color: '#64748B', fontSize: 14.5, fontWeight: '600' },
+  tabTextActive: { color: '#F8FAFC', fontWeight: '700' },
+  tabUnderline: {
+    marginTop: 7,
+    height: 2.5,
+    width: 22,
+    borderRadius: 2,
+    backgroundColor: '#F5D08A',
+  },
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: COLORS.bgCard,
-    borderRadius: RADIUS.full,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
+    backgroundColor: '#11131D',
+    borderRadius: 14,
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingVertical: 9,
   },
-  searchInput: { flex: 1, color: COLORS.textPrimary, fontSize: 13, padding: 0 },
-  chatCard: {
+  searchInput: { flex: 1, color: '#F8FAFC', fontSize: 13.5, padding: 0 },
+  threadRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    backgroundColor: COLORS.bgCard,
-    padding: 13,
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
+    paddingVertical: 13,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.05)',
   },
-  avatarWrap: { width: 46, height: 46 },
-  avatar: { width: 46, height: 46, borderRadius: 23, backgroundColor: COLORS.accentIndigo, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  avatarWrap: { width: 48, height: 48 },
+  avatar: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: '#171A26',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
   avatarImg: { width: '100%', height: '100%' },
-  avatarText: { color: COLORS.textPrimary, fontWeight: '800', fontSize: 16 },
-  statusDot: { position: 'absolute', bottom: 0, right: 0, width: 12, height: 12, borderRadius: 6, backgroundColor: COLORS.emerald, borderWidth: 2, borderColor: COLORS.bgCard },
-  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  chatName: { color: COLORS.textPrimary, fontWeight: '700', fontSize: 14.5 },
-  badgePill: { backgroundColor: 'rgba(245,158,11,0.16)', paddingHorizontal: 7, paddingVertical: 2, borderRadius: RADIUS.full },
-  badgeText: { color: COLORS.gold, fontSize: 10, fontWeight: '800' },
-  chatPreview: { color: COLORS.textSecondary, fontSize: 12.5, marginTop: 3 },
+  avatarText: { color: '#F8FAFC', fontWeight: '800', fontSize: 17 },
+  statusDot: {
+    position: 'absolute',
+    bottom: 0,
+    right: 0,
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    backgroundColor: '#34D399',
+    borderWidth: 2,
+    borderColor: '#05060A',
+  },
+  systemIconWrap: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#11131D',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  threadMid: { flex: 1, minWidth: 0 },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  chatName: { color: '#F8FAFC', fontWeight: '700', fontSize: 15, flexShrink: 1 },
+  badgeText: { color: '#F5D08A', fontSize: 11, fontWeight: '600', flexShrink: 1 },
+  chatPreview: { color: '#64748B', fontSize: 13, marginTop: 3 },
   rightCol: { alignItems: 'flex-end', gap: 6 },
-  chatTime: { color: COLORS.textSecondary, fontSize: 11 },
-  unreadBadge: { minWidth: 20, height: 20, borderRadius: 10, backgroundColor: COLORS.accentMagenta, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5 },
-  unreadText: { color: '#FFFFFF', fontSize: 10.5, fontWeight: '800' },
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.72)', justifyContent: 'flex-end' },
+  chatTime: { color: '#64748B', fontSize: 11.5 },
+  unreadBadge: {
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#F5D08A',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 5,
+  },
+  unreadText: { color: '#05060A', fontSize: 10.5, fontWeight: '800' },
+  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.8)', justifyContent: 'flex-end' },
+  handle: {
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    alignSelf: 'center',
+  },
   sheet: {
     width: '100%',
-    maxWidth: 540,
     alignSelf: 'center',
-    height: '76%',
-    backgroundColor: COLORS.bgCard,
-    borderTopLeftRadius: RADIUS.lg,
-    borderTopRightRadius: RADIUS.lg,
-    padding: SPACING.lg,
+    backgroundColor: '#11131D',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderTopWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+    paddingTop: 10,
+    gap: 10,
+  },
+  dmHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.06)',
+    paddingBottom: 11,
+    gap: 8,
+  },
+  dmLeft: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1, minWidth: 0 },
+  avatarSmall: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#171A26',
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dmName: { color: '#F8FAFC', fontSize: 15.5, fontWeight: '700' },
+  dmStatus: { color: '#34D399', fontSize: 11.5 },
+  dmActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  callIconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#171A26',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  voipBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#F5D08A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  closeBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#171A26',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dmList: { flex: 1 },
+  bubble: { maxWidth: '80%', paddingHorizontal: 13, paddingVertical: 9, borderRadius: 18, gap: 3 },
+  bubbleMe: { alignSelf: 'flex-end', backgroundColor: '#F5D08A' },
+  bubbleThem: { alignSelf: 'flex-start', backgroundColor: '#1A1E2E' },
+  bubbleText: { color: '#F8FAFC', fontSize: 14, lineHeight: 19 },
+  bubbleTime: { color: 'rgba(248,250,252,0.5)', fontSize: 10, alignSelf: 'flex-end' },
+  quickReplyRow: { gap: 8, paddingVertical: 2 },
+  quickChip: {
+    backgroundColor: '#171A26',
+    borderRadius: RADIUS.full,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  quickChipText: { color: '#CBD5E1', fontSize: 12, fontWeight: '600' },
+  dmInputRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
+  dmInput: {
+    flex: 1,
+    backgroundColor: '#171A26',
+    color: '#F8FAFC',
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderRadius: RADIUS.full,
+    fontSize: 13.5,
+  },
+  sendBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#F5D08A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  newChatSheet: {
+    width: '100%',
+    alignSelf: 'center',
+    backgroundColor: '#11131D',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderTopWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+    paddingTop: 10,
+    gap: 10,
+  },
+  newContactRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 11,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.05)',
+  },
+  callOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(5,6,10,0.96)',
+  },
+  callScroll: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: SPACING.xl,
+  },
+  callCard: {
+    width: '100%',
+    maxWidth: 360,
+    alignItems: 'center',
+    gap: 14,
+  },
+  callAvatar: {
+    width: 104,
+    height: 104,
+    borderRadius: 52,
+    backgroundColor: '#171A26',
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: '#F5D08A',
+  },
+  callName: { color: '#F8FAFC', fontSize: 24, fontWeight: '800' },
+  callStatus: { color: '#94A3B8', fontSize: 14, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  callControls: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 20, marginTop: 24 },
+  callCtrlBtn: {
+    width: 66,
+    height: 66,
+    borderRadius: 33,
+    backgroundColor: '#171A26',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+  },
+  callCtrlActive: { backgroundColor: '#2B324A' },
+  hangupBtn: { backgroundColor: '#DC2626' },
+  callCtrlLabel: { color: '#CBD5E1', fontSize: 11, fontWeight: '600' },
+  videoStage: {
+    flex: 1,
+    width: '100%',
+    backgroundColor: '#05060A',
+    justifyContent: 'space-between',
+  },
+  remoteVideoBg: {
+    ...StyleSheet.absoluteFillObject,
+    width: '100%',
+    height: '100%',
+  },
+  videoTopBar: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
     gap: 12,
   },
-  dmHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.1)', paddingBottom: 10 },
-  dmLeft: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  avatarSmall: { width: 38, height: 38, borderRadius: 19, backgroundColor: COLORS.accentIndigo, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
-  dmName: { color: COLORS.textPrimary, fontSize: 15.5, fontWeight: '800' },
-  dmStatus: { color: COLORS.emerald, fontSize: 11 },
-  dmActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  voipBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: COLORS.emerald, paddingHorizontal: 10, paddingVertical: 7, borderRadius: RADIUS.full },
-  closeBtn: { width: 30, height: 30, borderRadius: 15, backgroundColor: COLORS.bgPrimary, alignItems: 'center', justifyContent: 'center' },
-  dmList: { flex: 1 },
-  bubble: { maxWidth: '80%', paddingHorizontal: 12, paddingVertical: 8, borderRadius: RADIUS.md, gap: 2 },
-  bubbleMe: { alignSelf: 'flex-end', backgroundColor: COLORS.accentIndigo },
-  bubbleThem: { alignSelf: 'flex-start', backgroundColor: COLORS.bgPrimary, borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)' },
-  bubbleText: { color: '#FFFFFF', fontSize: 13.5 },
-  bubbleTime: { color: 'rgba(255,255,255,0.6)', fontSize: 10, alignSelf: 'flex-end' },
-  dmInputRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
-  dmInput: { flex: 1, backgroundColor: COLORS.bgPrimary, color: COLORS.textPrimary, paddingHorizontal: 14, paddingVertical: 10, borderRadius: RADIUS.full, borderWidth: 1, borderColor: COLORS.borderSubtle, fontSize: 13 },
-  sendBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: COLORS.accentMagenta, alignItems: 'center', justifyContent: 'center' },
-  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  newChatBtn: { width: 32, height: 32, borderRadius: 16, backgroundColor: COLORS.accentIndigo, alignItems: 'center', justifyContent: 'center' },
-  voipText: { color: COLORS.bgPrimary, fontSize: 11.5, fontWeight: '800' },
-  quickReplyRow: { gap: 8, paddingVertical: 2 },
-  quickChip: { backgroundColor: COLORS.bgPrimary, borderWidth: 1, borderColor: 'rgba(99,102,241,0.4)', borderRadius: RADIUS.full, paddingHorizontal: 12, paddingVertical: 6 },
-  quickChipText: { color: COLORS.textPrimary, fontSize: 12, fontWeight: '600' },
-  newChatSheet: { width: '100%', maxWidth: 520, alignSelf: 'center', backgroundColor: COLORS.bgCard, borderTopLeftRadius: RADIUS.lg, borderTopRightRadius: RADIUS.lg, padding: SPACING.lg, gap: 10 },
-  callOverlay: { flex: 1, backgroundColor: 'rgba(6,8,16,0.95)', justifyContent: 'center', alignItems: 'center', padding: SPACING.xl },
-  callCard: { width: '100%', maxWidth: 380, backgroundColor: COLORS.bgCard, borderRadius: 24, padding: SPACING.xl, alignItems: 'center', gap: 14, borderWidth: 1, borderColor: 'rgba(99,102,241,0.35)' },
-  callTag: { color: COLORS.emerald, fontSize: 11, fontWeight: '800', letterSpacing: 1 },
-  callAvatar: { width: 96, height: 96, borderRadius: 48, backgroundColor: COLORS.accentIndigo, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', borderWidth: 3, borderColor: COLORS.emerald },
-  callName: { color: COLORS.textPrimary, fontSize: 22, fontWeight: '800' },
-  callStatus: { color: COLORS.textSecondary, fontSize: 13.5, fontWeight: '600' },
-  callControls: { flexDirection: 'row', gap: 16, marginTop: 12 },
-  callCtrlBtn: { width: 68, height: 68, borderRadius: 34, backgroundColor: COLORS.bgPrimary, alignItems: 'center', justifyContent: 'center', gap: 4, borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)' },
-  callCtrlActive: { backgroundColor: COLORS.accentIndigo, borderColor: COLORS.accentIndigoGlow },
-  hangupBtn: { backgroundColor: COLORS.danger, borderColor: COLORS.danger },
-  callCtrlLabel: { color: '#FFFFFF', fontSize: 10.5, fontWeight: '700' },
+  videoMeta: { flex: 1, minWidth: 0, gap: 3 },
+  videoName: { color: '#F8FAFC', fontSize: 22, fontWeight: '800', letterSpacing: -0.3 },
+  videoTimer: { color: '#E2E8F0', fontSize: 13.5, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  selfPip: {
+    width: 96,
+    height: 134,
+    borderRadius: 16,
+    overflow: 'hidden',
+    backgroundColor: '#11131D',
+    borderWidth: 1.5,
+    borderColor: 'rgba(245,208,138,0.65)',
+  },
+  selfPipImg: { width: '100%', height: '100%' },
+  selfPipTag: {
+    position: 'absolute',
+    bottom: 6,
+    right: 6,
+    backgroundColor: 'rgba(5,6,10,0.72)',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 8,
+  },
+  selfPipTagText: { color: '#F8FAFC', fontSize: 10, fontWeight: '600' },
+  selfPipOff: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 5 },
+  selfPipOffText: { color: '#94A3B8', fontSize: 11, fontWeight: '600' },
+  videoDock: { width: '100%', alignItems: 'center' },
 });

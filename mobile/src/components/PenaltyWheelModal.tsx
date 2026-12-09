@@ -1,7 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Modal, View, Text, TouchableOpacity, Animated, Easing, StyleSheet } from 'react-native';
+import {
+  Modal,
+  View,
+  Text,
+  TouchableOpacity,
+  Animated,
+  Easing,
+  StyleSheet,
+  useWindowDimensions,
+} from 'react-native';
 import { Swords } from 'lucide-react-native';
-import { COLORS, RADIUS, SPACING } from '../theme/tokens';
+import { LinearGradient } from './LinearGradient';
+import { RADIUS } from '../theme/tokens';
 
 const DARES = [
   'Do 20 push-ups live',
@@ -20,9 +30,14 @@ interface Props {
 }
 
 export default function PenaltyWheelModal({ visible, winner, onClose }: Props) {
+  const { width } = useWindowDimensions();
   const [dareIndex, setDareIndex] = useState(0);
   const [settled, setSettled] = useState(false);
   const spinAnim = useRef(new Animated.Value(0)).current;
+
+  const isCompact = width < 360;
+  const cardWidth = Math.min(Math.round(width * 0.88), 372);
+  const wheelSize = isCompact ? 104 : 118;
 
   useEffect(() => {
     if (!visible) return;
@@ -60,19 +75,42 @@ export default function PenaltyWheelModal({ visible, winner, onClose }: Props) {
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.backdrop}>
-        <View style={styles.card}>
+        <View style={[styles.card, { width: cardWidth }]}>
           <View style={styles.badge}>
-            <Swords size={14} color="#2A1700" />
-            <Text style={styles.badgeText}>PK BATTLE COMPLETE</Text>
+            <Swords size={13} color="#F5D08A" />
+            <Text style={styles.badgeText}>PK Finished</Text>
           </View>
 
-          <Text style={styles.winnerText}>
-            {winner === 'red' ? 'Red Squad Wins!' : winner === 'blue' ? 'Blue Squad Wins!' : "It's a Draw!"}
+          <Text style={[styles.winnerText, isCompact && { fontSize: 19 }]}>
+            {winner === 'red'
+              ? 'Red Squad Wins!'
+              : winner === 'blue'
+                ? 'Blue Squad Wins!'
+                : "It's a Draw!"}
           </Text>
 
-          <Animated.View style={[styles.wheel, { transform: [{ rotate }] }]}>
-            <View style={styles.wheelInner}>
-              <Text style={styles.wheelLabel}>{settled ? 'DARE LOCKED' : 'SPINNING...'}</Text>
+          <Animated.View
+            style={[
+              styles.wheel,
+              {
+                width: wheelSize,
+                height: wheelSize,
+                borderRadius: wheelSize / 2,
+                transform: [{ rotate }],
+              },
+            ]}
+          >
+            <View
+              style={[
+                styles.wheelInner,
+                {
+                  width: wheelSize - 26,
+                  height: wheelSize - 26,
+                  borderRadius: (wheelSize - 26) / 2,
+                },
+              ]}
+            >
+              <Text style={styles.wheelLabel}>{settled ? 'Dare set' : 'Spinning...'}</Text>
             </View>
           </Animated.View>
 
@@ -80,10 +118,17 @@ export default function PenaltyWheelModal({ visible, winner, onClose }: Props) {
             <Text style={styles.dareText}>{DARES[dareIndex]}</Text>
           </View>
 
-          <Text style={styles.loserText}>Fun Penalty for the losing host</Text>
+          <Text style={styles.loserText}>Penalty dare for the losing side</Text>
 
-          <TouchableOpacity style={styles.closeBtn} onPress={onClose}>
-            <Text style={styles.closeText}>{settled ? 'Accept & Close' : 'Skip Spin'}</Text>
+          <TouchableOpacity onPress={onClose} activeOpacity={0.9} style={{ width: '100%' }}>
+            <LinearGradient
+              colors={['#FDE68A', '#E5A93C']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+              style={styles.closeBtn}
+            >
+              <Text style={styles.closeText}>{settled ? 'Accept & Close' : 'Skip Spin'}</Text>
+            </LinearGradient>
           </TouchableOpacity>
         </View>
       </View>
@@ -92,44 +137,71 @@ export default function PenaltyWheelModal({ visible, winner, onClose }: Props) {
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.75)', alignItems: 'center', justifyContent: 'center', padding: SPACING.xl },
+  backdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.78)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+  },
   card: {
-    width: '100%',
-    maxWidth: 380,
-    backgroundColor: COLORS.bgCard,
-    borderRadius: RADIUS.lg,
+    backgroundColor: '#11131D',
+    borderRadius: 24,
     borderWidth: 1,
-    borderColor: 'rgba(245,158,11,0.35)',
-    padding: SPACING.xl,
+    borderColor: 'rgba(255,255,255,0.08)',
+    padding: 22,
     alignItems: 'center',
     gap: 12,
   },
-  badge: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: COLORS.gold, paddingHorizontal: 10, paddingVertical: 4, borderRadius: RADIUS.full },
-  badgeText: { color: '#2A1700', fontSize: 10.5, fontWeight: '800' },
-  winnerText: { color: COLORS.textPrimary, fontSize: 22, fontWeight: '800', textAlign: 'center' },
+  badge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(245,208,138,0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(245,208,138,0.3)',
+    paddingHorizontal: 12,
+    paddingVertical: 4.5,
+    borderRadius: RADIUS.full,
+  },
+  badgeText: { color: '#F5D08A', fontSize: 11, fontWeight: '700' },
+  winnerText: {
+    color: '#F8FAFC',
+    fontSize: 22,
+    fontWeight: '800',
+    textAlign: 'center',
+    letterSpacing: -0.3,
+  },
   wheel: {
-    width: 118,
-    height: 118,
-    borderRadius: 59,
-    borderWidth: 4,
-    borderColor: COLORS.gold,
+    borderWidth: 3.5,
+    borderColor: '#F5D08A',
     borderStyle: 'dashed',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(245,158,11,0.1)',
+    backgroundColor: 'rgba(245,208,138,0.08)',
   },
-  wheelInner: { width: 88, height: 88, borderRadius: 44, backgroundColor: COLORS.bgPrimary, alignItems: 'center', justifyContent: 'center', padding: 6 },
-  wheelLabel: { color: COLORS.gold, fontSize: 10, fontWeight: '800', textAlign: 'center' },
+  wheelInner: {
+    backgroundColor: '#171A26',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 6,
+  },
+  wheelLabel: { color: '#F5D08A', fontSize: 11, fontWeight: '800', textAlign: 'center' },
   dareCard: {
     width: '100%',
-    backgroundColor: COLORS.bgPrimary,
-    borderRadius: RADIUS.md,
-    padding: 12,
+    backgroundColor: '#171A26',
+    borderRadius: 14,
+    padding: 14,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
+    borderColor: 'rgba(255,255,255,0.06)',
   },
-  dareText: { color: COLORS.textPrimary, fontSize: 14, fontWeight: '700', textAlign: 'center' },
-  loserText: { color: COLORS.textSecondary, fontSize: 12 },
-  closeBtn: { backgroundColor: COLORS.accentIndigo, paddingHorizontal: 24, paddingVertical: 11, borderRadius: RADIUS.full, marginTop: 2 },
-  closeText: { color: '#FFFFFF', fontWeight: '800', fontSize: 13.5 },
+  dareText: { color: '#F8FAFC', fontSize: 14, fontWeight: '700', textAlign: 'center' },
+  loserText: { color: '#94A3B8', fontSize: 12 },
+  closeBtn: {
+    paddingVertical: 13,
+    borderRadius: RADIUS.full,
+    alignItems: 'center',
+    marginTop: 2,
+  },
+  closeText: { color: '#05060A', fontWeight: '800', fontSize: 14 },
 });

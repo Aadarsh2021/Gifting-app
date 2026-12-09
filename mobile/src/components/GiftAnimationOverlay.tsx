@@ -10,6 +10,7 @@ import {
   UIManager,
   StyleProp,
   ViewStyle,
+  useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from './LinearGradient';
@@ -27,7 +28,7 @@ import {
   type LucideIcon,
 } from 'lucide-react-native';
 import { useGiftStore } from '../store/useGiftStore';
-import { COLORS, RADIUS, SPACING } from '../theme/tokens';
+import { RADIUS } from '../theme/tokens';
 
 interface LottieProps {
   source: number | Record<string, unknown>;
@@ -45,39 +46,44 @@ const NativeLottieView = hasNativeLottie
   : null;
 
 const GIFT_ICONS: Record<number, { icon: LucideIcon; grad: readonly [string, string] }> = {
-  1: { icon: Heart, grad: ['#EC4899', '#9D174D'] },
-  2: { icon: Coffee, grad: ['#F59E0B', '#B45309'] },
-  3: { icon: Mic, grad: ['#6366F1', '#3730A3'] },
-  4: { icon: Crown, grad: ['#F59E0B', '#EC4899'] },
-  5: { icon: Sparkles, grad: ['#EC4899', '#6366F1'] },
-  6: { icon: Car, grad: ['#10B981', '#2563EB'] },
-  7: { icon: Shield, grad: ['#8B5CF6', '#DB2777'] },
-  8: { icon: Plane, grad: ['#F59E0B', '#EF4444'] },
+  1: { icon: Heart, grad: ['#F472B6', '#9D174D'] },
+  2: { icon: Coffee, grad: ['#F5D08A', '#B45309'] },
+  3: { icon: Mic, grad: ['#818CF8', '#3730A3'] },
+  4: { icon: Crown, grad: ['#FDE68A', '#D97706'] },
+  5: { icon: Sparkles, grad: ['#F472B6', '#6366F1'] },
+  6: { icon: Car, grad: ['#34D399', '#059669'] },
+  7: { icon: Shield, grad: ['#A78BFA', '#6D28D9'] },
+  8: { icon: Plane, grad: ['#FDE68A', '#E5A93C'] },
 };
 
 const SPARKLE_SEEDS = [
-  { x: -120, delay: 0, color: '#FDE047' },
-  { x: -90, delay: 110, color: '#EC4899' },
+  { x: -120, delay: 0, color: '#FDE68A' },
+  { x: -90, delay: 110, color: '#F472B6' },
   { x: -55, delay: 220, color: '#34D399' },
   { x: -20, delay: 70, color: '#818CF8' },
-  { x: 20, delay: 170, color: '#F59E0B' },
+  { x: 20, delay: 170, color: '#F5D08A' },
   { x: 55, delay: 280, color: '#F472B6' },
-  { x: 90, delay: 90, color: '#60A5FA' },
-  { x: 120, delay: 240, color: '#FDE047' },
+  { x: 90, delay: 90, color: '#FDE68A' },
+  { x: 120, delay: 240, color: '#E5A93C' },
   { x: -75, delay: 330, color: '#A78BFA' },
   { x: 75, delay: 310, color: '#34D399' },
   { x: -35, delay: 150, color: '#FB7185' },
-  { x: 40, delay: 40, color: '#FBBF24' },
+  { x: 40, delay: 40, color: '#F5D08A' },
 ];
+
+function cleanLabel(text: string): string {
+  return text.replace(/\bRoyal\b/g, 'Velvet');
+}
 
 function Marquee({ text }: { text: string }) {
   const anim = useRef(new Animated.Value(220)).current;
+  const label = cleanLabel(text);
 
   useEffect(() => {
     anim.setValue(220);
     const animation = Animated.loop(
       Animated.timing(anim, {
-        toValue: -Math.max(240, text.length * 8),
+        toValue: -Math.max(240, label.length * 8),
         duration: 6500,
         easing: Easing.linear,
         useNativeDriver: true,
@@ -85,17 +91,17 @@ function Marquee({ text }: { text: string }) {
     );
     animation.start();
     return () => animation.stop();
-  }, [text, anim]);
+  }, [label, anim]);
 
   return (
     <LinearGradient
-      colors={['rgba(79, 70, 229, 0.92)', 'rgba(180, 19, 109, 0.92)']}
+      colors={['rgba(17,19,29,0.94)', 'rgba(28,22,12,0.94)']}
       start={{ x: 0, y: 0 }}
       end={{ x: 1, y: 0 }}
       style={styles.marqueeTrack}
     >
       <Animated.Text style={[styles.marqueeText, { transform: [{ translateX: anim }] }]} numberOfLines={1}>
-        {text}
+        {label}
       </Animated.Text>
     </LinearGradient>
   );
@@ -141,6 +147,8 @@ function RisingSparkle({ x, delay, color }: { x: number; delay: number; color: s
 
 export default function GiftAnimationOverlay() {
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const isCompact = width < 360;
   const {
     activeFullGift,
     comboBanner,
@@ -189,7 +197,6 @@ export default function GiftAnimationOverlay() {
     return () => clearTimeout(t);
   }, [vipEntrance, clearEntrance, entranceSlide]);
 
-  // Safety auto-dismiss so full-screen overlay NEVER freezes even if Lottie fails
   useEffect(() => {
     if (!activeFullGift) return;
     scaleAnim.setValue(0.45);
@@ -281,6 +288,9 @@ export default function GiftAnimationOverlay() {
           ? Crown
           : Car;
 
+  const rideDisplay = vipEntrance ? cleanLabel(vipEntrance.rideName) : '';
+  const stageSize = isCompact ? 220 : 260;
+
   return (
     <View style={styles.container} pointerEvents="none">
       {marqueeText ? (
@@ -293,27 +303,27 @@ export default function GiftAnimationOverlay() {
         <Animated.View
           style={[
             styles.entranceBannerWrap,
-            { top: Math.max(insets.top + 48, 58), transform: [{ translateX: entranceSlide }] },
+            { top: Math.max(insets.top + 46, 56), transform: [{ translateX: entranceSlide }] },
           ]}
         >
           <LinearGradient
-            colors={['rgba(245, 158, 11, 0.96)', 'rgba(180, 19, 109, 0.96)']}
+            colors={['#FDE68A', '#E5A93C']}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 0 }}
             style={styles.entranceBanner}
           >
             <View style={styles.entranceIconCircle}>
-              <RideIcon size={15} color="#2A1700" />
+              <RideIcon size={15} color="#F5D08A" />
             </View>
             <View style={{ flexShrink: 1 }}>
               <Text style={styles.entranceTitle} numberOfLines={1}>
-                SVIP {vipEntrance.vipTier} • {vipEntrance.userName}
+                VIP {vipEntrance.vipTier} • {vipEntrance.userName}
               </Text>
               <Text style={styles.entranceSub} numberOfLines={1}>
-                Arrived in {vipEntrance.rideName}!
+                Entered in {rideDisplay}
               </Text>
             </View>
-            <Sparkles size={14} color="#FDE047" />
+            <Sparkles size={14} color="#05060A" />
           </LinearGradient>
         </Animated.View>
       ) : null}
@@ -326,16 +336,16 @@ export default function GiftAnimationOverlay() {
           ]}
         >
           <LinearGradient
-            colors={['rgba(79,70,229,0.95)', 'rgba(219,39,119,0.95)']}
+            colors={['rgba(17,19,29,0.96)', 'rgba(23,26,38,0.96)']}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 0 }}
             style={styles.comboGrad}
           >
-            <Sparkles size={14} color={COLORS.gold} />
+            <Sparkles size={14} color="#F5D08A" />
             <View>
               <Text style={styles.comboSender}>{comboBanner.senderName}</Text>
               <Text style={styles.comboGift}>
-                sent {comboBanner.giftName} (+{comboBanner.hostPoints.toLocaleString()} pts)
+                sent {cleanLabel(comboBanner.giftName)} (+{comboBanner.hostPoints.toLocaleString()} pts)
               </Text>
             </View>
             <Animated.View style={[styles.comboBadge, { transform: [{ scale: comboPop }] }]}>
@@ -371,18 +381,18 @@ export default function GiftAnimationOverlay() {
               accessibilityRole="button"
               accessibilityLabel="Skip gift animation"
             >
-              <X size={16} color="#FFFFFF" />
+              <X size={16} color="#F8FAFC" />
               <Text style={styles.skipText}>Skip</Text>
             </TouchableOpacity>
           </View>
 
-          <View style={styles.stageWrap}>
+          <View style={[styles.stageWrap, { width: stageSize, height: stageSize }]}>
             {NativeLottieView ? (
               <NativeLottieView
                 source={require('../../assets/lottie/gift.json')}
                 autoPlay
                 loop
-                style={styles.lottieBurst}
+                style={{ position: 'absolute', width: stageSize, height: stageSize }}
               />
             ) : null}
 
@@ -412,7 +422,7 @@ export default function GiftAnimationOverlay() {
               ) : null}
               <Animated.View style={[styles.fallbackOrb, { opacity: glowAnim }]}>
                 <LinearGradient colors={giftArt.grad} style={styles.fallbackInner}>
-                  <GiftIcon size={58} color="#FFFFFF" />
+                  <GiftIcon size={54} color="#FFFFFF" />
                 </LinearGradient>
               </Animated.View>
             </Animated.View>
@@ -421,18 +431,20 @@ export default function GiftAnimationOverlay() {
           {activeFullGift && activeFullGift.multiplier > 1 ? (
             <View style={styles.luckyBurst}>
               <Text style={styles.luckyBurstText}>
-                {activeFullGift.multiplier}x LUCKY WIN • +{activeFullGift.luckyBonus.toLocaleString()} COINS
+                {activeFullGift.multiplier}x Lucky Win • +{activeFullGift.luckyBonus.toLocaleString()} Coins
               </Text>
             </View>
           ) : null}
 
           <View style={styles.bannerCard}>
             <Text style={styles.overlayTitle}>
-              {activeFullGift ? `${activeFullGift.senderName} sent ${activeFullGift.name}` : ''}
+              {activeFullGift
+                ? `${activeFullGift.senderName} sent ${cleanLabel(activeFullGift.name)}`
+                : ''}
             </Text>
             {activeFullGift ? (
               <Text style={styles.overlaySub}>
-                Host earned +{activeFullGift.hostPoints.toLocaleString()} pts (75% Fair Split)
+                Host earned +{activeFullGift.hostPoints.toLocaleString()} pts
               </Text>
             ) : null}
           </View>
@@ -444,17 +456,17 @@ export default function GiftAnimationOverlay() {
 
 const styles = StyleSheet.create({
   container: { ...StyleSheet.absoluteFillObject, justifyContent: 'flex-end' },
-  marqueeWrap: { position: 'absolute', left: SPACING.lg, right: SPACING.lg },
+  marqueeWrap: { position: 'absolute', left: 16, right: 16 },
   marqueeTrack: {
     overflow: 'hidden',
     borderRadius: RADIUS.full,
     paddingVertical: 6,
     paddingHorizontal: 12,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.2)',
+    borderColor: 'rgba(245,208,138,0.28)',
   },
-  marqueeText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
-  entranceBannerWrap: { position: 'absolute', right: SPACING.lg, maxWidth: '86%' },
+  marqueeText: { color: '#F5D08A', fontSize: 12, fontWeight: '700' },
+  entranceBannerWrap: { position: 'absolute', right: 16, maxWidth: '86%' },
   entranceBanner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -462,47 +474,45 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     paddingHorizontal: 12,
     borderRadius: RADIUS.full,
-    borderWidth: 1.5,
-    borderColor: '#FDE047',
   },
   entranceIconCircle: {
     width: 28,
     height: 28,
     borderRadius: 14,
-    backgroundColor: '#FDE047',
+    backgroundColor: '#05060A',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  entranceTitle: { color: '#FFFFFF', fontSize: 11.5, fontWeight: '900' },
-  entranceSub: { color: 'rgba(255,255,255,0.9)', fontSize: 10, fontWeight: '700' },
-  comboToast: { position: 'absolute', left: SPACING.lg },
+  entranceTitle: { color: '#05060A', fontSize: 11.5, fontWeight: '800' },
+  entranceSub: { color: 'rgba(5,6,10,0.78)', fontSize: 10, fontWeight: '700' },
+  comboToast: { position: 'absolute', left: 16 },
   comboGrad: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    borderColor: COLORS.gold,
+    borderColor: 'rgba(245,208,138,0.35)',
     borderWidth: 1,
     borderRadius: RADIUS.full,
     paddingLeft: 12,
     paddingRight: 8,
     paddingVertical: 6,
   },
-  comboSender: { color: '#FFFFFF', fontSize: 11.5, fontWeight: '800' },
-  comboGift: { color: 'rgba(255,255,255,0.86)', fontSize: 10, fontWeight: '600' },
+  comboSender: { color: '#F8FAFC', fontSize: 11.5, fontWeight: '800' },
+  comboGift: { color: '#94A3B8', fontSize: 10, fontWeight: '600' },
   comboBadge: {
-    backgroundColor: COLORS.gold,
+    backgroundColor: '#F5D08A',
     paddingHorizontal: 9,
     paddingVertical: 3,
     borderRadius: RADIUS.full,
   },
-  comboNum: { color: '#2A1700', fontSize: 13, fontWeight: '900' },
+  comboNum: { color: '#05060A', fontSize: 13, fontWeight: '900' },
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(5, 8, 15, 0.92)',
+    backgroundColor: 'rgba(5, 6, 10, 0.92)',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: SPACING.md,
-    padding: SPACING.xl,
+    gap: 14,
+    padding: 24,
   },
   overlayTopRow: {
     position: 'absolute',
@@ -513,73 +523,72 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   queuePill: {
-    backgroundColor: 'rgba(245,158,11,0.2)',
+    backgroundColor: 'rgba(245,208,138,0.16)',
     borderWidth: 1,
-    borderColor: COLORS.gold,
+    borderColor: 'rgba(245,208,138,0.35)',
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: RADIUS.full,
   },
-  queueText: { color: COLORS.gold, fontSize: 11, fontWeight: '800' },
+  queueText: { color: '#F5D08A', fontSize: 11, fontWeight: '800' },
   skipBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: 'rgba(255,255,255,0.14)',
+    backgroundColor: '#171A26',
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: RADIUS.full,
   },
-  skipText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
-  stageWrap: { width: 260, height: 260, alignItems: 'center', justifyContent: 'center' },
-  lottieBurst: { position: 'absolute', width: 260, height: 260 },
+  skipText: { color: '#F8FAFC', fontSize: 12, fontWeight: '700' },
+  stageWrap: { alignItems: 'center', justifyContent: 'center' },
   outerHalo: {
     position: 'absolute',
-    width: 210,
-    height: 210,
-    borderRadius: 105,
-    borderWidth: 3,
+    width: 204,
+    height: 204,
+    borderRadius: 102,
+    borderWidth: 2.5,
     borderStyle: 'dashed',
-    borderColor: 'rgba(245,158,11,0.65)',
+    borderColor: 'rgba(245,208,138,0.55)',
   },
-  sparkleDot: { position: 'absolute', width: 8, height: 8, borderRadius: 4 },
+  sparkleDot: { position: 'absolute', width: 7, height: 7, borderRadius: 3.5 },
   giftShowcase: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   speedTrailWrap: { position: 'absolute', left: -52, gap: 8, alignItems: 'flex-end' },
-  speedTrail: { height: 4, borderRadius: 2, backgroundColor: '#FDE047' },
+  speedTrail: { height: 3.5, borderRadius: 2, backgroundColor: '#FDE68A' },
   fallbackOrb: {
-    width: 170,
-    height: 170,
-    borderRadius: 85,
-    backgroundColor: 'rgba(245, 158, 11, 0.18)',
+    width: 162,
+    height: 162,
+    borderRadius: 81,
+    backgroundColor: 'rgba(245, 208, 138, 0.14)',
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: COLORS.gold,
+    borderWidth: 1.5,
+    borderColor: 'rgba(245,208,138,0.55)',
   },
   fallbackInner: {
-    width: 132,
-    height: 132,
-    borderRadius: 66,
+    width: 126,
+    height: 126,
+    borderRadius: 63,
     alignItems: 'center',
     justifyContent: 'center',
   },
   luckyBurst: {
-    backgroundColor: COLORS.gold,
+    backgroundColor: '#F5D08A',
     paddingHorizontal: 16,
     paddingVertical: 6,
     borderRadius: RADIUS.full,
   },
-  luckyBurstText: { color: '#2A1700', fontSize: 12, fontWeight: '800' },
+  luckyBurstText: { color: '#05060A', fontSize: 12, fontWeight: '800' },
   bannerCard: {
-    backgroundColor: COLORS.bgCard,
+    backgroundColor: '#11131D',
     borderWidth: 1,
-    borderColor: 'rgba(245, 158, 11, 0.4)',
-    borderRadius: RADIUS.lg,
-    paddingHorizontal: 20,
-    paddingVertical: 12,
+    borderColor: 'rgba(245, 208, 138, 0.3)',
+    borderRadius: 18,
+    paddingHorizontal: 22,
+    paddingVertical: 13,
     alignItems: 'center',
     gap: 4,
   },
-  overlayTitle: { color: COLORS.textPrimary, fontSize: 16, fontWeight: '800', textAlign: 'center' },
-  overlaySub: { color: COLORS.emerald, fontSize: 12, fontWeight: '700' },
+  overlayTitle: { color: '#F8FAFC', fontSize: 16, fontWeight: '800', textAlign: 'center' },
+  overlaySub: { color: '#34D399', fontSize: 12, fontWeight: '700' },
 });

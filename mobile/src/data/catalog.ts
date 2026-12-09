@@ -13,6 +13,36 @@ export const INDIAN_LANGUAGES: AppLanguage[] = [
 
 export const SAMPLE_ROOMS: Room[] = [
   {
+    id: 'room-107',
+    title: 'Acoustic Guitar & Live Cam',
+    lang: 'Hindi',
+    host: 'Ananya',
+    listeners: 268,
+    category: 'Video',
+    videoLayout: 'solo',
+    coverImage: 'https://picsum.photos/seed/indigo-videolive-107/600/400',
+    hostAvatar: 'https://i.pravatar.cc/150?u=indigo-ananya',
+    speakerAvatars: [
+      'https://i.pravatar.cc/100?u=spk-13',
+      'https://i.pravatar.cc/100?u=spk-14',
+    ],
+  },
+  {
+    id: 'room-108',
+    title: '4-Cam Late Night Hangout',
+    lang: 'Punjabi',
+    host: 'Zoya',
+    listeners: 194,
+    category: 'Video',
+    videoLayout: 'grid',
+    coverImage: 'https://picsum.photos/seed/indigo-videogrid-108/600/400',
+    hostAvatar: 'https://i.pravatar.cc/150?u=indigo-zoya',
+    speakerAvatars: [
+      'https://i.pravatar.cc/100?u=spk-15',
+      'https://i.pravatar.cc/100?u=spk-16',
+    ],
+  },
+  {
     id: 'room-101',
     title: 'Midnight Music & Karaoke',
     lang: 'Hindi',

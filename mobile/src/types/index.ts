@@ -8,13 +8,17 @@ export type AppLanguage =
   | 'Gujarati'
   | 'Kannada';
 
+export type RoomCategory = 'Video' | 'Party' | 'PK' | 'Game';
+export type VideoLayoutMode = 'solo' | 'grid';
+
 export interface Room {
   id: string;
   title: string;
   lang: AppLanguage;
   host: string;
   listeners: number;
-  category: 'Party' | 'PK' | 'Game';
+  category: RoomCategory;
+  videoLayout?: VideoLayoutMode;
   isFamilyOnly?: boolean;
   coverImage?: string;
   hostAvatar?: string;

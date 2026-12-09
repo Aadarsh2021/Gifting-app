@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Alert,
   Modal,
   View,
   Text,
@@ -8,6 +7,7 @@ import {
   Image,
   ScrollView,
   StyleSheet,
+  useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from './LinearGradient';
@@ -26,8 +26,9 @@ import {
   Swords,
   ShieldCheck,
 } from 'lucide-react-native';
-import { COLORS, RADIUS, SPACING } from '../theme/tokens';
+import { RADIUS } from '../theme/tokens';
 import { useAppStore } from '../store/useAppStore';
+import { AppDialogCard, AppDialogConfig } from './AppDialog';
 
 export interface PublicProfileData {
   name: string;
@@ -51,10 +52,10 @@ const PRESET_PROFILES: Record<string, Omit<PublicProfileData, 'name'>> = {
     vipLevel: 5,
     wealthLevel: 24,
     charmLevel: 31,
-    family: 'Royal Royals',
+    family: 'Velvet Club',
     city: 'Mumbai, IN',
     language: 'Hindi',
-    bio: 'Midnight Bollywood Host • 1v1 PK Champion • Tap Follow for daily live jams!',
+    bio: 'Midnight Bollywood Host • 1v1 PK Champion • Tap Follow for daily live jams.',
     followers: '18.4k',
     giftsReceived: '420k',
   },
@@ -67,7 +68,7 @@ const PRESET_PROFILES: Record<string, Omit<PublicProfileData, 'name'>> = {
     family: 'Mumbai Mavericks',
     city: 'Delhi, IN',
     language: 'Hindi',
-    bio: 'Karaoke lover & Greedy King. Always down for a 3-min PK battle!',
+    bio: 'Karaoke lover & Greedy strategist. Always down for a 3-min PK battle.',
     followers: '12.1k',
     giftsReceived: '315k',
   },
@@ -93,7 +94,7 @@ const PRESET_PROFILES: Record<string, Omit<PublicProfileData, 'name'>> = {
     family: 'Desi Beats',
     city: 'Chandigarh, IN',
     language: 'Punjabi',
-    bio: 'Punjabi Beats & Ludo Squad Host. Join room for good vibes!',
+    bio: 'Punjabi Beats & Ludo Squad Host. Join room for good vibes.',
     followers: '14.8k',
     giftsReceived: '298k',
   },
@@ -124,7 +125,7 @@ function buildProfile(input: PublicProfileData): Required<PublicProfileData> {
     vipLevel: input.vipLevel ?? preset.vipLevel ?? 3 + (hash % 4),
     wealthLevel: input.wealthLevel ?? preset.wealthLevel ?? 12 + (hash % 18),
     charmLevel: input.charmLevel ?? preset.charmLevel ?? 10 + (hash % 20),
-    family: input.family ?? preset.family ?? 'Royal Royals',
+    family: input.family ?? preset.family ?? 'Velvet Club',
     city: input.city ?? preset.city ?? 'India',
     language: input.language ?? preset.language ?? 'Hindi',
     bio: input.bio ?? preset.bio ?? 'Active Indigo voice host & party squad member.',
@@ -142,31 +143,42 @@ interface Props {
 
 const CP_RINGS = [
   { name: 'Silver Promise', cost: 199 },
-  { name: 'Royal Diamond', cost: 999 },
+  { name: 'Velvet Diamond', cost: 999 },
   { name: 'Eternal Crown', cost: 2999 },
 ];
 
 const USER_MEDALS = [
-  { label: 'SVIP Emperor', desc: 'Top 5% Nobility', color: COLORS.gold, icon: Crown },
-  { label: 'PK Streak x5', desc: 'Arena Winner', color: COLORS.accentMagenta, icon: Swords },
-  { label: 'Voice Host', desc: 'AI Clean Mic', color: COLORS.emerald, icon: ShieldCheck },
-  { label: 'Charm Star', desc: '400k+ Gifts', color: COLORS.accentIndigoGlow, icon: Award },
+  { label: 'VIP Crown', desc: 'Top 5% Tier', color: '#F5D08A', icon: Crown },
+  { label: 'PK Streak x5', desc: 'Arena Winner', color: '#FB7185', icon: Swords },
+  { label: 'Voice Host', desc: 'Verified Mic', color: '#34D399', icon: ShieldCheck },
+  { label: 'Charm Star', desc: '400k+ Gifts', color: '#818CF8', icon: Award },
 ];
 
 export default function UserProfileModal({ visible, profile, onClose, onSendGift }: Props) {
   const insets = useSafeAreaInsets();
+  const { width, height } = useWindowDimensions();
   const { followingIds, toggleFollow, cpPartner, sendCpProposal } = useAppStore();
   const [imgFailed, setImgFailed] = useState(false);
   const [ringMenuOpen, setRingMenuOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<'Profile' | 'Gallery' | 'Badges'>('Profile');
+  const [dialog, setDialog] = useState<AppDialogConfig | null>(null);
 
   useEffect(() => {
     setImgFailed(false);
     setRingMenuOpen(false);
     setActiveTab('Profile');
+    setDialog(null);
   }, [profile?.name, profile?.avatar]);
 
   if (!visible || !profile) return null;
+
+  const isCompact = width < 360;
+  const isShort = height < 660;
+  const horizontalPad = isCompact ? 16 : 20;
+  const sheetMaxWidth = width >= 600 ? 520 : 480;
+  const contentWidth = Math.min(width, sheetMaxWidth) - horizontalPad * 2;
+  const galleryTileSize = Math.floor((contentWidth - 16) / 3);
+  const badgeCardWidth = Math.floor((contentWidth - 10) / 2);
 
   const data = buildProfile(profile);
   const isFollowing = followingIds.includes(data.name);
@@ -178,28 +190,48 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
   const handleProposeCp = (ringName: string, cost: number) => {
     const ok = sendCpProposal({ name: data.name, avatar: data.avatar }, ringName, cost);
     if (!ok) {
-      Alert.alert('Insufficient Coins', `Need ${cost.toLocaleString()} Coins for ${ringName}.`);
+      setDialog({
+        title: 'Insufficient Coins',
+        message: `Need ${cost.toLocaleString()} coins for ${ringName}.`,
+        tone: 'danger',
+        confirmLabel: 'OK',
+      });
       return;
     }
     setRingMenuOpen(false);
-    Alert.alert('CP Bonded!', `You and ${data.name} are now CP partners (${ringName})!`);
+    setDialog({
+      title: 'CP Paired',
+      message: `You and ${data.name} are now CP partners (${ringName}).`,
+      tone: 'success',
+      confirmLabel: 'Done',
+    });
   };
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.backdrop}>
-        <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom + 16, 24) }]}>
-          {/* Cover Banner */}
+        <View
+          style={[
+            styles.sheet,
+            {
+              maxWidth: sheetMaxWidth,
+              maxHeight: Math.min(Math.round(height * 0.88), 680),
+              paddingBottom: Math.max(insets.bottom + 14, 20),
+            },
+          ]}
+        >
+          {/* Header Banner */}
           <LinearGradient
-            colors={['#312E81', '#6D28D9', '#9D174D']}
+            colors={['#171929', '#11131D']}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
-            style={styles.coverBanner}
+            style={[styles.coverBanner, { height: isShort ? 74 : 92, paddingHorizontal: horizontalPad }]}
           >
+            <View style={styles.handle} />
             <View style={styles.coverTopRow}>
               <View style={styles.vipPill}>
-                <Crown size={11} color="#2A1700" />
-                <Text style={styles.vipPillText}>SVIP {data.vipLevel}</Text>
+                <Crown size={11} color="#05060A" />
+                <Text style={styles.vipPillText}>VIP {data.vipLevel}</Text>
               </View>
               <TouchableOpacity
                 onPress={onClose}
@@ -208,15 +240,27 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
                 accessibilityRole="button"
                 accessibilityLabel="Close user profile"
               >
-                <X size={16} color="#FFFFFF" />
+                <X size={16} color="#CBD5E1" />
               </TouchableOpacity>
             </View>
           </LinearGradient>
 
-          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.body}>
-            {/* Overlapping Avatar + Name */}
-            <View style={styles.avatarRow}>
-              <LinearGradient colors={[COLORS.gold, COLORS.accentMagenta, COLORS.accentIndigoGlow]} style={styles.avatarRing}>
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={[styles.body, { paddingHorizontal: horizontalPad }]}
+          >
+            {/* Avatar + Level Tags */}
+            <View style={[styles.avatarRow, { marginTop: isShort ? -26 : -34 }]}>
+              <View
+                style={[
+                  styles.avatarRing,
+                  {
+                    width: isShort ? 68 : 78,
+                    height: isShort ? 68 : 78,
+                    borderRadius: isShort ? 34 : 39,
+                  },
+                ]}
+              >
                 <View style={styles.avatarInner}>
                   {data.avatar && !imgFailed ? (
                     <Image
@@ -229,29 +273,34 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
                     <Text style={styles.avatarInitial}>{data.name.charAt(0).toUpperCase()}</Text>
                   )}
                 </View>
-              </LinearGradient>
+              </View>
 
               <View style={styles.levelBadgeRow}>
-                <View style={styles.wealthTag}>
-                  <Sparkles size={11} color={COLORS.gold} />
-                  <Text style={styles.wealthTagText}>Wealth Lv.{data.wealthLevel}</Text>
+                <View style={styles.levelTag}>
+                  <Sparkles size={11} color="#F5D08A" />
+                  <Text style={styles.levelTagText}>Wealth {data.wealthLevel}</Text>
                 </View>
-                <View style={styles.charmTag}>
-                  <Award size={11} color={COLORS.accentMagenta} />
-                  <Text style={styles.charmTagText}>Charm Lv.{data.charmLevel}</Text>
+                <View style={styles.levelTag}>
+                  <Award size={11} color="#FB7185" />
+                  <Text style={styles.levelTagText}>Charm {data.charmLevel}</Text>
                 </View>
               </View>
             </View>
 
+            {/* Identity */}
             <View style={styles.identityBlock}>
-              <Text style={styles.userName}>{data.name}</Text>
+              <Text style={[styles.userName, isCompact && { fontSize: 19 }]} numberOfLines={1}>
+                {data.name}
+              </Text>
               <View style={styles.metaRow}>
                 <View style={styles.idChip}>
-                  <Text style={styles.idChipText}>ID: {data.uid}</Text>
+                  <Text style={styles.idChipText}>ID {data.uid}</Text>
                 </View>
                 <View style={styles.locRow}>
-                  <MapPin size={12} color={COLORS.textSecondary} />
-                  <Text style={styles.locText}>{data.city} • {data.language}</Text>
+                  <MapPin size={12} color="#64748B" />
+                  <Text style={styles.locText} numberOfLines={1}>
+                    {data.city} · {data.language}
+                  </Text>
                 </View>
               </View>
             </View>
@@ -265,16 +314,16 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
               <View style={styles.statSep} />
               <View style={styles.statBox}>
                 <Text style={styles.statVal}>{data.giftsReceived}</Text>
-                <Text style={styles.statLbl}>Gifts Earned</Text>
+                <Text style={styles.statLbl}>Gifts</Text>
               </View>
               <View style={styles.statSep} />
               <View style={styles.statBox}>
                 <Text style={styles.statVal}>Lv.{data.vipLevel}</Text>
-                <Text style={styles.statLbl}>Nobility</Text>
+                <Text style={styles.statLbl}>VIP</Text>
               </View>
             </View>
 
-            {/* 3 Clean Modal Tabs */}
+            {/* Underline Tabs */}
             <View style={styles.modalTabs}>
               {(['Profile', 'Gallery', 'Badges'] as const).map((tab) => {
                 const active = activeTab === tab;
@@ -282,9 +331,12 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
                   <TouchableOpacity
                     key={tab}
                     onPress={() => setActiveTab(tab)}
-                    style={[styles.modalTabBtn, active && styles.modalTabBtnActive]}
+                    style={styles.modalTabBtn}
                   >
-                    <Text style={[styles.modalTabText, active && styles.modalTabTextActive]}>{tab}</Text>
+                    <Text style={[styles.modalTabText, active && styles.modalTabTextActive]}>
+                      {tab}
+                    </Text>
+                    <View style={[styles.tabUnderline, !active && { opacity: 0 }]} />
                   </TouchableOpacity>
                 );
               })}
@@ -294,24 +346,30 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
               <>
                 <Text style={styles.bioText}>{data.bio}</Text>
 
-                {/* Family Guild */}
                 <View style={styles.guildCard}>
                   <View style={styles.guildLeft}>
-                    <LinearGradient colors={[COLORS.accentIndigoGlow, COLORS.accentMagenta]} style={styles.guildIcon}>
-                      <Shield size={16} color="#FFFFFF" />
-                    </LinearGradient>
-                    <View>
-                      <Text style={styles.guildTitle}>Family: {data.family}</Text>
-                      <Text style={styles.guildSub}>Verified Host • PK Warrior Badge</Text>
+                    <View style={styles.guildIcon}>
+                      <Shield size={16} color="#F5D08A" />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.guildTitle} numberOfLines={1}>
+                        {data.family}
+                      </Text>
+                      <Text style={styles.guildSub} numberOfLines={1}>
+                        Verified Host · PK Squad
+                      </Text>
                     </View>
                   </View>
-                  <Mic size={16} color={COLORS.emerald} />
+                  <Mic size={15} color="#34D399" />
                 </View>
               </>
             ) : activeTab === 'Gallery' ? (
               <View style={styles.galleryGrid}>
                 {galleryPhotos.map((uri) => (
-                  <View key={uri} style={styles.galleryTile}>
+                  <View
+                    key={uri}
+                    style={[styles.galleryTile, { width: galleryTileSize, height: galleryTileSize }]}
+                  >
                     <Image source={{ uri }} style={styles.galleryImg} resizeMode="cover" />
                   </View>
                 ))}
@@ -321,12 +379,16 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
                 {USER_MEDALS.map((medal) => {
                   const Icon = medal.icon;
                   return (
-                    <View key={medal.label} style={styles.medalCard}>
+                    <View key={medal.label} style={[styles.medalCard, { width: badgeCardWidth }]}>
                       <View style={styles.medalIconBox}>
                         <Icon size={18} color={medal.color} />
                       </View>
-                      <Text style={styles.medalTitle}>{medal.label}</Text>
-                      <Text style={styles.medalSub}>{medal.desc}</Text>
+                      <Text style={styles.medalTitle} numberOfLines={1}>
+                        {medal.label}
+                      </Text>
+                      <Text style={styles.medalSub} numberOfLines={1}>
+                        {medal.desc}
+                      </Text>
                     </View>
                   );
                 })}
@@ -335,7 +397,7 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
 
             {ringMenuOpen ? (
               <View style={styles.cpPickerBox}>
-                <Text style={styles.cpPickerTitle}>Select CP Ring to Bond with {data.name}</Text>
+                <Text style={styles.cpPickerTitle}>Choose CP Ring for {data.name}</Text>
                 <View style={styles.cpRingRow}>
                   {CP_RINGS.map((ring) => (
                     <TouchableOpacity
@@ -343,8 +405,10 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
                       onPress={() => handleProposeCp(ring.name, ring.cost)}
                       style={styles.cpRingBtn}
                     >
-                      <Heart size={14} color={COLORS.accentMagenta} />
-                      <Text style={styles.cpRingName}>{ring.name}</Text>
+                      <Heart size={14} color="#FB7185" />
+                      <Text style={styles.cpRingName} numberOfLines={1}>
+                        {ring.name}
+                      </Text>
                       <Text style={styles.cpRingCost}>{ring.cost}c</Text>
                     </TouchableOpacity>
                   ))}
@@ -353,19 +417,26 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
             ) : null}
           </ScrollView>
 
-          {/* Bottom Action Row */}
-          <View style={styles.actionRow}>
+          {/* Responsive Action Row */}
+          <View style={[styles.actionRow, { paddingHorizontal: horizontalPad }]}>
             <TouchableOpacity
               activeOpacity={0.85}
               onPress={() => toggleFollow(data.name)}
               style={[styles.followBtn, isFollowing && styles.followingBtn]}
             >
               {isFollowing ? (
-                <UserCheck size={15} color={COLORS.emerald} />
+                <UserCheck size={14} color="#34D399" />
               ) : (
-                <UserPlus size={15} color="#FFFFFF" />
+                <UserPlus size={14} color="#05060A" />
               )}
-              <Text style={[styles.followBtnText, isFollowing && { color: COLORS.emerald }]}>
+              <Text
+                style={[
+                  styles.followBtnText,
+                  isCompact && { fontSize: 12 },
+                  isFollowing && { color: '#34D399' },
+                ]}
+                numberOfLines={1}
+              >
                 {isFollowing ? 'Following' : 'Follow'}
               </Text>
             </TouchableOpacity>
@@ -375,8 +446,15 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
               onPress={() => setRingMenuOpen((o) => !o)}
               style={[styles.cpBtn, isCp && styles.cpBtnActive]}
             >
-              <Heart size={15} color={isCp ? '#FFFFFF' : COLORS.accentMagenta} />
-              <Text style={[styles.cpBtnText, isCp && { color: '#FFFFFF' }]}>
+              <Heart size={14} color={isCp ? '#FFFFFF' : '#FB7185'} />
+              <Text
+                style={[
+                  styles.cpBtnText,
+                  isCompact && { fontSize: 12 },
+                  isCp && { color: '#FFFFFF' },
+                ]}
+                numberOfLines={1}
+              >
                 {isCp ? `CP Lv.${cpPartner?.level ?? 1}` : 'Propose CP'}
               </Text>
             </TouchableOpacity>
@@ -384,157 +462,156 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
             {onSendGift ? (
               <TouchableOpacity
                 activeOpacity={0.9}
-                style={{ flex: 1 }}
+                style={{ flex: 0.9 }}
                 onPress={() => {
                   onClose();
                   onSendGift(data.name);
                 }}
               >
                 <LinearGradient
-                  colors={[COLORS.gold, '#D97706']}
+                  colors={['#FDE68A', '#E5A93C']}
                   start={{ x: 0, y: 0 }}
                   end={{ x: 1, y: 0 }}
                   style={styles.giftBtn}
                 >
-                  <Gift size={15} color="#2A1700" />
-                  <Text style={styles.giftBtnText}>Gift</Text>
+                  <Gift size={14} color="#05060A" />
+                  <Text style={[styles.giftBtnText, isCompact && { fontSize: 12 }]} numberOfLines={1}>
+                    Gift
+                  </Text>
                 </LinearGradient>
               </TouchableOpacity>
             ) : null}
           </View>
         </View>
+        {dialog ? <AppDialogCard {...dialog} onClose={() => setDialog(null)} /> : null}
       </View>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.75)', justifyContent: 'flex-end' },
+  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.82)', justifyContent: 'flex-end' },
   sheet: {
     width: '100%',
-    maxWidth: 520,
     alignSelf: 'center',
-    maxHeight: '88%',
-    backgroundColor: COLORS.bgCard,
-    borderTopLeftRadius: 26,
-    borderTopRightRadius: 26,
+    backgroundColor: '#11131D',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
     overflow: 'hidden',
     borderTopWidth: 1,
-    borderColor: 'rgba(255,255,255,0.14)',
+    borderColor: 'rgba(255,255,255,0.08)',
   },
-  coverBanner: { height: 102, paddingHorizontal: SPACING.lg, paddingTop: 14 },
+  coverBanner: { paddingTop: 10, justifyContent: 'space-between', paddingBottom: 14 },
+  handle: {
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    alignSelf: 'center',
+  },
   coverTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   vipPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: COLORS.gold,
+    backgroundColor: '#F5D08A',
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: RADIUS.full,
   },
-  vipPillText: { color: '#2A1700', fontSize: 11, fontWeight: '900' },
+  vipPillText: { color: '#05060A', fontSize: 11, fontWeight: '800' },
   closeBtn: {
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: 'rgba(0,0,0,0.45)',
+    backgroundColor: 'rgba(5,6,10,0.55)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  body: { paddingHorizontal: SPACING.lg, paddingBottom: 14, gap: 12 },
-  avatarRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', marginTop: -34 },
-  avatarRing: { width: 82, height: 82, borderRadius: 41, padding: 3, alignItems: 'center', justifyContent: 'center' },
+  body: { paddingBottom: 14, gap: 12 },
+  avatarRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 8 },
+  avatarRing: {
+    padding: 2.5,
+    backgroundColor: '#F5D08A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   avatarInner: {
     width: '100%',
     height: '100%',
-    borderRadius: 38,
-    backgroundColor: COLORS.bgPrimary,
+    borderRadius: 99,
+    backgroundColor: '#171A26',
     borderWidth: 2,
-    borderColor: COLORS.bgCard,
+    borderColor: '#11131D',
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
   },
   avatarImg: { width: '100%', height: '100%' },
-  avatarInitial: { color: COLORS.textPrimary, fontSize: 28, fontWeight: '800' },
-  levelBadgeRow: { flexDirection: 'row', gap: 6, flexWrap: 'wrap', paddingBottom: 4 },
-  wealthTag: {
+  avatarInitial: { color: '#F8FAFC', fontSize: 26, fontWeight: '800' },
+  levelBadgeRow: { flexDirection: 'row', gap: 6, flexWrap: 'wrap', flex: 1, justifyContent: 'flex-end', paddingBottom: 4 },
+  levelTag: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: 'rgba(245,158,11,0.16)',
-    borderWidth: 1,
-    borderColor: 'rgba(245,158,11,0.35)',
+    backgroundColor: '#171A26',
     paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: RADIUS.full,
   },
-  wealthTagText: { color: COLORS.gold, fontSize: 11, fontWeight: '800' },
-  charmTag: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: 'rgba(236,72,153,0.16)',
-    borderWidth: 1,
-    borderColor: 'rgba(236,72,153,0.35)',
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: RADIUS.full,
-  },
-  charmTagText: { color: '#F472B6', fontSize: 11, fontWeight: '800' },
-  identityBlock: { gap: 6 },
-  userName: { color: COLORS.textPrimary, fontSize: 21, fontWeight: '800' },
+  levelTagText: { color: '#E2E8F0', fontSize: 11, fontWeight: '700' },
+  identityBlock: { gap: 5 },
+  userName: { color: '#F8FAFC', fontSize: 21, fontWeight: '800', letterSpacing: -0.3 },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' },
-  idChip: { backgroundColor: 'rgba(99,102,241,0.2)', paddingHorizontal: 8, paddingVertical: 3, borderRadius: RADIUS.full, borderWidth: 1, borderColor: COLORS.accentIndigoGlow },
-  idChipText: { color: COLORS.textPrimary, fontSize: 11, fontWeight: '800' },
-  locRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  locText: { color: COLORS.textSecondary, fontSize: 12, fontWeight: '600' },
-  bioText: { color: 'rgba(248,250,252,0.86)', fontSize: 13, lineHeight: 18 },
+  idChip: {
+    backgroundColor: '#171A26',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADIUS.full,
+  },
+  idChipText: { color: '#F5D08A', fontSize: 11, fontWeight: '700' },
+  locRow: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1 },
+  locText: { color: '#94A3B8', fontSize: 12, fontWeight: '500' },
+  bioText: { color: '#CBD5E1', fontSize: 13.5, lineHeight: 19 },
   statsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: COLORS.bgPrimary,
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
+    backgroundColor: '#171A26',
+    borderRadius: 16,
     paddingVertical: 11,
   },
   statBox: { flex: 1, alignItems: 'center' },
-  statVal: { color: COLORS.textPrimary, fontSize: 16, fontWeight: '800' },
-  statLbl: { color: COLORS.textSecondary, fontSize: 11, marginTop: 2 },
-  statSep: { width: 1, height: 26, backgroundColor: 'rgba(255,255,255,0.1)' },
+  statVal: { color: '#F8FAFC', fontSize: 16, fontWeight: '800' },
+  statLbl: { color: '#64748B', fontSize: 11, marginTop: 2 },
+  statSep: { width: 1, height: 24, backgroundColor: 'rgba(255,255,255,0.08)' },
   modalTabs: {
     flexDirection: 'row',
-    backgroundColor: COLORS.bgPrimary,
-    borderRadius: RADIUS.full,
-    padding: 3,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
+    gap: 24,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.06)',
   },
-  modalTabBtn: { flex: 1, paddingVertical: 7, borderRadius: RADIUS.full, alignItems: 'center' },
-  modalTabBtnActive: { backgroundColor: COLORS.accentIndigo },
-  modalTabText: { color: COLORS.textSecondary, fontSize: 12, fontWeight: '700' },
-  modalTabTextActive: { color: '#FFFFFF', fontWeight: '800' },
+  modalTabBtn: { paddingTop: 4, alignItems: 'center' },
+  modalTabText: { color: '#64748B', fontSize: 13.5, fontWeight: '600' },
+  modalTabTextActive: { color: '#F8FAFC', fontWeight: '700' },
+  tabUnderline: {
+    marginTop: 7,
+    height: 2.5,
+    width: 20,
+    borderRadius: 2,
+    backgroundColor: '#F5D08A',
+  },
   galleryGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   galleryTile: {
-    width: '31.5%',
-    aspectRatio: 1,
-    borderRadius: RADIUS.sm,
+    borderRadius: 12,
     overflow: 'hidden',
-    backgroundColor: COLORS.bgPrimary,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
+    backgroundColor: '#171A26',
   },
   galleryImg: { width: '100%', height: '100%' },
-  badgesGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  badgesGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   medalCard: {
-    width: '48.6%',
-    backgroundColor: COLORS.bgPrimary,
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
-    padding: 11,
+    backgroundColor: '#171A26',
+    borderRadius: 14,
+    padding: 12,
     alignItems: 'center',
     gap: 4,
   },
@@ -542,87 +619,87 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: COLORS.bgCard,
+    backgroundColor: '#11131D',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  medalTitle: { color: COLORS.textPrimary, fontSize: 12.5, fontWeight: '800' },
-  medalSub: { color: COLORS.textSecondary, fontSize: 10.5 },
+  medalTitle: { color: '#F8FAFC', fontSize: 12.5, fontWeight: '700' },
+  medalSub: { color: '#64748B', fontSize: 10.5 },
   guildCard: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: COLORS.bgPrimary,
-    borderRadius: RADIUS.md,
+    gap: 10,
+    backgroundColor: '#171A26',
+    borderRadius: 14,
     padding: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(99,102,241,0.3)',
   },
-  guildLeft: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  guildIcon: { width: 36, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  guildTitle: { color: COLORS.textPrimary, fontSize: 13.5, fontWeight: '700' },
-  guildSub: { color: COLORS.textSecondary, fontSize: 11, marginTop: 1 },
-  actionRow: { flexDirection: 'row', gap: 8, paddingHorizontal: SPACING.lg, paddingTop: 6 },
+  guildLeft: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, minWidth: 0 },
+  guildIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: '#11131D',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  guildTitle: { color: '#F8FAFC', fontSize: 13.5, fontWeight: '700' },
+  guildSub: { color: '#64748B', fontSize: 11, marginTop: 1 },
+  cpPickerBox: {
+    backgroundColor: '#171A26',
+    borderRadius: 14,
+    padding: 12,
+    gap: 8,
+  },
+  cpPickerTitle: { color: '#F8FAFC', fontSize: 12.5, fontWeight: '700' },
+  cpRingRow: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
+  cpRingBtn: {
+    flex: 1,
+    minWidth: 92,
+    alignItems: 'center',
+    gap: 3,
+    paddingVertical: 10,
+    paddingHorizontal: 6,
+    borderRadius: 12,
+    backgroundColor: '#11131D',
+  },
+  cpRingName: { color: '#F8FAFC', fontSize: 11, fontWeight: '700', textAlign: 'center' },
+  cpRingCost: { color: '#F5D08A', fontSize: 11, fontWeight: '800' },
+  actionRow: { flexDirection: 'row', gap: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.06)' },
   followBtn: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
-    backgroundColor: COLORS.accentIndigo,
+    backgroundColor: '#F5D08A',
     paddingVertical: 12,
+    paddingHorizontal: 8,
     borderRadius: RADIUS.full,
   },
-  followingBtn: {
-    backgroundColor: 'rgba(16,185,129,0.14)',
-    borderWidth: 1,
-    borderColor: COLORS.emerald,
-  },
-  followBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
+  followingBtn: { backgroundColor: '#171A26' },
+  followBtnText: { color: '#05060A', fontSize: 13, fontWeight: '800' },
   cpBtn: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
-    backgroundColor: 'rgba(236,72,153,0.14)',
-    borderWidth: 1,
-    borderColor: 'rgba(236,72,153,0.45)',
+    backgroundColor: '#171A26',
     paddingVertical: 12,
+    paddingHorizontal: 8,
     borderRadius: RADIUS.full,
   },
-  cpBtnActive: { backgroundColor: COLORS.accentMagenta, borderColor: COLORS.accentMagenta },
-  cpBtnText: { color: '#F472B6', fontSize: 13, fontWeight: '800' },
-  cpPickerBox: {
-    backgroundColor: COLORS.bgPrimary,
-    borderRadius: RADIUS.md,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(236,72,153,0.4)',
-    gap: 8,
-  },
-  cpPickerTitle: { color: '#F472B6', fontSize: 12, fontWeight: '800' },
-  cpRingRow: { flexDirection: 'row', gap: 8 },
-  cpRingBtn: {
-    flex: 1,
-    alignItems: 'center',
-    gap: 3,
-    paddingVertical: 9,
-    paddingHorizontal: 4,
-    borderRadius: RADIUS.md,
-    backgroundColor: COLORS.bgCard,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
-  },
-  cpRingName: { color: COLORS.textPrimary, fontSize: 10.5, fontWeight: '700', textAlign: 'center' },
-  cpRingCost: { color: COLORS.gold, fontSize: 11, fontWeight: '800' },
+  cpBtnActive: { backgroundColor: '#E11D74' },
+  cpBtnText: { color: '#F8FAFC', fontSize: 13, fontWeight: '700' },
   giftBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
     paddingVertical: 12,
+    paddingHorizontal: 10,
     borderRadius: RADIUS.full,
   },
-  giftBtnText: { color: '#2A1700', fontSize: 13, fontWeight: '800' },
+  giftBtnText: { color: '#05060A', fontSize: 13, fontWeight: '800' },
 });

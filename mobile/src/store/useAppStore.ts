@@ -17,7 +17,6 @@ export interface UserProfile {
   city?: string;
   avatar?: string;
   gender?: 'Male' | 'Female' | 'Other';
-  birthYear?: number;
   coins: number;
   points: number;
   wealthLevel: number;

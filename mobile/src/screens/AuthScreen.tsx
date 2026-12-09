@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { memo, useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -8,6 +8,7 @@ import {
   ScrollView,
   Modal,
   Image,
+  Keyboard,
   Platform,
   ActivityIndicator,
   Animated,
@@ -18,21 +19,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from '../components/LinearGradient';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import Svg, { Defs, LinearGradient as SvgGradient, Path, Stop, Circle, Rect } from 'react-native-svg';
 import {
-  AudioWaveform,
-  Zap,
   Smartphone,
   UserCircle2,
   ArrowRight,
-  Sparkles,
   Check,
   ChevronDown,
   X,
-  Gift,
-  MessageSquare,
-  Calendar,
 } from 'lucide-react-native';
-import { COLORS, RADIUS, SPACING } from '../theme/tokens';
+import { COLORS, RADIUS } from '../theme/tokens';
 import { useAppStore, UserProfile } from '../store/useAppStore';
 import { INDIAN_LANGUAGES } from '../data/catalog';
 import { RootStackParamList } from '../navigation/RootNavigator';
@@ -56,20 +52,65 @@ const AVATAR_PRESETS = [
 ];
 
 const GENDERS = ['Male', 'Female', 'Other'] as const;
-const BIRTH_YEARS = [2006, 2004, 2002, 2000, 1998, 1996, 1994, 1990] as const;
+
+function IndigoCrest({ size = 68 }: { size?: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 68 68">
+      <Defs>
+        <SvgGradient id="crestGrad" x1="0" y1="0" x2="1" y2="1">
+          <Stop offset="0%" stopColor="#FDE68A" />
+          <Stop offset="50%" stopColor="#818CF8" />
+          <Stop offset="100%" stopColor="#EC4899" />
+        </SvgGradient>
+        <SvgGradient id="barGrad" x1="0" y1="0" x2="0" y2="1">
+          <Stop offset="0%" stopColor="#FFF7ED" />
+          <Stop offset="100%" stopColor="#F5D08A" />
+        </SvgGradient>
+      </Defs>
+      <Circle cx={34} cy={34} r={32} fill="#0D0F18" stroke="url(#crestGrad)" strokeWidth={1.6} />
+      <Circle cx={34} cy={34} r={27} fill="none" stroke="rgba(255,255,255,0.06)" strokeWidth={1} />
+      <Rect x={19} y={28} width={3.6} height={12} rx={1.8} fill="url(#barGrad)" opacity={0.7} />
+      <Rect x={25.5} y={21} width={3.6} height={26} rx={1.8} fill="url(#barGrad)" opacity={0.9} />
+      <Rect x={32.2} y={16} width={3.6} height={36} rx={1.8} fill="url(#barGrad)" />
+      <Rect x={38.9} y={22} width={3.6} height={24} rx={1.8} fill="url(#barGrad)" opacity={0.9} />
+      <Rect x={45.4} y={29} width={3.6} height={10} rx={1.8} fill="url(#barGrad)" opacity={0.7} />
+      <Path d="M34 9 L36.2 12.2 L34 14 L31.8 12.2 Z" fill="#F5D08A" />
+    </Svg>
+  );
+}
+
+const ResendOtpButton = memo(function ResendOtpButton({ initialSeconds }: { initialSeconds: number }) {
+  const [seconds, setSeconds] = useState(initialSeconds);
+
+  useEffect(() => {
+    setSeconds(initialSeconds);
+  }, [initialSeconds]);
+
+  useEffect(() => {
+    if (seconds <= 0) return;
+    const t = setTimeout(() => setSeconds((s) => s - 1), 1000);
+    return () => clearTimeout(t);
+  }, [seconds]);
+
+  return (
+    <TouchableOpacity disabled={seconds > 0} onPress={() => setSeconds(30)}>
+      <Text style={[styles.resendText, seconds > 0 && styles.resendDisabled]}>
+        {seconds > 0 ? `Resend in ${seconds}s` : 'Resend code'}
+      </Text>
+    </TouchableOpacity>
+  );
+});
 
 export default function AuthScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { setUser, setActiveLanguage, redeemReferralCode } = useAppStore();
+  const { setUser, setActiveLanguage } = useAppStore();
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
 
   const [countryIdx, setCountryIdx] = useState(0);
   const [phone, setPhone] = useState('');
-  const [otpChannel, setOtpChannel] = useState<'SMS' | 'WhatsApp'>('SMS');
   const [otpSent, setOtpSent] = useState(false);
   const [otp, setOtp] = useState('');
-  const [resendTimer, setResendTimer] = useState(0);
   const [acceptedTerms, setAcceptedTerms] = useState(true);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -83,44 +124,25 @@ export default function AuthScreen() {
   const [selectedLang, setSelectedLang] = useState<string>('Hindi');
   const [selectedAvatar, setSelectedAvatar] = useState<string>(AVATAR_PRESETS[0]);
   const [selectedGender, setSelectedGender] = useState<(typeof GENDERS)[number]>('Male');
-  const [birthYear, setBirthYear] = useState<number>(2000);
-  const [inviteCode, setInviteCode] = useState('');
   const [pendingIdentifier, setPendingIdentifier] = useState('');
   const [pendingUser, setPendingUser] = useState<UserProfile | null>(null);
   const [offlineFallback, setOfflineFallback] = useState(false);
 
-  const otpInputRef = useRef<TextInput>(null);
-  const orbPulse = useRef(new Animated.Value(0.7)).current;
-  const cardSlide = useRef(new Animated.Value(14)).current;
-  const cardOpacity = useRef(new Animated.Value(0)).current;
+  const glowAnim = useRef(new Animated.Value(0.65)).current;
 
   useEffect(() => {
-    const pulseLoop = Animated.loop(
+    const loop = Animated.loop(
       Animated.sequence([
-        Animated.timing(orbPulse, { toValue: 1, duration: 1300, useNativeDriver: true }),
-        Animated.timing(orbPulse, { toValue: 0.7, duration: 1300, useNativeDriver: true }),
+        Animated.timing(glowAnim, { toValue: 1, duration: 2200, useNativeDriver: true }),
+        Animated.timing(glowAnim, { toValue: 0.65, duration: 2200, useNativeDriver: true }),
       ]),
     );
-    pulseLoop.start();
-    return () => pulseLoop.stop();
-  }, [orbPulse]);
-
-  useEffect(() => {
-    cardSlide.setValue(14);
-    cardOpacity.setValue(0.25);
-    Animated.parallel([
-      Animated.spring(cardSlide, { toValue: 0, friction: 7, tension: 85, useNativeDriver: true }),
-      Animated.timing(cardOpacity, { toValue: 1, duration: 240, useNativeDriver: true }),
-    ]).start();
-  }, [otpSent, step, cardSlide, cardOpacity]);
-
-  useEffect(() => {
-    if (resendTimer <= 0) return;
-    const t = setTimeout(() => setResendTimer((s) => s - 1), 1000);
-    return () => clearTimeout(t);
-  }, [resendTimer]);
+    loop.start();
+    return () => loop.stop();
+  }, [glowAnim]);
 
   const finishLogin = (profile: UserProfile, langOverride?: string) => {
+    Keyboard.dismiss();
     setActiveLanguage(langOverride || 'All');
     setUser(profile);
     navigation.replace('MainTabs');
@@ -128,30 +150,30 @@ export default function AuthScreen() {
 
   const handleRequestOtp = () => {
     if (!acceptedTerms) {
-      setErrorMsg('Please accept the 18+ Terms & DPDP Policy to continue.');
+      setErrorMsg('Please confirm 18+ Terms & Privacy to continue.');
       return;
     }
     const digits = phone.replace(/\D/g, '');
     if (digits.length > 0 && digits.length < 10) {
-      setErrorMsg('Enter a valid 10-digit mobile number (or tap Demo).');
+      setErrorMsg('Enter a valid 10-digit mobile number.');
       return;
     }
+    Keyboard.dismiss();
     setErrorMsg('');
     setOtpSent(true);
-    setResendTimer(30);
-    setTimeout(() => otpInputRef.current?.focus(), 120);
   };
 
   const handleAuth = async (method: 'OTP' | 'Google' | 'Apple') => {
     if (!acceptedTerms) {
-      setErrorMsg('Please accept the 18+ Terms & DPDP Policy to continue.');
+      setErrorMsg('Please confirm 18+ Terms & Privacy to continue.');
       return;
     }
     const digits = phone.replace(/\D/g, '');
     if (method === 'OTP' && otp.length > 0 && otp.length < 4) {
-      setErrorMsg('Please enter at least 4 digits for OTP (or tap Demo OTP).');
+      setErrorMsg('Enter at least 4 digits for the verification code.');
       return;
     }
+    Keyboard.dismiss();
     setErrorMsg('');
 
     const dial = COUNTRY_CODES[countryIdx].code;
@@ -199,10 +221,7 @@ export default function AuthScreen() {
 
   const handleCreateProfile = async () => {
     if (!pendingUser) return;
-    if (new Date().getFullYear() - birthYear < 18) {
-      setErrorMsg('You must be 18+ to join Indigo.');
-      return;
-    }
+    Keyboard.dismiss();
     setErrorMsg('');
 
     const finalName = displayName.trim() || pendingUser.name;
@@ -212,18 +231,10 @@ export default function AuthScreen() {
       language: selectedLang,
       avatar: selectedAvatar,
       gender: selectedGender,
-      birthYear,
-    };
-
-    const applyInviteIfEntered = () => {
-      if (inviteCode.trim().length >= 4) {
-        redeemReferralCode(inviteCode.trim());
-      }
     };
 
     if (offlineFallback) {
       finishLogin(completedProfile, selectedLang);
-      applyInviteIfEntered();
       return;
     }
 
@@ -239,14 +250,11 @@ export default function AuthScreen() {
           language: selectedLang,
           avatar: selectedAvatar,
           gender: selectedGender,
-          birthYear,
         },
         selectedLang,
       );
-      applyInviteIfEntered();
     } catch {
       finishLogin(completedProfile, selectedLang);
-      applyInviteIfEntered();
     } finally {
       setLoading(false);
     }
@@ -254,27 +262,36 @@ export default function AuthScreen() {
 
   const country = COUNTRY_CODES[countryIdx];
   const isCompact = width < 360;
-  const horizontalPad = width >= 600 ? 32 : isCompact ? 16 : 20;
+  const isShort = height < 660;
+  const horizontalPad = width >= 600 ? 32 : isCompact ? 16 : 22;
   const maskedPhone = phone.replace(/\D/g, '') || '9820477190';
 
   return (
     <KeyboardAvoidingView
       style={styles.screen}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <LinearGradient
-        colors={['#0B0F19', '#19113B', '#0B0F19']}
-        start={{ x: 0.1, y: 0 }}
-        end={{ x: 0.9, y: 1 }}
+        colors={['#05060A', '#0D0E1D', '#06070B']}
+        start={{ x: 0.2, y: 0 }}
+        end={{ x: 0.8, y: 1 }}
         style={StyleSheet.absoluteFillObject}
       />
+
+      {/* Atmospheric ambient aurora glow behind crest */}
+      <Animated.View pointerEvents="none" style={[styles.ambientOrb, { opacity: glowAnim }]}>
+        <LinearGradient
+          colors={['rgba(79,70,229,0.22)', 'rgba(236,72,153,0.1)', 'transparent']}
+          style={styles.ambientOrbInner}
+        />
+      </Animated.View>
 
       <ScrollView
         contentContainerStyle={[
           styles.scrollContent,
           {
-            paddingTop: Math.max(insets.top + 16, 28),
-            paddingBottom: Math.max(insets.bottom + 20, 28),
+            paddingTop: Math.max(insets.top + 22, 36),
+            paddingBottom: Math.max(insets.bottom + 24, 32),
             paddingHorizontal: horizontalPad,
           },
         ]}
@@ -282,40 +299,27 @@ export default function AuthScreen() {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.innerShell}>
-          {/* Brand Header */}
+          {/* Editorial Brand Header */}
           <View style={styles.header}>
-            <Animated.View style={[styles.orbOuter, { opacity: orbPulse }]}>
-              <LinearGradient
-                colors={[COLORS.accentIndigoGlow, COLORS.accentMagenta]}
-                style={styles.orbInner}
-              >
-                <AudioWaveform size={30} color="#FFFFFF" />
-              </LinearGradient>
-            </Animated.View>
-
-            <Text style={[styles.brand, isCompact && { fontSize: 26 }]}>Indigo</Text>
+            <IndigoCrest size={isShort ? 56 : 68} />
+            <Text style={[styles.brand, (isCompact || isShort) && { fontSize: 28, marginTop: 10 }]}>Indigo</Text>
             <Text style={styles.tagline}>
               {step === 'profile'
-                ? 'Create your profile to start partying'
-                : 'Live Voices. PK Battles. Real Rewards.'}
+                ? 'Set up your profile to join the room.'
+                : 'Live voice rooms, battles & late-night company.'}
             </Text>
           </View>
 
-          {/* Main Card */}
-          <Animated.View
-            style={[
-              styles.card,
-              { opacity: cardOpacity, transform: [{ translateY: cardSlide }] },
-            ]}
-          >
+          {/* Elevated Velvet Surface */}
+          <View style={styles.card}>
             {step === 'profile' ? (
               <View style={styles.sectionGap}>
-                <View style={styles.newBadge}>
-                  <Sparkles size={13} color={COLORS.emerald} />
-                  <Text style={styles.newBadgeText}>New Account • +5,000 Welcome Coins</Text>
+                <View style={styles.welcomeRow}>
+                  <Text style={styles.cardHeading}>Create profile</Text>
+                  <Text style={styles.bonusText}>+5,000 coins</Text>
                 </View>
 
-                <Text style={styles.setupLabel}>Choose Avatar</Text>
+                <Text style={styles.fieldLabel}>Avatar</Text>
                 <ScrollView
                   horizontal
                   showsHorizontalScrollIndicator={false}
@@ -332,7 +336,7 @@ export default function AuthScreen() {
                         <Image source={{ uri }} style={styles.presetAvatarImg} />
                         {active ? (
                           <View style={styles.presetCheck}>
-                            <Check size={9} color="#2A1700" />
+                            <Check size={9} color="#06070B" />
                           </View>
                         ) : null}
                       </TouchableOpacity>
@@ -340,41 +344,27 @@ export default function AuthScreen() {
                   })}
                 </ScrollView>
 
-                <Text style={styles.setupLabel}>Stage Name &amp; 18+ Birth Year</Text>
-                <View style={styles.nameYearRow}>
-                  <TextInput
-                    style={[styles.nameInput, { flex: 1 }]}
-                    value={displayName}
-                    onChangeText={setDisplayName}
-                    placeholder="Enter your stage name"
-                    placeholderTextColor={COLORS.textSecondary}
-                    maxLength={24}
-                  />
-                  <TouchableOpacity
-                    style={styles.yearChip}
-                    onPress={() => {
-                      const nextIdx =
-                        (BIRTH_YEARS.indexOf(birthYear as (typeof BIRTH_YEARS)[number]) + 1) %
-                        BIRTH_YEARS.length;
-                      setBirthYear(BIRTH_YEARS[nextIdx]);
-                    }}
-                  >
-                    <Calendar size={12} color={COLORS.gold} />
-                    <Text style={styles.yearChipText}>{birthYear}</Text>
-                  </TouchableOpacity>
-                </View>
+                <Text style={styles.fieldLabel}>Stage name</Text>
+                <TextInput
+                  style={styles.inputField}
+                  value={displayName}
+                  onChangeText={setDisplayName}
+                  placeholder="How people see you"
+                  placeholderTextColor="#5C6478"
+                  maxLength={24}
+                />
 
-                <Text style={styles.setupLabel}>Gender</Text>
-                <View style={styles.genderRow}>
+                <Text style={styles.fieldLabel}>Gender</Text>
+                <View style={styles.segmentedControl}>
                   {GENDERS.map((g) => {
                     const active = selectedGender === g;
                     return (
                       <TouchableOpacity
                         key={g}
                         onPress={() => setSelectedGender(g)}
-                        style={[styles.genderChip, active && styles.genderChipActive]}
+                        style={[styles.segmentItem, active && styles.segmentItemActive]}
                       >
-                        <Text style={[styles.genderText, active && styles.genderTextActive]}>
+                        <Text style={[styles.segmentText, active && styles.segmentTextActive]}>
                           {g}
                         </Text>
                       </TouchableOpacity>
@@ -382,7 +372,7 @@ export default function AuthScreen() {
                   })}
                 </View>
 
-                <Text style={styles.setupLabel}>Preferred Language</Text>
+                <Text style={styles.fieldLabel}>Language</Text>
                 <ScrollView
                   horizontal
                   showsHorizontalScrollIndicator={false}
@@ -397,41 +387,32 @@ export default function AuthScreen() {
                         onPress={() => setSelectedLang(lang)}
                         style={[styles.langChip, active && styles.langChipActive]}
                       >
-                        {active ? <Check size={11} color="#FFFFFF" /> : null}
                         <Text style={[styles.langText, active && styles.langTextActive]}>{lang}</Text>
                       </TouchableOpacity>
                     );
                   })}
                 </ScrollView>
 
-                <View style={styles.inviteBox}>
-                  <Gift size={14} color={COLORS.gold} />
-                  <TextInput
-                    style={styles.inviteInput}
-                    value={inviteCode}
-                    onChangeText={setInviteCode}
-                    placeholder="Invite code (optional • +250c)"
-                    placeholderTextColor={COLORS.textSecondary}
-                    autoCapitalize="characters"
-                    maxLength={16}
-                  />
-                </View>
-
                 {errorMsg ? <Text style={styles.errorText}>{errorMsg}</Text> : null}
 
-                <TouchableOpacity activeOpacity={0.9} disabled={loading} onPress={handleCreateProfile}>
+                <TouchableOpacity
+                  activeOpacity={0.9}
+                  disabled={loading}
+                  onPress={handleCreateProfile}
+                  style={{ marginTop: 4 }}
+                >
                   <LinearGradient
-                    colors={[COLORS.accentIndigo, COLORS.accentMagenta]}
+                    colors={['#FDE68A', '#E5A93C']}
                     start={{ x: 0, y: 0 }}
                     end={{ x: 1, y: 0 }}
-                    style={styles.ctaBtn}
+                    style={styles.primaryCta}
                   >
                     {loading ? (
-                      <ActivityIndicator color="#FFFFFF" />
+                      <ActivityIndicator color="#06070B" />
                     ) : (
                       <>
-                        <Text style={styles.ctaText}>Create Profile &amp; Enter</Text>
-                        <ArrowRight size={17} color="#FFFFFF" />
+                        <Text style={styles.primaryCtaText}>Enter Indigo</Text>
+                        <ArrowRight size={17} color="#06070B" />
                       </>
                     )}
                   </LinearGradient>
@@ -439,6 +420,15 @@ export default function AuthScreen() {
               </View>
             ) : (
               <>
+                <View style={styles.phoneHeaderRow}>
+                  <Text style={styles.fieldLabel}>Phone number</Text>
+                  {!phone && !otpSent ? (
+                    <TouchableOpacity onPress={() => setPhone('9820477190')}>
+                      <Text style={styles.subtleHelperLink}>Use demo</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+
                 <View style={styles.phoneBox}>
                   <TouchableOpacity
                     style={styles.countryBtn}
@@ -446,7 +436,7 @@ export default function AuthScreen() {
                   >
                     <Text style={styles.flagText}>{country.flag}</Text>
                     <Text style={styles.prefix}>{country.code}</Text>
-                    <ChevronDown size={13} color={COLORS.gold} />
+                    <ChevronDown size={13} color="#9CA3AF" />
                   </TouchableOpacity>
                   <TextInput
                     style={styles.phoneInput}
@@ -455,8 +445,8 @@ export default function AuthScreen() {
                       setPhone(v.replace(/[^\d\s]/g, ''));
                       if (errorMsg) setErrorMsg('');
                     }}
-                    placeholder="10-digit mobile number"
-                    placeholderTextColor={COLORS.textSecondary}
+                    placeholder="98204 77190"
+                    placeholderTextColor="#4B5565"
                     keyboardType="phone-pad"
                     maxLength={14}
                   />
@@ -465,54 +455,10 @@ export default function AuthScreen() {
                       onPress={() => setPhone('')}
                       hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                     >
-                      <X size={14} color={COLORS.textSecondary} />
+                      <X size={14} color="#6B7280" />
                     </TouchableOpacity>
-                  ) : (
-                    <TouchableOpacity
-                      onPress={() => setPhone('9820477190')}
-                      style={styles.demoFillChip}
-                    >
-                      <Text style={styles.demoFillText}>Demo</Text>
-                    </TouchableOpacity>
-                  )}
+                  ) : null}
                 </View>
-
-                {!otpSent ? (
-                  <View style={styles.channelRow}>
-                    <TouchableOpacity
-                      onPress={() => setOtpChannel('SMS')}
-                      style={[styles.channelChip, otpChannel === 'SMS' && styles.channelChipActive]}
-                    >
-                      <MessageSquare
-                        size={12}
-                        color={otpChannel === 'SMS' ? '#FFFFFF' : COLORS.textSecondary}
-                      />
-                      <Text style={[styles.channelText, otpChannel === 'SMS' && { color: '#FFFFFF' }]}>
-                        SMS OTP
-                      </Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      onPress={() => setOtpChannel('WhatsApp')}
-                      style={[
-                        styles.channelChip,
-                        otpChannel === 'WhatsApp' && styles.channelChipWa,
-                      ]}
-                    >
-                      <MessageSquare
-                        size={12}
-                        color={otpChannel === 'WhatsApp' ? COLORS.emerald : COLORS.textSecondary}
-                      />
-                      <Text
-                        style={[
-                          styles.channelText,
-                          otpChannel === 'WhatsApp' && { color: COLORS.emerald },
-                        ]}
-                      >
-                        WhatsApp OTP
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-                ) : null}
 
                 {errorMsg ? <Text style={styles.errorText}>{errorMsg}</Text> : null}
 
@@ -520,63 +466,46 @@ export default function AuthScreen() {
                   <View style={styles.sectionGap}>
                     <View style={styles.otpHeaderRow}>
                       <Text style={styles.otpSentLabel}>
-                        {otpChannel} code sent to {country.code} ••••••{maskedPhone.slice(-4)}
+                        Code sent to {country.code} ••••{maskedPhone.slice(-4)}
                       </Text>
                       <TouchableOpacity
                         onPress={() => {
                           setOtp('123456');
                           setErrorMsg('');
                         }}
-                        style={styles.demoFillChip}
                       >
-                        <Text style={styles.demoFillText}>Demo OTP</Text>
+                        <Text style={styles.subtleHelperLink}>Autofill demo</Text>
                       </TouchableOpacity>
                     </View>
 
-                    <TouchableOpacity
-                      activeOpacity={1}
-                      onPress={() => otpInputRef.current?.focus()}
-                      style={styles.otpBoxesWrap}
-                    >
-                      {Array.from({ length: 6 }, (_, i) => {
-                        const char = otp[i] ?? '';
-                        const focused = i === otp.length || (otp.length === 6 && i === 5);
-                        return (
-                          <View
-                            key={i}
-                            style={[styles.otpDigitBox, focused && styles.otpDigitBoxActive]}
-                          >
-                            <Text style={styles.otpDigitText}>{char || '•'}</Text>
-                          </View>
-                        );
-                      })}
-                      <TextInput
-                        ref={otpInputRef}
-                        value={otp}
-                        onChangeText={(v) => {
-                          setOtp(v.replace(/\D/g, '').slice(0, 6));
-                          if (errorMsg) setErrorMsg('');
-                        }}
-                        keyboardType="number-pad"
-                        maxLength={6}
-                        style={styles.hiddenOtpInput}
-                        caretHidden
-                      />
-                    </TouchableOpacity>
+                    <TextInput
+                      value={otp}
+                      onChangeText={(v) => {
+                        setOtp(v.replace(/\D/g, '').slice(0, 6));
+                        if (errorMsg) setErrorMsg('');
+                      }}
+                      placeholder="Enter 6-digit code"
+                      placeholderTextColor="#4B5565"
+                      keyboardType="number-pad"
+                      textContentType="oneTimeCode"
+                      autoComplete="sms-otp"
+                      maxLength={6}
+                      style={styles.otpInputBox}
+                    />
 
                     <TouchableOpacity activeOpacity={0.9} disabled={loading} onPress={() => handleAuth('OTP')}>
                       <LinearGradient
-                        colors={[COLORS.accentIndigo, COLORS.accentMagenta]}
+                        colors={['#FDE68A', '#E5A93C']}
                         start={{ x: 0, y: 0 }}
                         end={{ x: 1, y: 0 }}
-                        style={styles.ctaBtn}
+                        style={styles.primaryCta}
                       >
                         {loading ? (
-                          <ActivityIndicator color="#FFFFFF" />
+                          <ActivityIndicator color="#06070B" />
                         ) : (
                           <>
-                            <Text style={styles.ctaText}>Verify &amp; Continue</Text>
-                            <ArrowRight size={17} color="#FFFFFF" />
+                            <Text style={styles.primaryCtaText}>Verify &amp; Continue</Text>
+                            <ArrowRight size={17} color="#06070B" />
                           </>
                         )}
                       </LinearGradient>
@@ -592,30 +521,26 @@ export default function AuthScreen() {
                       >
                         <Text style={styles.changeNumber}>Change number</Text>
                       </TouchableOpacity>
-                      <TouchableOpacity disabled={resendTimer > 0} onPress={() => setResendTimer(30)}>
-                        <Text style={[styles.resendText, resendTimer > 0 && styles.resendDisabled]}>
-                          {resendTimer > 0 ? `Resend in ${resendTimer}s` : 'Resend OTP'}
-                        </Text>
-                      </TouchableOpacity>
+                      <ResendOtpButton initialSeconds={30} />
                     </View>
                   </View>
                 ) : (
                   <TouchableOpacity activeOpacity={0.9} onPress={handleRequestOtp}>
                     <LinearGradient
-                      colors={[COLORS.accentIndigo, COLORS.accentMagenta]}
+                      colors={['#FDE68A', '#E5A93C']}
                       start={{ x: 0, y: 0 }}
                       end={{ x: 1, y: 0 }}
-                      style={styles.ctaBtn}
+                      style={styles.primaryCta}
                     >
-                      <Text style={styles.ctaText}>Continue with {otpChannel} OTP</Text>
-                      <Zap size={16} color="#FFFFFF" />
+                      <Text style={styles.primaryCtaText}>Continue</Text>
+                      <ArrowRight size={17} color="#06070B" />
                     </LinearGradient>
                   </TouchableOpacity>
                 )}
 
                 <View style={styles.dividerRow}>
                   <View style={styles.dividerLine} />
-                  <Text style={styles.dividerText}>OR CONTINUE WITH</Text>
+                  <Text style={styles.dividerText}>or</Text>
                   <View style={styles.dividerLine} />
                 </View>
 
@@ -625,7 +550,7 @@ export default function AuthScreen() {
                     disabled={loading}
                     onPress={() => handleAuth('Google')}
                   >
-                    <UserCircle2 size={17} color={COLORS.textPrimary} />
+                    <UserCircle2 size={16} color="#E5E7EB" />
                     <Text style={styles.socialText}>Google</Text>
                   </TouchableOpacity>
 
@@ -634,15 +559,15 @@ export default function AuthScreen() {
                     disabled={loading}
                     onPress={() => handleAuth('Apple')}
                   >
-                    <Smartphone size={17} color={COLORS.textPrimary} />
+                    <Smartphone size={16} color="#E5E7EB" />
                     <Text style={styles.socialText}>Apple</Text>
                   </TouchableOpacity>
                 </View>
               </>
             )}
-          </Animated.View>
+          </View>
 
-          {/* 18+ Terms Checkbox */}
+          {/* Terms Row */}
           <View style={styles.consentRow}>
             <TouchableOpacity
               onPress={() => {
@@ -653,12 +578,12 @@ export default function AuthScreen() {
               accessibilityRole="checkbox"
               accessibilityState={{ checked: acceptedTerms }}
             >
-              {acceptedTerms ? <Check size={11} color={COLORS.bgPrimary} /> : null}
+              {acceptedTerms ? <Check size={10} color="#06070B" /> : null}
             </TouchableOpacity>
             <Text style={styles.consentText}>
-              I am 18+ and accept{' '}
+              18+ only. I accept the{' '}
               <Text style={styles.consentLink} onPress={() => setTermsOpen(true)}>
-                Terms &amp; DPDP Privacy Policy
+                Terms &amp; Privacy
               </Text>
             </Text>
           </View>
@@ -669,13 +594,22 @@ export default function AuthScreen() {
       <Modal
         visible={countryPickerOpen}
         transparent
-        animationType="fade"
+        animationType="slide"
         onRequestClose={() => setCountryPickerOpen(false)}
       >
         <View style={styles.modalBackdrop}>
-          <View style={[styles.modalSheet, { paddingBottom: Math.max(insets.bottom + 16, 22) }]}>
+          <View
+            style={[
+              styles.modalSheet,
+              {
+                maxHeight: Math.min(Math.round(height * 0.75), 460),
+                paddingBottom: Math.max(insets.bottom + 16, 22),
+              },
+            ]}
+          >
+            <View style={styles.modalHandle} />
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Select Country Code</Text>
+              <Text style={styles.modalTitle}>Country Code</Text>
               <TouchableOpacity
                 onPress={() => setCountryPickerOpen(false)}
                 style={styles.closeModalBtn}
@@ -683,45 +617,58 @@ export default function AuthScreen() {
                 <X size={16} color={COLORS.textSecondary} />
               </TouchableOpacity>
             </View>
-            {COUNTRY_CODES.map((c, idx) => (
-              <TouchableOpacity
-                key={c.code}
-                style={[styles.countryRow, idx === countryIdx && styles.countryRowActive]}
-                onPress={() => {
-                  setCountryIdx(idx);
-                  setCountryPickerOpen(false);
-                }}
-              >
-                <Text style={styles.countryRowText}>
-                  {c.flag}  {c.label}
-                </Text>
-                <Text style={styles.countryRowCode}>{c.code}</Text>
-              </TouchableOpacity>
-            ))}
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+              {COUNTRY_CODES.map((c, idx) => (
+                <TouchableOpacity
+                  key={c.code}
+                  style={[styles.countryRow, idx === countryIdx && styles.countryRowActive]}
+                  onPress={() => {
+                    setCountryIdx(idx);
+                    setCountryPickerOpen(false);
+                  }}
+                >
+                  <Text style={styles.countryRowText}>
+                    {c.flag}  {c.label}
+                  </Text>
+                  <Text style={styles.countryRowCode}>{c.code}</Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
           </View>
         </View>
       </Modal>
 
-      {/* 18+ Terms & DPDP Privacy Modal */}
+      {/* 18+ Terms & Privacy Modal */}
       <Modal
         visible={termsOpen}
         transparent
-        animationType="fade"
+        animationType="slide"
         onRequestClose={() => setTermsOpen(false)}
       >
         <View style={styles.modalBackdrop}>
-          <View style={[styles.modalSheet, { paddingBottom: Math.max(insets.bottom + 16, 22) }]}>
+          <View
+            style={[
+              styles.modalSheet,
+              {
+                maxHeight: Math.min(Math.round(height * 0.72), 400),
+                paddingBottom: Math.max(insets.bottom + 16, 22),
+              },
+            ]}
+          >
+            <View style={styles.modalHandle} />
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>18+ Community &amp; DPDP Privacy</Text>
+              <Text style={styles.modalTitle}>Terms &amp; Privacy</Text>
               <TouchableOpacity onPress={() => setTermsOpen(false)} style={styles.closeModalBtn}>
                 <X size={16} color={COLORS.textSecondary} />
               </TouchableOpacity>
             </View>
-            <Text style={styles.modalBodyText}>
-              Indigo is an 18+ social voice &amp; gifting platform. Under India DPDP guidelines, you can delete your account anytime from Me → Delete (DPDP). All room mini-games use coin-only social RNG.
-            </Text>
+            <ScrollView showsVerticalScrollIndicator={false}>
+              <Text style={styles.modalBodyText}>
+                Indigo is an 18+ voice &amp; gifting community. Under DPDP guidelines, you can delete your account anytime from Me → Delete.
+              </Text>
+            </ScrollView>
             <TouchableOpacity style={styles.modalCtaBtn} onPress={() => setTermsOpen(false)}>
-              <Text style={styles.modalCtaText}>Got It</Text>
+              <Text style={styles.modalCtaText}>Done</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -731,142 +678,105 @@ export default function AuthScreen() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: COLORS.bgPrimary },
+  screen: { flex: 1, backgroundColor: '#05060A' },
+  ambientOrb: {
+    position: 'absolute',
+    top: -110,
+    alignSelf: 'center',
+    width: 380,
+    height: 380,
+    borderRadius: 190,
+  },
+  ambientOrbInner: {
+    flex: 1,
+    borderRadius: 190,
+  },
   scrollContent: { flexGrow: 1, justifyContent: 'center' },
-  innerShell: { width: '100%', maxWidth: 440, alignSelf: 'center', gap: 16 },
+  innerShell: { width: '100%', maxWidth: 410, alignSelf: 'center', gap: 22 },
   header: { alignItems: 'center' },
-  orbOuter: {
-    width: 82,
-    height: 82,
-    borderRadius: 41,
-    backgroundColor: 'rgba(99, 102, 241, 0.18)',
-    borderWidth: 1,
-    borderColor: 'rgba(99, 102, 241, 0.5)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 8,
+  brand: {
+    color: '#F8FAFC',
+    fontSize: 34,
+    fontWeight: '800',
+    letterSpacing: -0.6,
+    marginTop: 14,
   },
-  orbInner: {
-    width: 58,
-    height: 58,
-    borderRadius: 29,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.3)',
+  tagline: {
+    color: '#94A3B8',
+    fontSize: 13.5,
+    marginTop: 4,
+    fontWeight: '500',
+    textAlign: 'center',
   },
-  brand: { color: COLORS.textPrimary, fontSize: 30, fontWeight: '800', letterSpacing: -0.4 },
-  tagline: { color: COLORS.accentIndigoGlow, fontSize: 13, marginTop: 3, fontWeight: '600', textAlign: 'center' },
   card: {
-    backgroundColor: COLORS.bgCard,
-    borderRadius: RADIUS.lg,
+    backgroundColor: '#0D0F18',
+    borderRadius: 24,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.12)',
-    padding: SPACING.lg,
-    gap: 12,
+    borderColor: 'rgba(255, 255, 255, 0.07)',
+    padding: 20,
+    gap: 13,
   },
-  sectionGap: { gap: 10 },
+  sectionGap: { gap: 11 },
+  welcomeRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  cardHeading: { color: '#F8FAFC', fontSize: 17, fontWeight: '700', letterSpacing: -0.2 },
+  bonusText: { color: '#F5D08A', fontSize: 12.5, fontWeight: '700' },
+  phoneHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: -4 },
+  fieldLabel: { color: '#94A3B8', fontSize: 12, fontWeight: '600' },
+  subtleHelperLink: { color: '#F5D08A', fontSize: 12, fontWeight: '600' },
   phoneBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: COLORS.bgPrimary,
-    borderRadius: RADIUS.md,
+    backgroundColor: '#151824',
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.15)',
-    paddingHorizontal: 12,
-    paddingVertical: 11,
-    gap: 9,
+    borderColor: 'rgba(255,255,255,0.06)',
+    paddingHorizontal: 13,
+    paddingVertical: 13,
+    gap: 10,
   },
   countryBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingRight: 9,
+    gap: 5,
+    paddingRight: 10,
     borderRightWidth: 1,
-    borderRightColor: 'rgba(255,255,255,0.15)',
+    borderRightColor: 'rgba(255,255,255,0.08)',
   },
   flagText: { fontSize: 15 },
-  prefix: { color: COLORS.gold, fontSize: 13.5, fontWeight: '800' },
-  phoneInput: { flex: 1, color: COLORS.textPrimary, fontSize: 15, fontWeight: '600', padding: 0 },
-  demoFillChip: {
-    backgroundColor: 'rgba(99,102,241,0.2)',
-    borderWidth: 1,
-    borderColor: 'rgba(99,102,241,0.45)',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: RADIUS.full,
-  },
-  demoFillText: { color: COLORS.textPrimary, fontSize: 10.5, fontWeight: '800' },
-  channelRow: { flexDirection: 'row', gap: 8 },
-  channelChip: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 7,
-    borderRadius: RADIUS.full,
-    backgroundColor: COLORS.bgPrimary,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.12)',
-  },
-  channelChipActive: { backgroundColor: COLORS.accentIndigo, borderColor: COLORS.accentIndigoGlow },
-  channelChipWa: { backgroundColor: 'rgba(16,185,129,0.14)', borderColor: COLORS.emerald },
-  channelText: { color: COLORS.textSecondary, fontSize: 11.5, fontWeight: '700' },
-  errorText: { color: '#F87171', fontSize: 11.5, fontWeight: '600', marginTop: -2 },
+  prefix: { color: '#F8FAFC', fontSize: 14, fontWeight: '700' },
+  phoneInput: { flex: 1, color: '#F8FAFC', fontSize: 15.5, fontWeight: '600', padding: 0 },
+  errorText: { color: '#F87171', fontSize: 12, fontWeight: '500', marginTop: -2 },
   otpHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  otpSentLabel: { color: COLORS.textSecondary, fontSize: 11.5, fontWeight: '600', flexShrink: 1 },
-  otpBoxesWrap: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 6,
-    position: 'relative',
-  },
-  otpDigitBox: {
-    flex: 1,
-    height: 46,
-    borderRadius: RADIUS.sm,
-    backgroundColor: COLORS.bgPrimary,
+  otpSentLabel: { color: '#94A3B8', fontSize: 12, fontWeight: '500', flexShrink: 1 },
+  otpInputBox: {
+    height: 52,
+    borderRadius: 14,
+    backgroundColor: '#151824',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.16)',
-    alignItems: 'center',
-    justifyContent: 'center',
+    borderColor: 'rgba(245, 208, 138, 0.35)',
+    color: '#F8FAFC',
+    fontSize: 19,
+    fontWeight: '700',
+    letterSpacing: 6,
+    textAlign: 'center',
+    fontVariant: ['tabular-nums'],
+    paddingHorizontal: 14,
   },
-  otpDigitBoxActive: {
-    borderColor: COLORS.accentIndigoGlow,
-    backgroundColor: 'rgba(99,102,241,0.12)',
-  },
-  otpDigitText: { color: COLORS.textPrimary, fontSize: 18, fontWeight: '800' },
-  hiddenOtpInput: { ...StyleSheet.absoluteFillObject, opacity: 0.01 },
-  otpFooterRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 4 },
-  changeNumber: { color: COLORS.textSecondary, fontSize: 12, fontWeight: '600' },
-  resendText: { color: COLORS.accentIndigoGlow, fontSize: 12, fontWeight: '700' },
-  resendDisabled: { color: COLORS.textSecondary },
-  newBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: 'rgba(16, 185, 129, 0.14)',
-    borderWidth: 1,
-    borderColor: 'rgba(16, 185, 129, 0.4)',
-    borderRadius: RADIUS.full,
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-  },
-  newBadgeText: { color: COLORS.emerald, fontSize: 11, fontWeight: '700' },
-  setupLabel: { color: COLORS.textSecondary, fontSize: 11.5, fontWeight: '700' },
+  otpFooterRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 2 },
+  changeNumber: { color: '#94A3B8', fontSize: 12.5, fontWeight: '500' },
+  resendText: { color: '#F5D08A', fontSize: 12.5, fontWeight: '600' },
+  resendDisabled: { color: '#64748B' },
   avatarPickerRow: { gap: 10, paddingVertical: 2 },
   presetAvatarWrap: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     padding: 2,
     borderWidth: 2,
     borderColor: 'transparent',
   },
-  presetAvatarActive: { borderColor: COLORS.gold },
-  presetAvatarImg: { width: '100%', height: '100%', borderRadius: 21 },
+  presetAvatarActive: { borderColor: '#F5D08A' },
+  presetAvatarImg: { width: '100%', height: '100%', borderRadius: 22 },
   presetCheck: {
     position: 'absolute',
     bottom: -2,
@@ -874,85 +784,58 @@ const styles = StyleSheet.create({
     width: 16,
     height: 16,
     borderRadius: 8,
-    backgroundColor: COLORS.gold,
+    backgroundColor: '#F5D08A',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  nameYearRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
-  nameInput: {
-    backgroundColor: COLORS.bgPrimary,
-    borderRadius: RADIUS.md,
+  inputField: {
+    backgroundColor: '#151824',
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: COLORS.accentIndigoGlow,
-    color: COLORS.textPrimary,
-    fontSize: 14.5,
-    fontWeight: '700',
-    paddingHorizontal: 13,
-    paddingVertical: 10,
+    borderColor: 'rgba(255,255,255,0.06)',
+    color: '#F8FAFC',
+    fontSize: 15,
+    fontWeight: '600',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
   },
-  yearChip: {
+  segmentedControl: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: COLORS.bgPrimary,
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
-    borderColor: 'rgba(245,158,11,0.4)',
-    paddingHorizontal: 11,
-    paddingVertical: 11,
+    backgroundColor: '#151824',
+    borderRadius: 12,
+    padding: 3,
+    gap: 3,
   },
-  yearChipText: { color: COLORS.goldSoft, fontSize: 13, fontWeight: '800' },
-  genderRow: { flexDirection: 'row', gap: 8 },
-  genderChip: {
+  segmentItem: {
     flex: 1,
-    paddingVertical: 7,
-    borderRadius: RADIUS.full,
-    backgroundColor: COLORS.bgPrimary,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.14)',
-    alignItems: 'center',
-  },
-  genderChipActive: { backgroundColor: COLORS.accentMagentaDeep, borderColor: COLORS.accentMagenta },
-  genderText: { color: COLORS.textSecondary, fontSize: 12, fontWeight: '700' },
-  genderTextActive: { color: '#FFFFFF', fontWeight: '800' },
-  langChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: COLORS.bgPrimary,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.14)',
-    borderRadius: RADIUS.full,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-  },
-  langChipActive: { backgroundColor: COLORS.accentIndigo, borderColor: COLORS.accentIndigoGlow },
-  langText: { color: COLORS.textSecondary, fontSize: 11, fontWeight: '600' },
-  langTextActive: { color: '#FFFFFF', fontWeight: '700' },
-  inviteBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: COLORS.bgPrimary,
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
-    borderColor: 'rgba(245,158,11,0.32)',
-    paddingHorizontal: 12,
     paddingVertical: 8,
+    borderRadius: 9,
+    alignItems: 'center',
   },
-  inviteInput: { flex: 1, color: COLORS.textPrimary, fontSize: 12.5, fontWeight: '600', padding: 0 },
-  ctaBtn: {
+  segmentItemActive: { backgroundColor: '#23283B' },
+  segmentText: { color: '#94A3B8', fontSize: 12.5, fontWeight: '600' },
+  segmentTextActive: { color: '#F8FAFC', fontWeight: '700' },
+  langChip: {
+    backgroundColor: '#151824',
+    borderRadius: RADIUS.full,
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+  },
+  langChipActive: { backgroundColor: '#F5D08A' },
+  langText: { color: '#94A3B8', fontSize: 12, fontWeight: '600' },
+  langTextActive: { color: '#06070B', fontWeight: '700' },
+  primaryCta: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    paddingVertical: 14,
+    paddingVertical: 15,
     borderRadius: RADIUS.full,
   },
-  ctaText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
-  dividerRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  dividerLine: { flex: 1, height: 1, backgroundColor: 'rgba(255,255,255,0.1)' },
-  dividerText: { color: COLORS.textSecondary, fontSize: 10, fontWeight: '700', letterSpacing: 0.5 },
+  primaryCtaText: { color: '#06070B', fontSize: 15, fontWeight: '800', letterSpacing: -0.1 },
+  dividerRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginVertical: 2 },
+  dividerLine: { flex: 1, height: 1, backgroundColor: 'rgba(255,255,255,0.06)' },
+  dividerText: { color: '#64748B', fontSize: 11.5, fontWeight: '500' },
   socialRow: { flexDirection: 'row', gap: 10 },
   socialBtn: {
     flex: 1,
@@ -960,44 +843,52 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: COLORS.bgPrimary,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.15)',
+    backgroundColor: '#151824',
     borderRadius: RADIUS.full,
-    paddingVertical: 11,
+    paddingVertical: 12,
   },
-  socialText: { color: COLORS.textPrimary, fontSize: 13, fontWeight: '700' },
+  socialText: { color: '#E5E7EB', fontSize: 13.5, fontWeight: '600' },
   consentRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   checkbox: {
-    width: 17,
-    height: 17,
+    width: 16,
+    height: 16,
     borderRadius: 5,
-    borderWidth: 1.5,
-    borderColor: COLORS.textSecondary,
+    borderWidth: 1.4,
+    borderColor: '#64748B',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  checkboxChecked: { backgroundColor: COLORS.emerald, borderColor: COLORS.emerald },
-  consentText: { color: COLORS.textSecondary, fontSize: 11.5 },
-  consentLink: { color: COLORS.accentIndigoGlow, fontWeight: '700', textDecorationLine: 'underline' },
-  modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.72)', justifyContent: 'flex-end' },
+  checkboxChecked: { backgroundColor: '#F5D08A', borderColor: '#F5D08A' },
+  consentText: { color: '#64748B', fontSize: 12 },
+  consentLink: { color: '#CBD5E1', fontWeight: '600' },
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.78)', justifyContent: 'flex-end' },
   modalSheet: {
     width: '100%',
     maxWidth: 460,
     alignSelf: 'center',
-    backgroundColor: COLORS.bgCard,
-    borderTopLeftRadius: RADIUS.lg,
-    borderTopRightRadius: RADIUS.lg,
-    padding: SPACING.lg,
+    backgroundColor: '#11131D',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderTopWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+    paddingHorizontal: 20,
+    paddingTop: 10,
     gap: 10,
   },
+  modalHandle: {
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    alignSelf: 'center',
+  },
   modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  modalTitle: { color: COLORS.textPrimary, fontSize: 16, fontWeight: '800' },
+  modalTitle: { color: '#F8FAFC', fontSize: 16, fontWeight: '700' },
   closeModalBtn: {
     width: 30,
     height: 30,
     borderRadius: 15,
-    backgroundColor: COLORS.bgPrimary,
+    backgroundColor: '#1B1F2E',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1005,23 +896,21 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    backgroundColor: COLORS.bgPrimary,
+    backgroundColor: '#171A26',
     paddingHorizontal: 14,
     paddingVertical: 12,
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
+    borderRadius: 12,
   },
-  countryRowActive: { borderColor: COLORS.gold, backgroundColor: 'rgba(245,158,11,0.14)' },
-  countryRowText: { color: COLORS.textPrimary, fontSize: 14, fontWeight: '700' },
-  countryRowCode: { color: COLORS.gold, fontSize: 13.5, fontWeight: '800' },
-  modalBodyText: { color: COLORS.textSecondary, fontSize: 13, lineHeight: 19, textAlign: 'center' },
+  countryRowActive: { backgroundColor: 'rgba(245,208,138,0.12)' },
+  countryRowText: { color: '#F8FAFC', fontSize: 14, fontWeight: '600' },
+  countryRowCode: { color: '#F5D08A', fontSize: 13.5, fontWeight: '700' },
+  modalBodyText: { color: '#94A3B8', fontSize: 13.5, lineHeight: 20 },
   modalCtaBtn: {
-    backgroundColor: COLORS.accentIndigo,
-    paddingVertical: 12,
+    backgroundColor: '#F5D08A',
+    paddingVertical: 13,
     borderRadius: RADIUS.full,
     alignItems: 'center',
-    marginTop: 4,
+    marginTop: 6,
   },
-  modalCtaText: { color: '#FFFFFF', fontSize: 13.5, fontWeight: '800' },
+  modalCtaText: { color: '#06070B', fontSize: 14, fontWeight: '800' },
 });

@@ -12,7 +12,6 @@ import {
   Animated,
   Easing,
   StyleSheet,
-  Alert,
   useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -46,7 +45,7 @@ import {
   Zap,
   Check,
 } from 'lucide-react-native';
-import { COLORS, RADIUS, SPACING } from '../theme/tokens';
+import { RADIUS } from '../theme/tokens';
 import { RootStackParamList } from '../navigation/RootNavigator';
 import { useAppStore } from '../store/useAppStore';
 import { useGiftStore } from '../store/useGiftStore';
@@ -58,6 +57,7 @@ import GiftAnimationOverlay from '../components/GiftAnimationOverlay';
 import GreedyGameModal from '../components/GreedyGameModal';
 import PenaltyWheelModal, { PKWinner } from '../components/PenaltyWheelModal';
 import UserProfileModal, { PublicProfileData } from '../components/UserProfileModal';
+import AppDialog, { AppDialogConfig } from '../components/AppDialog';
 import { getSocket } from '../services/socket';
 import { fetchLiveKitToken } from '../services/api';
 import { ENV } from '../config/env';
@@ -73,10 +73,10 @@ const SEAT_AVATARS = [
 ];
 
 const ROOM_WALLPAPERS: { name: string; colors: readonly [string, string, string] }[] = [
-  { name: 'Midnight Indigo', colors: ['#0B0F19', '#1E1B4B', '#0B0F19'] },
-  { name: 'Neon Club', colors: ['#170B2B', '#4C1D95', '#831843'] },
-  { name: 'Royal Gold', colors: ['#1C1406', '#422006', '#0B0F19'] },
-  { name: 'Emerald Lounge', colors: ['#041C16', '#064E3B', '#0B0F19'] },
+  { name: 'Obsidian', colors: ['#05060A', '#0D0F18', '#05060A'] },
+  { name: 'Champagne', colors: ['#141008', '#261D0D', '#05060A'] },
+  { name: 'Velvet Plum', colors: ['#0F0817', '#241238', '#05060A'] },
+  { name: 'Emerald Night', colors: ['#04130F', '#0B2B22', '#05060A'] },
 ];
 
 const BGM_TRACKS = ['Off', 'Bollywood Lo-Fi', 'Party Bass', 'Sufi Chill'] as const;
@@ -87,7 +87,7 @@ const SFX_TRIGGERS = [
 ] as const;
 
 const PK_MVPS = [
-  { rank: 1, name: 'Aarav', avatar: 'https://i.pravatar.cc/100?u=indigo-aarav', color: COLORS.gold },
+  { rank: 1, name: 'Aarav', avatar: 'https://i.pravatar.cc/100?u=indigo-aarav', color: '#F5D08A' },
   { rank: 2, name: 'Simran', avatar: 'https://i.pravatar.cc/100?u=indigo-simran', color: '#CBD5E1' },
   { rank: 3, name: 'Riya', avatar: 'https://i.pravatar.cc/100?u=indigo-riya', color: '#FB923C' },
 ];
@@ -120,7 +120,15 @@ function formatSeatCoins(coins?: number): string {
   return String(coins);
 }
 
-function FloatingEmoji({ emoji, offsetX, onDone }: { emoji: string; offsetX: number; onDone: () => void }) {
+function FloatingEmoji({
+  emoji,
+  offsetX,
+  onDone,
+}: {
+  emoji: string;
+  offsetX: number;
+  onDone: () => void;
+}) {
   const prog = useRef(new Animated.Value(0)).current;
   const onDoneRef = useRef(onDone);
   onDoneRef.current = onDone;
@@ -183,7 +191,7 @@ export default function VoiceRoomScreen() {
   const navigation = useNavigation();
   const route = useRoute<RouteProp<RootStackParamList, 'VoiceRoom'>>();
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const { user, followingIds, toggleFollow, updateBalances, equippedRide } = useAppStore();
   const { enqueueGift, triggerEntrance } = useGiftStore();
   const {
@@ -207,9 +215,13 @@ export default function VoiceRoomScreen() {
   const totalSeats = route.params.seatCount ?? 12;
   const following = followingIds.includes(hostName);
 
+  const isVideoRoom = route.params.category === 'Video';
   const [micMuted, setMicMuted] = useState(true);
   const [speakerOn, setSpeakerOn] = useState(true);
   const [camOn, setCamOn] = useState(true);
+  const [videoLayout, setVideoLayout] = useState<'solo' | 'grid' | 'panel'>(
+    route.params.videoLayout ?? 'grid',
+  );
   const [lkToken, setLkToken] = useState<string | null>(null);
   const [giftModalVisible, setGiftModalVisible] = useState(false);
   const [giftRecipient, setGiftRecipient] = useState<string>(hostName);
@@ -221,6 +233,7 @@ export default function VoiceRoomScreen() {
   const [selectedSeatNo, setSelectedSeatNo] = useState<number | null>(null);
   const [viewedProfile, setViewedProfile] = useState<PublicProfileData | null>(null);
   const [penaltyWinner, setPenaltyWinner] = useState<PKWinner | null>(null);
+  const [dialog, setDialog] = useState<AppDialogConfig | null>(null);
   const [chatInput, setChatInput] = useState('');
   const [mySeatNo, setMySeatNo] = useState<number | null>(null);
   const [invitedListeners, setInvitedListeners] = useState<string[]>([]);
@@ -234,8 +247,8 @@ export default function VoiceRoomScreen() {
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: 'sys-1',
-      user: 'System',
-      text: 'AI Noise Cancellation & 3-Strike Safety active. Tap any open seat to join mic!',
+      user: 'Room',
+      text: 'Tap any open seat to hop on the mic.',
       kind: 'system',
     },
     {
@@ -308,14 +321,12 @@ export default function VoiceRoomScreen() {
     return () => anim.stop();
   }, [buffPulse, is2xBuff]);
 
-  // Auto-start 1v1 Video PK when entering a PK category room
   useEffect(() => {
     if (route.params.category === 'PK') {
       startLocalPK('video', undefined, hostName);
     }
   }, [route.params.category, startLocalPK, hostName]);
 
-  // Local PK countdown + simulated rival pushes when backend socket is offline
   useEffect(() => {
     if (pkStatus !== 'running') return;
     const t = setInterval(() => {
@@ -340,7 +351,12 @@ export default function VoiceRoomScreen() {
         const nextFourWay =
           nextSec % 5 === 0
             ? state.fourWaySquads.map((sq, idx) =>
-                idx === 0 ? sq : { ...sq, score: sq.score + (idx === 1 ? 35 : 25) * (nextSec <= 30 ? 2 : 1) },
+                idx === 0
+                  ? sq
+                  : {
+                      ...sq,
+                      score: sq.score + (idx === 1 ? 35 : 25) * (nextSec <= 30 ? 2 : 1),
+                    },
               )
             : state.fourWaySquads;
         state.syncPK({
@@ -407,7 +423,12 @@ export default function VoiceRoomScreen() {
       updateBalances(0, hostPoints);
     };
 
-    const onPKUpdate = (payload: { redScore: number; blueScore: number; secondsLeft: number; is2xBuff: boolean }) => {
+    const onPKUpdate = (payload: {
+      redScore: number;
+      blueScore: number;
+      secondsLeft: number;
+      is2xBuff: boolean;
+    }) => {
       syncPK({ status: 'running', ...payload });
     };
 
@@ -418,7 +439,12 @@ export default function VoiceRoomScreen() {
 
     const onGiftError = (payload: { message?: string }) => {
       if (payload?.message) {
-        Alert.alert('Gift Failed', payload.message);
+        setDialog({
+          title: 'Gift not sent',
+          message: payload.message,
+          tone: 'danger',
+          confirmLabel: 'OK',
+        });
       }
     };
 
@@ -469,10 +495,24 @@ export default function VoiceRoomScreen() {
     setSeats((prev) =>
       prev.map((s) => {
         if (s.seatNo === mySeatNo) {
-          return { ...s, occupied: false, label: 'Open', muted: true, speaking: false, coinsEarned: 0 };
+          return {
+            ...s,
+            occupied: false,
+            label: 'Open',
+            muted: true,
+            speaking: false,
+            coinsEarned: 0,
+          };
         }
         if (s.seatNo === seat.seatNo) {
-          return { ...s, occupied: true, label: myName, muted: false, speaking: true, coinsEarned: 0 };
+          return {
+            ...s,
+            occupied: true,
+            label: myName,
+            muted: false,
+            speaking: true,
+            coinsEarned: 0,
+          };
         }
         return s;
       }),
@@ -482,7 +522,9 @@ export default function VoiceRoomScreen() {
   };
 
   const toggleSeatLock = (seatNo: number) => {
-    setSeats((prev) => prev.map((s) => (s.seatNo === seatNo ? { ...s, locked: !s.locked } : s)));
+    setSeats((prev) =>
+      prev.map((s) => (s.seatNo === seatNo ? { ...s, locked: !s.locked } : s)),
+    );
   };
 
   const toggleSeatMute = (seatNo: number) => {
@@ -512,7 +554,13 @@ export default function VoiceRoomScreen() {
   const acceptMicRequest = (requester: string) => {
     const openSeat = seats.find((s) => !s.occupied && !s.locked);
     if (!openSeat) {
-      Alert.alert('No Open Seat', 'Unlock or clear a seat before accepting.');
+      setMicQueueVisible(false);
+      setDialog({
+        title: 'No open seat',
+        message: 'Unlock or clear a seat before accepting someone on mic.',
+        tone: 'info',
+        confirmLabel: 'OK',
+      });
       return;
     }
     setSeats((prev) =>
@@ -525,27 +573,50 @@ export default function VoiceRoomScreen() {
     setMicQueue((prev) => prev.filter((item) => item !== requester));
     setMessages((prev) => [
       ...prev.slice(-30),
-      { id: `mq-${Date.now()}`, user: 'System', text: `${requester} accepted onto Mic #${openSeat.seatNo}!`, kind: 'system' },
+      {
+        id: `mq-${Date.now()}`,
+        user: 'Room',
+        text: `${requester} hopped on Seat #${openSeat.seatNo}.`,
+        kind: 'system',
+      },
     ]);
   };
 
   const inviteListenerToMic = (listenerName: string) => {
     const openSeat = seats.find((s) => !s.occupied && !s.locked);
     if (!openSeat) {
-      Alert.alert('All Seats Full', 'Unlock or clear a seat first.');
+      setListenersVisible(false);
+      setDialog({
+        title: 'All seats full',
+        message: 'Unlock or clear a seat first.',
+        tone: 'info',
+        confirmLabel: 'OK',
+      });
       return;
     }
     setSeats((prev) =>
       prev.map((s) =>
         s.seatNo === openSeat.seatNo
-          ? { ...s, occupied: true, label: listenerName, muted: false, speaking: true, coinsEarned: 0 }
+          ? {
+              ...s,
+              occupied: true,
+              label: listenerName,
+              muted: false,
+              speaking: true,
+              coinsEarned: 0,
+            }
           : s,
       ),
     );
     setInvitedListeners((prev) => [...prev, listenerName]);
     setMessages((prev) => [
       ...prev.slice(-30),
-      { id: `inv-${Date.now()}`, user: 'System', text: `${listenerName} joined Mic #${openSeat.seatNo}!`, kind: 'system' },
+      {
+        id: `inv-${Date.now()}`,
+        user: 'Room',
+        text: `${listenerName} joined Seat #${openSeat.seatNo}.`,
+        kind: 'system',
+      },
     ]);
   };
 
@@ -565,7 +636,12 @@ export default function VoiceRoomScreen() {
     const trimmed = (overrideText ?? chatInput).trim();
     if (!trimmed) return;
     if (PROFANITY_BLOCKLIST.some((w) => trimmed.toLowerCase().includes(w))) {
-      Alert.alert('3-Strike Warning', 'Please keep room chat respectful. Warning 1/3.');
+      setDialog({
+        title: 'Keep chat respectful',
+        message: 'Your message triggered the room word filter (Strike 1/3).',
+        tone: 'danger',
+        confirmLabel: 'Got it',
+      });
       return;
     }
     const msg = { roomId: route.params.roomId, user: user?.name ?? 'Guest', text: trimmed };
@@ -593,10 +669,11 @@ export default function VoiceRoomScreen() {
   ) => {
     const totalCost = actualCost;
     const hostPoints = Math.floor((totalCost * 75) / 100);
+    const giftLabel = gift.name.replace(/\bRoyal\b/g, 'Velvet');
     enqueueGift({
       id: String(Date.now()),
       giftId: gift.id,
-      name: gift.name,
+      name: giftLabel,
       comboCount: combo,
       coinsSpent: totalCost,
       hostPoints,
@@ -605,7 +682,6 @@ export default function VoiceRoomScreen() {
       senderName: user?.name ?? 'Guest',
       roomId: route.params.roomId,
     });
-    // Live seat earnings counter increment
     setSeats((prev) =>
       prev.map((s) => {
         if (!s.occupied) return s;
@@ -632,7 +708,9 @@ export default function VoiceRoomScreen() {
       {
         id: `gift-${Date.now()}`,
         user: user?.name ?? 'Guest',
-        text: `sent ${gift.name} x${combo} to ${recipient}${multiplier > 1 ? ` (${multiplier}x Lucky +${luckyBonus}!)` : ''}`,
+        text: `sent ${giftLabel} x${combo} to ${recipient}${
+          multiplier > 1 ? ` (${multiplier}x Lucky +${luckyBonus}!)` : ''
+        }`,
         kind: 'gift',
       },
     ]);
@@ -669,7 +747,7 @@ export default function VoiceRoomScreen() {
     spawnReaction(emoji);
     setMessages((prev) => [
       ...prev.slice(-30),
-      { id: `sfx-${Date.now()}`, user: 'DJ Deck', text: `${emoji} Played ${label}!`, kind: 'system' },
+      { id: `sfx-${Date.now()}`, user: 'Deck', text: `${emoji} Played ${label}`, kind: 'system' },
     ]);
   };
 
@@ -677,16 +755,21 @@ export default function VoiceRoomScreen() {
   const redPct = Math.round((redScore / totalPK) * 100);
   const clampedClashPct = Math.min(88, Math.max(12, redPct));
   const totalVotes = Math.max(1, programs.reduce((sum, p) => sum + p.votes, 0));
+
   const isCompact = width < 360;
+  const isShort = height < 660;
   const isTablet = width >= 600;
-  const seatWidth =
-    totalSeats > 15
-      ? isTablet
-        ? '13.5%'
-        : '18.6%'
-      : isTablet
-        ? '15.5%'
-        : '23.2%';
+  const containerPad = isCompact ? 12 : 16;
+  const containerWidth = Math.min(width, 820) - containerPad * 2;
+  const cols = totalSeats > 15 ? (isTablet ? 6 : 5) : isTablet ? 6 : 4;
+  const seatGap = totalSeats > 15 ? 6 : 8;
+  const seatItemWidth = Math.floor((containerWidth - seatGap * (cols - 1)) / cols);
+  const seatCircleSize = totalSeats > 15 ? (isCompact ? 42 : 46) : isCompact ? 46 : 52;
+
+  const modalMaxH = Math.min(height * 0.72, 480);
+  const sheetWidth = Math.min(width, 520);
+  const themeCardWidth = Math.floor((sheetWidth - 36 - 8) / 2);
+
   const fourWayRanks = [...fourWaySquads]
     .sort((a, b) => b.score - a.score)
     .map((s) => s.id);
@@ -711,7 +794,7 @@ export default function VoiceRoomScreen() {
           {
             paddingTop: Math.max(insets.top + 8, 16),
             paddingBottom: Math.max(insets.bottom + 10, 16),
-            paddingHorizontal: isCompact ? 12 : 16,
+            paddingHorizontal: containerPad,
           },
         ]}
       >
@@ -727,17 +810,12 @@ export default function VoiceRoomScreen() {
           </LiveKitRoom>
         ) : null}
 
-        {/* Top-Pinned Global Mega Gift Marquee */}
-        <LinearGradient
-          colors={[COLORS.accentIndigo, '#7C3AED']}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 0 }}
-          style={styles.globalMarquee}
-        >
+        {/* Subtle Global Room Ticker */}
+        <View style={styles.globalMarquee}>
           <Text style={styles.globalMarqueeText} numberOfLines={1}>
-            Global: Rahul sent Royal Castle to Ananya • 75% Fair Host Split!
+            Rahul sent Velvet Castle to Ananya • 75% Host Split
           </Text>
-        </LinearGradient>
+        </View>
 
         {/* Room Top Bar */}
         <View style={styles.topBar}>
@@ -749,45 +827,47 @@ export default function VoiceRoomScreen() {
               <SeatAvatar uri={SEAT_AVATARS[0]} label={hostName} />
             </TouchableOpacity>
             <TouchableOpacity
-              style={{ flexShrink: 1 }}
+              style={{ flexShrink: 1, minWidth: 0 }}
               onPress={() => setViewedProfile({ name: hostName, avatar: SEAT_AVATARS[0] })}
             >
-              <Text style={styles.roomTitle} numberOfLines={1}>{route.params.title}</Text>
+              <Text style={styles.roomTitle} numberOfLines={1}>
+                {route.params.title}
+              </Text>
               <Text style={styles.roomSub} numberOfLines={1}>
-                ID: {route.params.roomId} • {activeBgm === 'Off' ? 'AI Noise Cancel' : `♪ ${activeBgm}`}
+                {route.params.roomId} • {activeBgm === 'Off' ? 'Clean Audio' : `♪ ${activeBgm}`}
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
               onPress={() => toggleFollow(hostName)}
               style={[styles.followPill, following && styles.followingPill]}
             >
-              <Text style={styles.followText}>{following ? 'Following' : '+ Follow'}</Text>
+              <Text style={[styles.followText, following && { color: '#CBD5E1' }]}>
+                {following ? 'Following' : '+ Follow'}
+              </Text>
             </TouchableOpacity>
           </View>
 
           <View style={styles.topRight}>
             <TouchableOpacity
-              style={styles.taskMiniPill}
+              style={styles.topIconBtn}
               onPress={() => setStageDeckVisible(true)}
-              hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
+              hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
               accessibilityRole="button"
               accessibilityLabel="Room themes and audio deck"
             >
-              <Palette size={12} color={COLORS.accentMagenta} />
+              <Palette size={13} color="#F5D08A" />
             </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.taskMiniPill}
-              onPress={() => setProgramVisible(true)}
-              hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
-              accessibilityRole="button"
-              accessibilityLabel="Vote next task"
-            >
-              <ListChecks size={12} color={COLORS.gold} />
-            </TouchableOpacity>
-            <View style={styles.coinMiniPill}>
-              <Coins size={11} color={COLORS.gold} />
-              <Text style={styles.coinMiniText}>{(user?.coins ?? 0).toLocaleString()}</Text>
-            </View>
+            {!isCompact ? (
+              <TouchableOpacity
+                style={styles.topIconBtn}
+                onPress={() => setProgramVisible(true)}
+                hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
+                accessibilityRole="button"
+                accessibilityLabel="Vote next task"
+              >
+                <ListChecks size={13} color="#F5D08A" />
+              </TouchableOpacity>
+            ) : null}
             <TouchableOpacity
               style={styles.viewerPill}
               onPress={() => setListenersVisible(true)}
@@ -795,7 +875,7 @@ export default function VoiceRoomScreen() {
               accessibilityRole="button"
               accessibilityLabel="View room listeners"
             >
-              <Users size={11} color={COLORS.textPrimary} />
+              <Users size={11} color="#F8FAFC" />
               <Text style={styles.viewerText}>1.2k</Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -805,7 +885,7 @@ export default function VoiceRoomScreen() {
               accessibilityRole="button"
               accessibilityLabel="Leave voice room"
             >
-              <X size={16} color={COLORS.textPrimary} />
+              <X size={16} color="#F8FAFC" />
             </TouchableOpacity>
           </View>
         </View>
@@ -816,8 +896,8 @@ export default function VoiceRoomScreen() {
             style={[
               styles.pkStageBox,
               is2xBuff && {
-                borderColor: COLORS.gold,
-                borderWidth: 2,
+                borderColor: '#F5D08A',
+                borderWidth: 1.5,
               },
             ]}
           >
@@ -827,26 +907,26 @@ export default function VoiceRoomScreen() {
                   onPress={() => syncPK({ mode: 'video' })}
                   style={[styles.pkModeBtn, pkMode === 'video' && styles.pkModeBtnActive]}
                 >
-                  <Video size={10} color={pkMode === 'video' ? '#FFFFFF' : COLORS.textSecondary} />
-                  <Text style={[styles.pkModeText, pkMode === 'video' && { color: '#FFFFFF' }]}>
-                    1v1 Video
+                  <Video size={10} color={pkMode === 'video' ? '#05060A' : '#94A3B8'} />
+                  <Text style={[styles.pkModeText, pkMode === 'video' && { color: '#05060A' }]}>
+                    Video
                   </Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   onPress={() => syncPK({ mode: 'voice' })}
                   style={[styles.pkModeBtn, pkMode === 'voice' && styles.pkModeBtnActive]}
                 >
-                  <Mic size={10} color={pkMode === 'voice' ? '#FFFFFF' : COLORS.textSecondary} />
-                  <Text style={[styles.pkModeText, pkMode === 'voice' && { color: '#FFFFFF' }]}>
-                    Voice PK
+                  <Mic size={10} color={pkMode === 'voice' ? '#05060A' : '#94A3B8'} />
+                  <Text style={[styles.pkModeText, pkMode === 'voice' && { color: '#05060A' }]}>
+                    Voice
                   </Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   onPress={() => syncPK({ mode: 'fourway' })}
                   style={[styles.pkModeBtn, pkMode === 'fourway' && styles.pkModeBtnActive]}
                 >
-                  <Swords size={10} color={pkMode === 'fourway' ? '#FFFFFF' : COLORS.textSecondary} />
-                  <Text style={[styles.pkModeText, pkMode === 'fourway' && { color: '#FFFFFF' }]}>
+                  <Swords size={10} color={pkMode === 'fourway' ? '#05060A' : '#94A3B8'} />
+                  <Text style={[styles.pkModeText, pkMode === 'fourway' && { color: '#05060A' }]}>
                     4-Way
                   </Text>
                 </TouchableOpacity>
@@ -855,21 +935,20 @@ export default function VoiceRoomScreen() {
               <Animated.View
                 style={[
                   styles.pkTimerPill,
-                  is2xBuff && { borderColor: COLORS.gold, borderWidth: 1, opacity: buffPulse },
+                  is2xBuff && { borderColor: '#F5D08A', borderWidth: 1, opacity: buffPulse },
                 ]}
               >
-                <Flame size={12} color={is2xBuff ? COLORS.gold : COLORS.accentMagenta} />
+                <Flame size={12} color={is2xBuff ? '#F5D08A' : '#F472B6'} />
                 <Text style={styles.pkTimerText}>
                   {Math.floor(secondsLeft / 60)}:{String(secondsLeft % 60).padStart(2, '0')}
                 </Text>
-                {is2xBuff ? <Text style={styles.buffTag}>2x!</Text> : null}
+                {is2xBuff ? <Text style={styles.buffTag}>2x</Text> : null}
               </Animated.View>
             </View>
 
             {pkMode === 'video' ? (
-              <View style={styles.videoSplitRow}>
-                {/* Red Squad Video Feed */}
-                <LinearGradient colors={['#4C1D95', '#9D174D']} style={styles.videoTile}>
+              <View style={[styles.videoSplitRow, isShort && { height: 124 }]}>
+                <View style={styles.videoTile}>
                   {camOn ? (
                     <Image
                       source={{ uri: SEAT_AVATARS[0] }}
@@ -878,17 +957,17 @@ export default function VoiceRoomScreen() {
                     />
                   ) : (
                     <View style={styles.camOffBox}>
-                      <VideoOff size={22} color={COLORS.textSecondary} />
-                      <Text style={styles.camOffText}>Camera Off</Text>
+                      <VideoOff size={22} color="#64748B" />
+                      <Text style={styles.camOffText}>Camera off</Text>
                     </View>
                   )}
                   <LinearGradient
-                    colors={['rgba(0,0,0,0.55)', 'transparent', 'rgba(0,0,0,0.82)']}
+                    colors={['rgba(5,6,10,0.55)', 'transparent', 'rgba(5,6,10,0.88)']}
                     style={StyleSheet.absoluteFillObject}
                   />
                   <View style={styles.videoTopTags}>
                     <View style={styles.redLiveBadge}>
-                      <Text style={styles.liveBadgeText}>RED • LIVE</Text>
+                      <Text style={styles.liveBadgeText}>Red</Text>
                     </View>
                     <TouchableOpacity
                       onPress={() => setCamOn((c) => !c)}
@@ -897,45 +976,49 @@ export default function VoiceRoomScreen() {
                       accessibilityRole="button"
                       accessibilityLabel={camOn ? 'Turn off camera' : 'Turn on camera'}
                     >
-                      {camOn ? <Video size={11} color="#FFFFFF" /> : <VideoOff size={11} color="#FFFFFF" />}
+                      {camOn ? (
+                        <Video size={11} color="#F8FAFC" />
+                      ) : (
+                        <VideoOff size={11} color="#F8FAFC" />
+                      )}
                     </TouchableOpacity>
                   </View>
                   <View style={styles.videoBottomMeta}>
                     <Text style={styles.videoHostName} numberOfLines={1}>
-                      {redScore >= blueScore ? '👑 ' : ''}{hostName}
+                      {redScore >= blueScore ? '👑 ' : ''}
+                      {hostName}
                     </Text>
                     <Text style={styles.videoScoreRed}>{redScore.toLocaleString()}</Text>
                   </View>
-                </LinearGradient>
+                </View>
 
-                {/* Center VS Emblem */}
                 <View style={styles.vsBadge}>
                   <Text style={styles.vsText}>VS</Text>
                 </View>
 
-                {/* Blue Squad Video Feed */}
-                <LinearGradient colors={['#1E1B4B', '#1D4ED8']} style={styles.videoTile}>
+                <View style={styles.videoTile}>
                   <Image
                     source={{ uri: SEAT_AVATARS[1] }}
                     style={styles.videoFeedImg}
                     resizeMode="cover"
                   />
                   <LinearGradient
-                    colors={['rgba(0,0,0,0.55)', 'transparent', 'rgba(0,0,0,0.82)']}
+                    colors={['rgba(5,6,10,0.55)', 'transparent', 'rgba(5,6,10,0.88)']}
                     style={StyleSheet.absoluteFillObject}
                   />
                   <View style={styles.videoTopTags}>
                     <View style={styles.blueLiveBadge}>
-                      <Text style={styles.liveBadgeText}>BLUE • PK</Text>
+                      <Text style={styles.liveBadgeText}>Blue</Text>
                     </View>
                   </View>
                   <View style={styles.videoBottomMeta}>
                     <Text style={styles.videoHostName} numberOfLines={1}>
-                      {blueScore > redScore ? '👑 ' : ''}{opponentName}
+                      {blueScore > redScore ? '👑 ' : ''}
+                      {opponentName}
                     </Text>
                     <Text style={styles.videoScoreBlue}>{blueScore.toLocaleString()}</Text>
                   </View>
-                </LinearGradient>
+                </View>
               </View>
             ) : pkMode === 'fourway' ? (
               <View style={styles.fourWayGrid}>
@@ -952,25 +1035,31 @@ export default function VoiceRoomScreen() {
                       }}
                       style={[styles.fourWayTile, isTarget && styles.fourWayTileActive]}
                     >
-                      <Image source={{ uri: sq.avatar }} style={styles.videoFeedImg} resizeMode="cover" />
+                      <Image
+                        source={{ uri: sq.avatar }}
+                        style={styles.videoFeedImg}
+                        resizeMode="cover"
+                      />
                       <LinearGradient
-                        colors={['rgba(0,0,0,0.6)', 'transparent', 'rgba(0,0,0,0.85)']}
+                        colors={['rgba(5,6,10,0.58)', 'transparent', 'rgba(5,6,10,0.88)']}
                         style={StyleSheet.absoluteFillObject}
                       />
                       <View style={styles.videoTopTags}>
-                        <View style={[styles.rankTag, rank === 1 && { backgroundColor: COLORS.gold }]}>
-                          <Text style={[styles.rankTagText, rank === 1 && { color: '#2A1700' }]}>
+                        <View style={[styles.rankTag, rank === 1 && { backgroundColor: '#F5D08A' }]}>
+                          <Text style={[styles.rankTagText, rank === 1 && { color: '#05060A' }]}>
                             #{rank}
                           </Text>
                         </View>
                         {isTarget ? (
                           <View style={styles.targetTag}>
-                            <Text style={styles.targetTagText}>TARGET</Text>
+                            <Text style={styles.targetTagText}>Target</Text>
                           </View>
                         ) : null}
                       </View>
                       <View style={styles.videoBottomMeta}>
-                        <Text style={styles.videoHostName} numberOfLines={1}>{sq.name}</Text>
+                        <Text style={styles.videoHostName} numberOfLines={1}>
+                          {sq.name}
+                        </Text>
                         <Text style={styles.fourWayScore}>{sq.score.toLocaleString()}</Text>
                       </View>
                     </TouchableOpacity>
@@ -982,40 +1071,40 @@ export default function VoiceRoomScreen() {
             {pkMode !== 'fourway' ? (
               <>
                 <View style={styles.pkScoreLine}>
-                  <Text style={[styles.pkScore, { color: COLORS.accentMagenta }]}>
+                  <Text style={[styles.pkScore, { color: '#F472B6' }]}>
                     Red {redScore.toLocaleString()}
                   </Text>
                   <Text style={styles.pkLeadNote}>
                     {is2xBuff
-                      ? '⚡ 2X CLIMAX BUFF ACTIVE!'
+                      ? '2x Bonus Active'
                       : redScore >= blueScore
-                        ? 'Red Squad Leading'
-                        : 'Blue Squad Leading'}
+                        ? 'Red Leading'
+                        : 'Blue Leading'}
                   </Text>
-                  <Text style={[styles.pkScore, { color: COLORS.accentIndigoGlow }]}>
+                  <Text style={[styles.pkScore, { color: '#818CF8' }]}>
                     {blueScore.toLocaleString()} Blue
                   </Text>
                 </View>
 
-                {/* PK Progress Bar + Dynamic Lightning Clash Spark */}
                 <View style={styles.pkBarWrap}>
                   <View style={styles.pkTrack}>
                     <View style={[styles.pkRed, { width: `${redPct}%` as `${number}%` }]} />
                   </View>
-                  <View style={[styles.clashSparkBadge, { left: `${clampedClashPct}%` as `${number}%` }]}>
-                    <Zap size={10} color="#2A1700" />
+                  <View
+                    style={[styles.clashSparkBadge, { left: `${clampedClashPct}%` as `${number}%` }]}
+                  >
+                    <Zap size={10} color="#05060A" />
                   </View>
                 </View>
               </>
             ) : (
               <Text style={styles.fourWayHint}>
-                Tap any tile to target gifts • Rank #4 gets Penalty Wheel!
+                Tap a squad to send gifts • #4 gets the Penalty Wheel
               </Text>
             )}
 
-            {/* Top 3 MVP Supporters Strip */}
             <View style={styles.mvpRow}>
-              <Text style={styles.mvpLabel}>MVP Supporters:</Text>
+              <Text style={styles.mvpLabel}>Top Supporters</Text>
               <View style={styles.mvpList}>
                 {PK_MVPS.map((mvp) => (
                   <TouchableOpacity
@@ -1034,58 +1123,265 @@ export default function VoiceRoomScreen() {
           </Animated.View>
         ) : null}
 
-        {/* Responsive Mic Seat Grid (visible in normal rooms AND Voice PK mode) */}
-        {pkStatus !== 'running' || pkMode === 'voice' ? (
+        {/* Video Live Stage (Solo / 4-Cam Grid / Panel) */}
+        {isVideoRoom && pkStatus !== 'running' ? (
+          <View style={styles.videoStageCard}>
+            <View style={styles.videoStageBar}>
+              <View style={styles.videoLivePill}>
+                <View style={styles.videoLiveDot} />
+                <Text style={styles.videoLiveLabel}>VIDEO LIVE</Text>
+              </View>
+
+              <View style={styles.pkModeToggle}>
+                {(
+                  [
+                    { key: 'solo', label: 'Solo' },
+                    { key: 'grid', label: '4-Cam' },
+                    { key: 'panel', label: 'Panel' },
+                  ] as const
+                ).map((opt) => {
+                  const active = videoLayout === opt.key;
+                  return (
+                    <TouchableOpacity
+                      key={opt.key}
+                      onPress={() => setVideoLayout(opt.key)}
+                      style={[styles.pkModeBtn, active && styles.pkModeBtnActive]}
+                    >
+                      <Text style={[styles.pkModeText, active && { color: '#05060A' }]}>
+                        {opt.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              <TouchableOpacity
+                onPress={() => setCamOn((c) => !c)}
+                style={styles.camToggleBtn}
+                accessibilityRole="button"
+                accessibilityLabel={camOn ? 'Turn off camera' : 'Turn on camera'}
+              >
+                {camOn ? <Video size={12} color="#F8FAFC" /> : <VideoOff size={12} color="#F87171" />}
+              </TouchableOpacity>
+            </View>
+
+            {videoLayout === 'solo' ? (
+              <TouchableOpacity
+                activeOpacity={0.9}
+                onPress={() => handleSeatPress(seats[0])}
+                style={[styles.soloCamFrame, isShort && { height: 150 }]}
+              >
+                {camOn ? (
+                  <Image
+                    source={{ uri: SEAT_AVATARS[0] }}
+                    style={styles.videoFeedImg}
+                    resizeMode="cover"
+                  />
+                ) : (
+                  <View style={styles.camOffBox}>
+                    <VideoOff size={26} color="#64748B" />
+                    <Text style={styles.camOffText}>Host camera paused</Text>
+                  </View>
+                )}
+                <LinearGradient
+                  colors={['rgba(5,6,10,0.45)', 'transparent', 'rgba(5,6,10,0.9)']}
+                  style={StyleSheet.absoluteFillObject}
+                />
+                <View style={styles.videoBottomMeta}>
+                  <Text style={styles.videoHostName}>👑 {hostName}</Text>
+                  <View style={styles.seatCoinsPill}>
+                    <Coins size={9} color="#F5D08A" />
+                    <Text style={styles.seatCoinsText}>{formatSeatCoins(seats[0]?.coinsEarned)}</Text>
+                  </View>
+                </View>
+              </TouchableOpacity>
+            ) : videoLayout === 'panel' ? (
+              <View style={styles.panelWrap}>
+                <TouchableOpacity
+                  activeOpacity={0.9}
+                  onPress={() => handleSeatPress(seats[0])}
+                  style={[styles.panelMainCam, isShort && { height: 112 }]}
+                >
+                  {camOn ? (
+                    <Image
+                      source={{ uri: SEAT_AVATARS[0] }}
+                      style={styles.videoFeedImg}
+                      resizeMode="cover"
+                    />
+                  ) : (
+                    <View style={styles.camOffBox}>
+                      <VideoOff size={22} color="#64748B" />
+                      <Text style={styles.camOffText}>Camera off</Text>
+                    </View>
+                  )}
+                  <LinearGradient
+                    colors={['transparent', 'rgba(5,6,10,0.88)']}
+                    style={StyleSheet.absoluteFillObject}
+                  />
+                  <View style={styles.videoBottomMeta}>
+                    <Text style={styles.videoHostName}>👑 {hostName}</Text>
+                    <Text style={styles.seatCoinsText}>{formatSeatCoins(seats[0]?.coinsEarned)}</Text>
+                  </View>
+                </TouchableOpacity>
+                <View style={styles.panelGuestRow}>
+                  {seats.slice(1, 4).map((seat, idx) => (
+                    <TouchableOpacity
+                      key={seat.seatNo}
+                      activeOpacity={0.85}
+                      onPress={() => handleSeatPress(seat)}
+                      style={styles.panelGuestTile}
+                    >
+                      {seat.occupied ? (
+                        <>
+                          <Image
+                            source={{ uri: SEAT_AVATARS[(idx + 1) % SEAT_AVATARS.length] }}
+                            style={styles.videoFeedImg}
+                            resizeMode="cover"
+                          />
+                          <LinearGradient
+                            colors={['transparent', 'rgba(5,6,10,0.88)']}
+                            style={StyleSheet.absoluteFillObject}
+                          />
+                          <View style={styles.videoBottomMeta}>
+                            <Text style={styles.videoGuestName} numberOfLines={1}>
+                              {seat.seatNo === mySeatNo ? 'You' : seat.label}
+                            </Text>
+                          </View>
+                        </>
+                      ) : (
+                        <View style={styles.joinCamBox}>
+                          <Video size={14} color="#F5D08A" />
+                          <Text style={styles.joinCamText}>+ Join</Text>
+                        </View>
+                      )}
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </View>
+            ) : (
+              <View style={styles.fourWayGrid}>
+                {seats.slice(0, 4).map((seat, idx) => {
+                  const isHost = seat.seatNo === 1;
+                  const isMe = seat.seatNo === mySeatNo;
+                  return (
+                    <TouchableOpacity
+                      key={seat.seatNo}
+                      activeOpacity={0.86}
+                      onPress={() => handleSeatPress(seat)}
+                      style={[styles.fourWayTile, isHost && styles.fourWayTileActive]}
+                    >
+                      {seat.occupied ? (
+                        <>
+                          {isHost && !camOn ? (
+                            <View style={styles.camOffBox}>
+                              <VideoOff size={18} color="#64748B" />
+                              <Text style={styles.camOffText}>Cam off</Text>
+                            </View>
+                          ) : (
+                            <Image
+                              source={{ uri: SEAT_AVATARS[idx % SEAT_AVATARS.length] }}
+                              style={styles.videoFeedImg}
+                              resizeMode="cover"
+                            />
+                          )}
+                          <LinearGradient
+                            colors={['rgba(5,6,10,0.45)', 'transparent', 'rgba(5,6,10,0.88)']}
+                            style={StyleSheet.absoluteFillObject}
+                          />
+                          <View style={styles.videoBottomMeta}>
+                            <Text style={styles.videoHostName} numberOfLines={1}>
+                              {isHost ? `👑 ${hostName}` : isMe ? 'You' : seat.label}
+                            </Text>
+                            <Text style={styles.fourWayScore}>{formatSeatCoins(seat.coinsEarned)}</Text>
+                          </View>
+                        </>
+                      ) : (
+                        <View style={styles.joinCamBox}>
+                          <Video size={16} color="#F5D08A" />
+                          <Text style={styles.joinCamText}>+ Join Cam</Text>
+                        </View>
+                      )}
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            )}
+          </View>
+        ) : null}
+
+        {/* Responsive Mic Seat Grid */}
+        {(!isVideoRoom && pkStatus !== 'running') || (pkStatus === 'running' && pkMode === 'voice') ? (
           <ScrollView
             showsVerticalScrollIndicator={false}
-            style={totalSeats > 15 ? { maxHeight: 204, flexGrow: 0 } : { flexGrow: 0 }}
-            contentContainerStyle={styles.seatGrid}
+            style={totalSeats > 15 ? { maxHeight: isShort ? 172 : 208, flexGrow: 0 } : { flexGrow: 0 }}
+            contentContainerStyle={[styles.seatGrid, { gap: seatGap }]}
           >
             {seats.map((seat, idx) => {
               const isHost = seat.seatNo === 1;
               const isMe = seat.seatNo === mySeatNo;
               const ringColor = isHost
-                ? COLORS.gold
+                ? '#F5D08A'
                 : isMe
-                  ? COLORS.emerald
+                  ? '#34D399'
                   : seat.speaking
                     ? seat.seatNo % 2 === 0
-                      ? COLORS.accentIndigoGlow
-                      : COLORS.accentMagenta
-                    : COLORS.borderSubtle;
+                      ? '#818CF8'
+                      : '#F472B6'
+                    : 'rgba(255,255,255,0.12)';
 
               return (
                 <TouchableOpacity
                   key={seat.seatNo}
-                  style={[styles.seatItem, { width: seatWidth }]}
-                  activeOpacity={0.8}
+                  style={[styles.seatItem, { width: seatItemWidth }]}
+                  activeOpacity={0.82}
                   onPress={() => handleSeatPress(seat)}
                   onLongPress={() => toggleSeatLock(seat.seatNo)}
                 >
-                  <View style={styles.seatCircleWrap}>
+                  <View
+                    style={[
+                      styles.seatCircleWrap,
+                      { width: seatCircleSize + 6, height: seatCircleSize + 6 },
+                    ]}
+                  >
                     {seat.speaking && seat.occupied ? (
                       <Animated.View
                         style={[
                           styles.speakHalo,
-                          { borderColor: ringColor, opacity: speakPulse },
+                          {
+                            width: seatCircleSize + 6,
+                            height: seatCircleSize + 6,
+                            borderRadius: (seatCircleSize + 6) / 2,
+                            borderColor: ringColor,
+                            opacity: speakPulse,
+                          },
                         ]}
                       />
                     ) : null}
-                    <View style={[styles.seatCircle, { borderColor: ringColor }]}>
+                    <View
+                      style={[
+                        styles.seatCircle,
+                        {
+                          width: seatCircleSize,
+                          height: seatCircleSize,
+                          borderRadius: seatCircleSize / 2,
+                          borderColor: ringColor,
+                        },
+                      ]}
+                    >
                       {seat.occupied ? (
                         <SeatAvatar
                           uri={!isMe ? SEAT_AVATARS[idx % SEAT_AVATARS.length] : undefined}
                           label={seat.label}
                         />
                       ) : seat.locked ? (
-                        <Lock size={16} color={COLORS.gold} />
+                        <Lock size={15} color="#F5D08A" />
                       ) : (
-                        <Mic size={16} color={COLORS.textSecondary} />
+                        <Mic size={15} color="#64748B" />
                       )}
                     </View>
                     {isHost ? (
                       <View style={styles.crownPin}>
-                        <Crown size={9} color="#2A1700" />
+                        <Crown size={9} color="#05060A" />
                       </View>
                     ) : seat.occupied && seat.muted ? (
                       <View style={styles.mutePin}>
@@ -1097,14 +1393,14 @@ export default function VoiceRoomScreen() {
                   <View
                     style={[
                       styles.seatBadge,
-                      isHost && { backgroundColor: COLORS.gold },
-                      isMe && { backgroundColor: COLORS.emerald },
+                      isHost && { backgroundColor: '#F5D08A' },
+                      isMe && { backgroundColor: '#34D399' },
                     ]}
                   >
                     <Text
                       style={[
                         styles.seatLabel,
-                        (isHost || isMe) && { color: COLORS.bgPrimary },
+                        (isHost || isMe) && { color: '#05060A' },
                       ]}
                       numberOfLines={1}
                     >
@@ -1114,7 +1410,7 @@ export default function VoiceRoomScreen() {
 
                   {seat.occupied ? (
                     <View style={styles.seatCoinsPill}>
-                      <Coins size={8} color={COLORS.gold} />
+                      <Coins size={8} color="#F5D08A" />
                       <Text style={styles.seatCoinsText}>{formatSeatCoins(seat.coinsEarned)}</Text>
                     </View>
                   ) : null}
@@ -1124,7 +1420,7 @@ export default function VoiceRoomScreen() {
           </ScrollView>
         ) : null}
 
-        {/* Floating Live Chat + Reaction Particles */}
+        {/* Translucent Barrage Chat + Floating Reaction Particles */}
         <View style={styles.chatAreaWrap}>
           <ScrollView
             ref={chatScrollRef}
@@ -1147,8 +1443,8 @@ export default function VoiceRoomScreen() {
                   <Text
                     style={[
                       styles.chatUser,
-                      m.kind === 'gift' && { color: COLORS.gold },
-                      m.kind === 'system' && { color: COLORS.emerald },
+                      m.kind === 'gift' && { color: '#F5D08A' },
+                      m.kind === 'system' && { color: '#34D399' },
                     ]}
                   >
                     {m.user}:{' '}
@@ -1197,7 +1493,7 @@ export default function VoiceRoomScreen() {
             </TouchableOpacity>
           ))}
           <TouchableOpacity style={styles.programChip} onPress={() => setProgramVisible(true)}>
-            <ListChecks size={12} color={COLORS.gold} />
+            <ListChecks size={12} color="#F5D08A" />
             <Text style={styles.programChipText}>Vote Task</Text>
           </TouchableOpacity>
         </ScrollView>
@@ -1206,8 +1502,8 @@ export default function VoiceRoomScreen() {
         <View style={styles.chatInputRow}>
           <TextInput
             style={styles.input}
-            placeholder="Say hi in room..."
-            placeholderTextColor={COLORS.textSecondary}
+            placeholder="Say something..."
+            placeholderTextColor="#64748B"
             value={chatInput}
             onChangeText={setChatInput}
             onSubmitEditing={() => sendChat()}
@@ -1220,7 +1516,7 @@ export default function VoiceRoomScreen() {
             accessibilityRole="button"
             accessibilityLabel="Send chat message"
           >
-            <Send size={15} color={COLORS.textPrimary} />
+            <Send size={15} color="#05060A" />
           </TouchableOpacity>
         </View>
 
@@ -1229,24 +1525,28 @@ export default function VoiceRoomScreen() {
           <View style={styles.dockLeft}>
             <TouchableOpacity
               onPress={toggleMic}
-              style={[styles.iconCircle, !micMuted && { backgroundColor: COLORS.accentIndigo }]}
+              style={[styles.iconCircle, !micMuted && { backgroundColor: '#F5D08A' }]}
               hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
               accessibilityRole="button"
               accessibilityLabel={micMuted ? 'Unmute microphone' : 'Mute microphone'}
             >
-              {micMuted ? <MicOff size={17} color={COLORS.textPrimary} /> : <Mic size={17} color={COLORS.textPrimary} />}
+              {micMuted ? (
+                <MicOff size={17} color="#F8FAFC" />
+              ) : (
+                <Mic size={17} color="#05060A" />
+              )}
             </TouchableOpacity>
             <TouchableOpacity
-              style={[styles.iconCircle, !speakerOn && { borderColor: '#F87171' }]}
+              style={[styles.iconCircle, !speakerOn && { borderColor: '#F87171', borderWidth: 1 }]}
               onPress={() => setSpeakerOn((s) => !s)}
               hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
               accessibilityRole="button"
               accessibilityLabel={speakerOn ? 'Mute speaker' : 'Unmute speaker'}
             >
               {speakerOn ? (
-                <Volume2 size={17} color={COLORS.emerald} />
+                <Volume2 size={17} color="#34D399" />
               ) : (
-                <VolumeX size={17} color={COLORS.textSecondary} />
+                <VolumeX size={17} color="#94A3B8" />
               )}
             </TouchableOpacity>
             <TouchableOpacity
@@ -1256,7 +1556,7 @@ export default function VoiceRoomScreen() {
               accessibilityRole="button"
               accessibilityLabel="Open mic request queue"
             >
-              <Hand size={17} color={COLORS.gold} />
+              <Hand size={17} color="#F5D08A" />
               {micQueue.length > 0 ? (
                 <View style={styles.queueCountBadge}>
                   <Text style={styles.queueCountText}>{micQueue.length}</Text>
@@ -1270,14 +1570,17 @@ export default function VoiceRoomScreen() {
               accessibilityRole="button"
               accessibilityLabel="Open room mini-games"
             >
-              <Gamepad2 size={17} color={COLORS.emerald} />
+              <Gamepad2 size={17} color="#F8FAFC" />
             </TouchableOpacity>
           </View>
 
           <View style={styles.dockRight}>
-            <TouchableOpacity onPress={togglePK} style={styles.pkPill}>
-              <Swords size={14} color={COLORS.textPrimary} />
-              <Text style={styles.pkPillText}>
+            <TouchableOpacity
+              onPress={togglePK}
+              style={[styles.pkPill, pkStatus === 'running' && styles.pkPillRunning]}
+            >
+              <Swords size={14} color={pkStatus === 'running' ? '#F8FAFC' : '#F5D08A'} />
+              <Text style={[styles.pkPillText, pkStatus === 'running' && { color: '#F8FAFC' }]}>
                 {pkStatus === 'running' ? 'End PK' : 'Video PK'}
               </Text>
             </TouchableOpacity>
@@ -1286,12 +1589,19 @@ export default function VoiceRoomScreen() {
                 setGiftRecipient(hostName);
                 setGiftModalVisible(true);
               }}
-              style={styles.giftCircle}
+              activeOpacity={0.9}
               hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
               accessibilityRole="button"
               accessibilityLabel="Open gift tray"
             >
-              <Gift size={19} color={COLORS.bgPrimary} />
+              <LinearGradient
+                colors={['#FDE68A', '#E5A93C']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.giftCircle}
+              >
+                <Gift size={19} color="#05060A" />
+              </LinearGradient>
             </TouchableOpacity>
           </View>
         </View>
@@ -1305,7 +1615,11 @@ export default function VoiceRoomScreen() {
           onGiftSent={handleGiftSent}
         />
         <GreedyGameModal visible={gameModalVisible} onClose={() => setGameModalVisible(false)} />
-        <PenaltyWheelModal visible={!!penaltyWinner} winner={penaltyWinner} onClose={() => setPenaltyWinner(null)} />
+        <PenaltyWheelModal
+          visible={!!penaltyWinner}
+          winner={penaltyWinner}
+          onClose={() => setPenaltyWinner(null)}
+        />
 
         {/* Room Stage Wallpaper + BGM / SFX Deck Modal */}
         <Modal
@@ -1315,70 +1629,100 @@ export default function VoiceRoomScreen() {
           onRequestClose={() => setStageDeckVisible(false)}
         >
           <View style={styles.sheetBackdrop}>
-            <View style={[styles.actionSheet, { paddingBottom: Math.max(insets.bottom + 16, 22) }]}>
+            <View
+              style={[
+                styles.actionSheet,
+                { paddingBottom: Math.max(insets.bottom + 16, 22) },
+              ]}
+            >
+              <View style={styles.sheetHandle} />
               <View style={styles.sheetTop}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <Music size={16} color={COLORS.gold} />
-                  <Text style={styles.sheetTitle}>Room Stage &amp; DJ Soundboard</Text>
+                  <Music size={16} color="#F5D08A" />
+                  <Text style={styles.sheetTitle}>Stage &amp; Soundboard</Text>
                 </View>
                 <TouchableOpacity
                   onPress={() => setStageDeckVisible(false)}
-                  style={styles.closeBtn}
+                  style={styles.sheetCloseBtn}
                   hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                   accessibilityRole="button"
                   accessibilityLabel="Close room soundboard"
                 >
-                  <X size={16} color={COLORS.textSecondary} />
+                  <X size={16} color="#94A3B8" />
                 </TouchableOpacity>
               </View>
 
-              <Text style={styles.deckLabel}>Room Wallpaper</Text>
-              <View style={styles.themeGrid}>
-                {ROOM_WALLPAPERS.map((wp, idx) => {
-                  const active = wallpaperIdx === idx;
-                  return (
-                    <TouchableOpacity
-                      key={wp.name}
-                      style={[styles.themeCard, active && styles.themeCardActive]}
-                      onPress={() => setWallpaperIdx(idx)}
-                    >
-                      <LinearGradient colors={wp.colors} style={styles.themeSwatch} />
-                      <Text style={styles.themeName} numberOfLines={1}>{wp.name}</Text>
-                      {active ? <Check size={12} color={COLORS.gold} /> : null}
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
+              <ScrollView
+                showsVerticalScrollIndicator={false}
+                style={{ maxHeight: modalMaxH }}
+                contentContainerStyle={{ gap: 12 }}
+              >
+                <View style={{ gap: 8 }}>
+                  <Text style={styles.deckLabel}>Room Theme</Text>
+                  <View style={styles.themeGrid}>
+                    {ROOM_WALLPAPERS.map((wp, idx) => {
+                      const active = wallpaperIdx === idx;
+                      return (
+                        <TouchableOpacity
+                          key={wp.name}
+                          style={[
+                            styles.themeCard,
+                            { width: themeCardWidth },
+                            active && styles.themeCardActive,
+                          ]}
+                          onPress={() => setWallpaperIdx(idx)}
+                        >
+                          <LinearGradient colors={wp.colors} style={styles.themeSwatch} />
+                          <Text style={styles.themeName} numberOfLines={1}>
+                            {wp.name}
+                          </Text>
+                          {active ? <Check size={13} color="#F5D08A" /> : null}
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
 
-              <Text style={styles.deckLabel}>Background Music (BGM)</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-                {BGM_TRACKS.map((track) => {
-                  const active = activeBgm === track;
-                  return (
-                    <TouchableOpacity
-                      key={track}
-                      style={[styles.bgmChip, active && styles.bgmChipActive]}
-                      onPress={() => setActiveBgm(track)}
-                    >
-                      <Text style={[styles.bgmText, active && { color: '#FFFFFF' }]}>{track}</Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </ScrollView>
-
-              <Text style={styles.deckLabel}>Live Room Sound FX</Text>
-              <View style={styles.sfxRow}>
-                {SFX_TRIGGERS.map((sfx) => (
-                  <TouchableOpacity
-                    key={sfx.label}
-                    style={styles.sfxBtn}
-                    onPress={() => triggerSfx(sfx.label, sfx.emoji)}
+                <View style={{ gap: 8 }}>
+                  <Text style={styles.deckLabel}>Background Music</Text>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{ gap: 8 }}
                   >
-                    <Text style={styles.sfxEmoji}>{sfx.emoji}</Text>
-                    <Text style={styles.sfxText}>{sfx.label}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
+                    {BGM_TRACKS.map((track) => {
+                      const active = activeBgm === track;
+                      return (
+                        <TouchableOpacity
+                          key={track}
+                          style={[styles.bgmChip, active && styles.bgmChipActive]}
+                          onPress={() => setActiveBgm(track)}
+                        >
+                          <Text style={[styles.bgmText, active && { color: '#05060A' }]}>
+                            {track}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+                </View>
+
+                <View style={{ gap: 8 }}>
+                  <Text style={styles.deckLabel}>Sound Effects</Text>
+                  <View style={styles.sfxRow}>
+                    {SFX_TRIGGERS.map((sfx) => (
+                      <TouchableOpacity
+                        key={sfx.label}
+                        style={styles.sfxBtn}
+                        onPress={() => triggerSfx(sfx.label, sfx.emoji)}
+                      >
+                        <Text style={styles.sfxEmoji}>{sfx.emoji}</Text>
+                        <Text style={styles.sfxText}>{sfx.label}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </View>
+              </ScrollView>
             </View>
           </View>
         </Modal>
@@ -1391,57 +1735,71 @@ export default function VoiceRoomScreen() {
           onRequestClose={() => setMicQueueVisible(false)}
         >
           <View style={styles.sheetBackdrop}>
-            <View style={[styles.actionSheet, { paddingBottom: Math.max(insets.bottom + 16, 22) }]}>
+            <View
+              style={[
+                styles.actionSheet,
+                { paddingBottom: Math.max(insets.bottom + 16, 22) },
+              ]}
+            >
+              <View style={styles.sheetHandle} />
               <View style={styles.sheetTop}>
-                <Text style={styles.sheetTitle}>Mic Request Queue ({micQueue.length})</Text>
+                <Text style={styles.sheetTitle}>Mic Queue ({micQueue.length})</Text>
                 <TouchableOpacity
                   onPress={() => setMicQueueVisible(false)}
-                  style={styles.closeBtn}
+                  style={styles.sheetCloseBtn}
                   hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                   accessibilityRole="button"
                   accessibilityLabel="Close mic queue"
                 >
-                  <X size={16} color={COLORS.textSecondary} />
+                  <X size={16} color="#94A3B8" />
                 </TouchableOpacity>
               </View>
 
-              {micQueue.length === 0 ? (
-                <Text style={styles.emptyQueueText}>No listeners waiting for mic right now.</Text>
-              ) : (
-                micQueue.map((requester) => (
-                  <View key={requester} style={styles.listenerRow}>
-                    <TouchableOpacity
-                      style={styles.listenerInfo}
-                      onPress={() => {
-                        setMicQueueVisible(false);
-                        setViewedProfile({ name: requester });
-                      }}
-                    >
-                      <View style={styles.listenerAv}>
-                        <Text style={styles.seatInitial}>{requester.charAt(0)}</Text>
-                      </View>
-                      <View>
-                        <Text style={styles.listenerName}>{requester}</Text>
-                        <Text style={{ color: COLORS.textSecondary, fontSize: 11 }}>Waiting to speak</Text>
-                      </View>
-                    </TouchableOpacity>
-                    <View style={{ flexDirection: 'row', gap: 6 }}>
+              <ScrollView
+                showsVerticalScrollIndicator={false}
+                style={{ maxHeight: modalMaxH }}
+                contentContainerStyle={{ gap: 8 }}
+              >
+                {micQueue.length === 0 ? (
+                  <Text style={styles.emptyQueueText}>No one is waiting for the mic right now.</Text>
+                ) : (
+                  micQueue.map((requester) => (
+                    <View key={requester} style={styles.listenerRow}>
                       <TouchableOpacity
-                        style={styles.dismissBtn}
-                        onPress={() => setMicQueue((prev) => prev.filter((item) => item !== requester))}
+                        style={styles.listenerInfo}
+                        onPress={() => {
+                          setMicQueueVisible(false);
+                          setViewedProfile({ name: requester });
+                        }}
                       >
-                        <Text style={styles.dismissBtnText}>Dismiss</Text>
+                        <View style={styles.listenerAv}>
+                          <Text style={styles.listenerInitial}>{requester.charAt(0)}</Text>
+                        </View>
+                        <View>
+                          <Text style={styles.listenerName}>{requester}</Text>
+                          <Text style={{ color: '#94A3B8', fontSize: 11 }}>Waiting to speak</Text>
+                        </View>
                       </TouchableOpacity>
-                      <TouchableOpacity
-                        style={styles.inviteBtn}
-                        onPress={() => acceptMicRequest(requester)}
-                      >
-                        <Text style={styles.inviteBtnText}>Accept</Text>
-                      </TouchableOpacity>
+                      <View style={{ flexDirection: 'row', gap: 6 }}>
+                        <TouchableOpacity
+                          style={styles.dismissBtn}
+                          onPress={() =>
+                            setMicQueue((prev) => prev.filter((item) => item !== requester))
+                          }
+                        >
+                          <Text style={styles.dismissBtnText}>Dismiss</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={styles.inviteBtn}
+                          onPress={() => acceptMicRequest(requester)}
+                        >
+                          <Text style={styles.inviteBtnText}>Accept</Text>
+                        </TouchableOpacity>
+                      </View>
                     </View>
-                  </View>
-                ))
-              )}
+                  ))
+                )}
+              </ScrollView>
 
               <TouchableOpacity
                 style={styles.requestSelfBtn}
@@ -1451,7 +1809,7 @@ export default function VoiceRoomScreen() {
                   setMicQueue((prev) => [...prev, me]);
                 }}
               >
-                <Hand size={14} color={COLORS.gold} />
+                <Hand size={14} color="#05060A" />
                 <Text style={styles.requestSelfText}>Raise Hand (Join Queue)</Text>
               </TouchableOpacity>
             </View>
@@ -1466,40 +1824,52 @@ export default function VoiceRoomScreen() {
           onRequestClose={() => setProgramVisible(false)}
         >
           <View style={styles.sheetBackdrop}>
-            <View style={[styles.actionSheet, { paddingBottom: Math.max(insets.bottom + 16, 22) }]}>
+            <View
+              style={[
+                styles.actionSheet,
+                { paddingBottom: Math.max(insets.bottom + 16, 22) },
+              ]}
+            >
+              <View style={styles.sheetHandle} />
               <View style={styles.sheetTop}>
-                <Text style={styles.sheetTitle}>Viewer Program List (Vote Next Task)</Text>
+                <Text style={styles.sheetTitle}>Vote Next Room Task</Text>
                 <TouchableOpacity
                   onPress={() => setProgramVisible(false)}
-                  style={styles.closeBtn}
+                  style={styles.sheetCloseBtn}
                   hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                   accessibilityRole="button"
                   accessibilityLabel="Close task list"
                 >
-                  <X size={16} color={COLORS.textSecondary} />
+                  <X size={16} color="#94A3B8" />
                 </TouchableOpacity>
               </View>
-              {programs.map((item) => {
-                const voted = votedProgramId === item.id;
-                const pct = Math.round((item.votes / totalVotes) * 100);
-                return (
-                  <TouchableOpacity
-                    key={item.id}
-                    onPress={() => voteProgram(item.id)}
-                    style={[styles.programRow, voted && styles.programRowActive]}
-                  >
-                    <View style={styles.programRowTop}>
-                      <Text style={styles.actionBtnText}>{item.label}</Text>
-                      <Text style={styles.programVotes}>
-                        {item.votes} votes ({pct}%)
-                      </Text>
-                    </View>
-                    <View style={styles.programTrack}>
-                      <View style={[styles.programFill, { width: `${pct}%` as `${number}%` }]} />
-                    </View>
-                  </TouchableOpacity>
-                );
-              })}
+              <ScrollView
+                showsVerticalScrollIndicator={false}
+                style={{ maxHeight: modalMaxH }}
+                contentContainerStyle={{ gap: 8 }}
+              >
+                {programs.map((item) => {
+                  const voted = votedProgramId === item.id;
+                  const pct = Math.round((item.votes / totalVotes) * 100);
+                  return (
+                    <TouchableOpacity
+                      key={item.id}
+                      onPress={() => voteProgram(item.id)}
+                      style={[styles.programRow, voted && styles.programRowActive]}
+                    >
+                      <View style={styles.programRowTop}>
+                        <Text style={styles.actionBtnText}>{item.label}</Text>
+                        <Text style={styles.programVotes}>
+                          {item.votes} votes ({pct}%)
+                        </Text>
+                      </View>
+                      <View style={styles.programTrack}>
+                        <View style={[styles.programFill, { width: `${pct}%` as `${number}%` }]} />
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
             </View>
           </View>
         </Modal>
@@ -1512,21 +1882,32 @@ export default function VoiceRoomScreen() {
           onRequestClose={() => setSelectedSeatNo(null)}
         >
           <View style={styles.sheetBackdrop}>
-            <View style={[styles.actionSheet, { paddingBottom: Math.max(insets.bottom + 16, 22) }]}>
+            <View
+              style={[
+                styles.actionSheet,
+                { paddingBottom: Math.max(insets.bottom + 16, 22) },
+              ]}
+            >
+              <View style={styles.sheetHandle} />
               {selectedSeat ? (
                 <>
                   <View style={styles.sheetTop}>
                     <Text style={styles.sheetTitle}>
-                      Seat #{selectedSeat.seatNo} • {selectedSeat.occupied ? selectedSeat.label : selectedSeat.locked ? 'Locked' : 'Open'}
+                      Seat #{selectedSeat.seatNo} •{' '}
+                      {selectedSeat.occupied
+                        ? selectedSeat.label
+                        : selectedSeat.locked
+                          ? 'Locked'
+                          : 'Open'}
                     </Text>
                     <TouchableOpacity
                       onPress={() => setSelectedSeatNo(null)}
-                      style={styles.closeBtn}
+                      style={styles.sheetCloseBtn}
                       hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                       accessibilityRole="button"
                       accessibilityLabel="Close seat actions"
                     >
-                      <X size={16} color={COLORS.textSecondary} />
+                      <X size={16} color="#94A3B8" />
                     </TouchableOpacity>
                   </View>
 
@@ -1540,8 +1921,10 @@ export default function VoiceRoomScreen() {
                           setViewedProfile({ name: target });
                         }}
                       >
-                        <User size={16} color={COLORS.accentIndigoGlow} />
-                        <Text style={styles.actionBtnText}>View {selectedSeat.label}&apos;s Profile</Text>
+                        <User size={16} color="#F5D08A" />
+                        <Text style={styles.actionBtnText}>
+                          View {selectedSeat.label}&apos;s Profile
+                        </Text>
                       </TouchableOpacity>
 
                       <TouchableOpacity
@@ -1553,8 +1936,10 @@ export default function VoiceRoomScreen() {
                           setGiftModalVisible(true);
                         }}
                       >
-                        <Gift size={16} color={COLORS.gold} />
-                        <Text style={styles.actionBtnText}>Send Gift to {selectedSeat.label}</Text>
+                        <Gift size={16} color="#F5D08A" />
+                        <Text style={styles.actionBtnText}>
+                          Send Gift to {selectedSeat.label}
+                        </Text>
                       </TouchableOpacity>
 
                       <TouchableOpacity
@@ -1562,9 +1947,9 @@ export default function VoiceRoomScreen() {
                         onPress={() => toggleSeatMute(selectedSeat.seatNo)}
                       >
                         {selectedSeat.muted ? (
-                          <Mic size={16} color={COLORS.emerald} />
+                          <Mic size={16} color="#34D399" />
                         ) : (
-                          <MicOff size={16} color={COLORS.textSecondary} />
+                          <MicOff size={16} color="#94A3B8" />
                         )}
                         <Text style={styles.actionBtnText}>
                           {selectedSeat.muted ? 'Unmute Mic' : 'Mute Mic'}
@@ -1593,9 +1978,9 @@ export default function VoiceRoomScreen() {
                     }}
                   >
                     {selectedSeat.locked ? (
-                      <Unlock size={16} color={COLORS.emerald} />
+                      <Unlock size={16} color="#34D399" />
                     ) : (
-                      <Lock size={16} color={COLORS.gold} />
+                      <Lock size={16} color="#F5D08A" />
                     )}
                     <Text style={styles.actionBtnText}>
                       {selectedSeat.locked ? 'Unlock Seat' : 'Lock Seat'}
@@ -1615,47 +2000,61 @@ export default function VoiceRoomScreen() {
           onRequestClose={() => setListenersVisible(false)}
         >
           <View style={styles.sheetBackdrop}>
-            <View style={[styles.actionSheet, { paddingBottom: Math.max(insets.bottom + 16, 22) }]}>
+            <View
+              style={[
+                styles.actionSheet,
+                { paddingBottom: Math.max(insets.bottom + 16, 22) },
+              ]}
+            >
+              <View style={styles.sheetHandle} />
               <View style={styles.sheetTop}>
-                <Text style={styles.sheetTitle}>Room Listeners (1.2k Online)</Text>
+                <Text style={styles.sheetTitle}>Listeners (1.2k Online)</Text>
                 <TouchableOpacity
                   onPress={() => setListenersVisible(false)}
-                  style={styles.closeBtn}
+                  style={styles.sheetCloseBtn}
                   hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                   accessibilityRole="button"
                   accessibilityLabel="Close listeners list"
                 >
-                  <X size={16} color={COLORS.textSecondary} />
+                  <X size={16} color="#94A3B8" />
                 </TouchableOpacity>
               </View>
-              {['Simran', 'Meera', 'Vikram', 'Neha'].map((listener) => {
-                const alreadyInvited = invitedListeners.includes(listener);
-                return (
-                  <View key={listener} style={styles.listenerRow}>
-                    <TouchableOpacity
-                      style={styles.listenerInfo}
-                      onPress={() => {
-                        setListenersVisible(false);
-                        setViewedProfile({ name: listener });
-                      }}
-                    >
-                      <View style={styles.listenerAv}>
-                        <Text style={styles.seatInitial}>{listener.charAt(0)}</Text>
-                      </View>
-                      <Text style={styles.listenerName}>{listener}</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      disabled={alreadyInvited}
-                      onPress={() => inviteListenerToMic(listener)}
-                      style={[styles.inviteBtn, alreadyInvited && styles.invitedBtn]}
-                    >
-                      <Text style={[styles.inviteBtnText, alreadyInvited && { color: COLORS.bgPrimary }]}>
-                        {alreadyInvited ? 'On Mic' : '+ Invite to Mic'}
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-                );
-              })}
+              <ScrollView
+                showsVerticalScrollIndicator={false}
+                style={{ maxHeight: modalMaxH }}
+                contentContainerStyle={{ gap: 8 }}
+              >
+                {['Simran', 'Meera', 'Vikram', 'Neha'].map((listener) => {
+                  const alreadyInvited = invitedListeners.includes(listener);
+                  return (
+                    <View key={listener} style={styles.listenerRow}>
+                      <TouchableOpacity
+                        style={styles.listenerInfo}
+                        onPress={() => {
+                          setListenersVisible(false);
+                          setViewedProfile({ name: listener });
+                        }}
+                      >
+                        <View style={styles.listenerAv}>
+                          <Text style={styles.listenerInitial}>{listener.charAt(0)}</Text>
+                        </View>
+                        <Text style={styles.listenerName}>{listener}</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        disabled={alreadyInvited}
+                        onPress={() => inviteListenerToMic(listener)}
+                        style={[styles.inviteBtn, alreadyInvited && styles.invitedBtn]}
+                      >
+                        <Text
+                          style={[styles.inviteBtnText, alreadyInvited && { color: '#05060A' }]}
+                        >
+                          {alreadyInvited ? 'On Mic' : '+ Invite'}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  );
+                })}
+              </ScrollView>
             </View>
           </View>
         </Modal>
@@ -1669,153 +2068,407 @@ export default function VoiceRoomScreen() {
             setGiftModalVisible(true);
           }}
         />
+
+        <AppDialog dialog={dialog} onClose={() => setDialog(null)} />
       </View>
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: COLORS.bgPrimary },
+  screen: { flex: 1, backgroundColor: '#05060A' },
   container: { flex: 1, width: '100%', maxWidth: 820, alignSelf: 'center', gap: 8 },
-  globalMarquee: { paddingVertical: 6, paddingHorizontal: 12, borderRadius: RADIUS.full },
-  globalMarqueeText: { color: COLORS.textPrimary, fontSize: 11.5, fontWeight: '700', textAlign: 'center' },
-  topBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
-  hostLeft: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 },
-  hostAvatar: { width: 36, height: 36, borderRadius: 18, backgroundColor: COLORS.gold, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderWidth: 1.5, borderColor: COLORS.gold },
-  roomTitle: { color: COLORS.textPrimary, fontSize: 14, fontWeight: '800' },
-  roomSub: { color: COLORS.emerald, fontSize: 10, fontWeight: '600' },
-  followPill: { backgroundColor: COLORS.accentIndigo, paddingHorizontal: 9, paddingVertical: 4, borderRadius: RADIUS.full },
-  followingPill: { backgroundColor: 'rgba(255,255,255,0.12)' },
-  followText: { color: COLORS.textPrimary, fontSize: 10.5, fontWeight: '700' },
-  topRight: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  taskMiniPill: { width: 28, height: 28, borderRadius: 14, backgroundColor: COLORS.bgCard, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(245,158,11,0.35)' },
-  coinMiniPill: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: COLORS.bgCard, paddingHorizontal: 8, paddingVertical: 5, borderRadius: RADIUS.full, borderWidth: 1, borderColor: 'rgba(245,158,11,0.35)' },
-  coinMiniText: { color: COLORS.goldSoft, fontSize: 10.5, fontWeight: '800' },
-  viewerPill: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: COLORS.bgCard, paddingHorizontal: 8, paddingVertical: 5, borderRadius: RADIUS.full, borderWidth: 1, borderColor: COLORS.borderSubtle },
-  viewerText: { color: COLORS.textPrimary, fontSize: 11, fontWeight: '700' },
-  closeBtn: { width: 30, height: 30, borderRadius: 15, backgroundColor: COLORS.bgCard, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: COLORS.borderSubtle },
-  pkStageBox: {
-    backgroundColor: 'rgba(22, 30, 46, 0.92)',
-    padding: 10,
-    borderRadius: RADIUS.md,
+  globalMarquee: {
+    backgroundColor: 'rgba(17,19,29,0.88)',
     borderWidth: 1,
-    borderColor: 'rgba(236,72,153,0.45)',
+    borderColor: 'rgba(245,208,138,0.22)',
+    paddingVertical: 5,
+    paddingHorizontal: 12,
+    borderRadius: RADIUS.full,
+  },
+  globalMarqueeText: {
+    color: '#F5D08A',
+    fontSize: 11,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  topBar: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
     gap: 8,
   },
-  pkHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
-  pkModeToggle: { flexDirection: 'row', backgroundColor: COLORS.bgPrimary, borderRadius: RADIUS.full, padding: 2, gap: 2 },
-  pkModeBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 9, paddingVertical: 4, borderRadius: RADIUS.full },
-  pkModeBtnActive: { backgroundColor: COLORS.accentMagentaDeep },
-  pkModeText: { color: COLORS.textSecondary, fontSize: 10.5, fontWeight: '800' },
-  pkTimerPill: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: COLORS.bgPrimary, paddingHorizontal: 10, paddingVertical: 4, borderRadius: RADIUS.full },
-  pkTimerText: { color: COLORS.textPrimary, fontSize: 12, fontWeight: '800' },
-  buffTag: { color: COLORS.gold, fontSize: 10, fontWeight: '900' },
+  hostLeft: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 },
+  hostAvatar: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#171A26',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+    borderWidth: 1.5,
+    borderColor: '#F5D08A',
+  },
+  roomTitle: { color: '#F8FAFC', fontSize: 14, fontWeight: '800' },
+  roomSub: { color: '#94A3B8', fontSize: 10.5, fontWeight: '600' },
+  followPill: {
+    backgroundColor: '#F5D08A',
+    paddingHorizontal: 9,
+    paddingVertical: 4.5,
+    borderRadius: RADIUS.full,
+  },
+  followingPill: { backgroundColor: '#171A26' },
+  followText: { color: '#05060A', fontSize: 10.5, fontWeight: '800' },
+  topRight: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  topIconBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: '#11131D',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+  },
+  viewerPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#11131D',
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: RADIUS.full,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+  },
+  viewerText: { color: '#F8FAFC', fontSize: 11, fontWeight: '700' },
+  closeBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: '#11131D',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+  },
+  pkStageBox: {
+    backgroundColor: 'rgba(17,19,29,0.92)',
+    padding: 10,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(245,208,138,0.28)',
+    gap: 8,
+  },
+  pkHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  pkModeToggle: {
+    flexDirection: 'row',
+    backgroundColor: '#0D0F18',
+    borderRadius: RADIUS.full,
+    padding: 2,
+    gap: 2,
+  },
+  pkModeBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: RADIUS.full,
+  },
+  pkModeBtnActive: { backgroundColor: '#F5D08A' },
+  pkModeText: { color: '#94A3B8', fontSize: 10.5, fontWeight: '800' },
+  pkTimerPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#0D0F18',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: RADIUS.full,
+  },
+  pkTimerText: { color: '#F8FAFC', fontSize: 12, fontWeight: '800' },
+  buffTag: { color: '#F5D08A', fontSize: 10, fontWeight: '900' },
   videoSplitRow: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 146 },
-  videoTile: { flex: 1, height: '100%', borderRadius: RADIUS.md, overflow: 'hidden', justifyContent: 'space-between', padding: 8, borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)' },
+  videoTile: {
+    flex: 1,
+    height: '100%',
+    borderRadius: 14,
+    overflow: 'hidden',
+    justifyContent: 'space-between',
+    padding: 8,
+    backgroundColor: '#0D0F18',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+  },
   videoFeedImg: { ...StyleSheet.absoluteFillObject },
-  camOffBox: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', gap: 4, backgroundColor: COLORS.bgPrimary },
-  camOffText: { color: COLORS.textSecondary, fontSize: 11, fontWeight: '700' },
+  camOffBox: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    backgroundColor: '#0D0F18',
+  },
+  camOffText: { color: '#94A3B8', fontSize: 11, fontWeight: '700' },
   videoTopTags: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  redLiveBadge: { backgroundColor: COLORS.accentMagentaDeep, paddingHorizontal: 7, paddingVertical: 2, borderRadius: RADIUS.full },
-  blueLiveBadge: { backgroundColor: COLORS.accentIndigo, paddingHorizontal: 7, paddingVertical: 2, borderRadius: RADIUS.full },
+  redLiveBadge: {
+    backgroundColor: '#DB2777',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: RADIUS.full,
+  },
+  blueLiveBadge: {
+    backgroundColor: '#4F46E5',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: RADIUS.full,
+  },
   liveBadgeText: { color: '#FFFFFF', fontSize: 10, fontWeight: '800' },
-  camToggleBtn: { width: 24, height: 24, borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center' },
-  videoBottomMeta: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 4 },
-  videoHostName: { color: '#FFFFFF', fontSize: 11.5, fontWeight: '800', flexShrink: 1 },
+  camToggleBtn: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: 'rgba(5,6,10,0.65)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  videoBottomMeta: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 4,
+  },
+  videoHostName: { color: '#F8FAFC', fontSize: 11.5, fontWeight: '800', flexShrink: 1 },
   videoScoreRed: { color: '#F472B6', fontSize: 12, fontWeight: '900' },
   videoScoreBlue: { color: '#93C5FD', fontSize: 12, fontWeight: '900' },
-  vsBadge: { position: 'absolute', left: '50%', marginLeft: -16, zIndex: 5, width: 32, height: 32, borderRadius: 16, backgroundColor: COLORS.gold, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: COLORS.bgCard },
-  vsText: { color: '#2A1700', fontSize: 11, fontWeight: '900' },
+  vsBadge: {
+    position: 'absolute',
+    left: '50%',
+    marginLeft: -15,
+    zIndex: 5,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: '#F5D08A',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: '#11131D',
+  },
+  vsText: { color: '#05060A', fontSize: 10.5, fontWeight: '900' },
   pkScoreLine: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   pkScore: { fontSize: 12, fontWeight: '800' },
-  pkLeadNote: { color: COLORS.textSecondary, fontSize: 10.5, fontWeight: '700' },
+  pkLeadNote: { color: '#94A3B8', fontSize: 10.5, fontWeight: '700' },
   pkBarWrap: { position: 'relative', justifyContent: 'center', paddingVertical: 4 },
-  pkTrack: { height: 9, backgroundColor: COLORS.accentIndigo, borderRadius: RADIUS.full, overflow: 'hidden', flexDirection: 'row' },
-  pkRed: { height: '100%', backgroundColor: COLORS.accentMagenta },
+  pkTrack: {
+    height: 8,
+    backgroundColor: '#4F46E5',
+    borderRadius: RADIUS.full,
+    overflow: 'hidden',
+    flexDirection: 'row',
+  },
+  pkRed: { height: '100%', backgroundColor: '#EC4899' },
   clashSparkBadge: {
     position: 'absolute',
     marginLeft: -9,
     width: 18,
     height: 18,
     borderRadius: 9,
-    backgroundColor: COLORS.gold,
+    backgroundColor: '#F5D08A',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1.5,
-    borderColor: '#FFFFFF',
+    borderColor: '#05060A',
   },
-  mvpRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  mvpLabel: { color: COLORS.textSecondary, fontSize: 10.5, fontWeight: '700' },
+  mvpRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  mvpLabel: { color: '#94A3B8', fontSize: 10.5, fontWeight: '700' },
   mvpList: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   mvpItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   mvpAvatarRing: { width: 20, height: 20, borderRadius: 10, borderWidth: 1.5, overflow: 'hidden' },
   mvpAvatarImg: { width: '100%', height: '100%' },
-  mvpName: { color: COLORS.textPrimary, fontSize: 10.5, fontWeight: '700' },
+  mvpName: { color: '#F8FAFC', fontSize: 10.5, fontWeight: '700' },
   fourWayGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   fourWayTile: {
     width: '48.8%',
     height: 92,
-    borderRadius: RADIUS.md,
+    borderRadius: 12,
     overflow: 'hidden',
     justifyContent: 'space-between',
     padding: 7,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.14)',
-    backgroundColor: COLORS.bgPrimary,
+    borderColor: 'rgba(255,255,255,0.1)',
+    backgroundColor: '#0D0F18',
   },
-  fourWayTileActive: { borderColor: COLORS.gold, borderWidth: 2 },
-  rankTag: { backgroundColor: 'rgba(0,0,0,0.65)', paddingHorizontal: 7, paddingVertical: 2, borderRadius: RADIUS.full },
-  rankTagText: { color: '#FFFFFF', fontSize: 10, fontWeight: '900' },
-  targetTag: { backgroundColor: COLORS.accentMagentaDeep, paddingHorizontal: 6, paddingVertical: 2, borderRadius: RADIUS.full },
-  targetTagText: { color: '#FFFFFF', fontSize: 9.5, fontWeight: '900' },
-  fourWayScore: { color: COLORS.gold, fontSize: 11.5, fontWeight: '900' },
-  fourWayHint: { color: COLORS.textSecondary, fontSize: 10.5, fontWeight: '700', textAlign: 'center' },
-  seatGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 10, paddingVertical: 2 },
+  fourWayTileActive: { borderColor: '#F5D08A', borderWidth: 2 },
+  rankTag: {
+    backgroundColor: 'rgba(5,6,10,0.72)',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: RADIUS.full,
+  },
+  rankTagText: { color: '#F8FAFC', fontSize: 10, fontWeight: '900' },
+  targetTag: {
+    backgroundColor: '#F5D08A',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: RADIUS.full,
+  },
+  targetTagText: { color: '#05060A', fontSize: 9.5, fontWeight: '800' },
+  fourWayScore: { color: '#F5D08A', fontSize: 11.5, fontWeight: '900' },
+  fourWayHint: { color: '#94A3B8', fontSize: 10.5, fontWeight: '600', textAlign: 'center' },
+  seatGrid: { flexDirection: 'row', flexWrap: 'wrap', paddingVertical: 2 },
   seatItem: { alignItems: 'center', gap: 3 },
-  seatCircleWrap: { width: 58, height: 58, alignItems: 'center', justifyContent: 'center' },
-  speakHalo: { position: 'absolute', width: 58, height: 58, borderRadius: 29, borderWidth: 2 },
-  seatCircle: { width: 52, height: 52, borderRadius: 26, backgroundColor: COLORS.bgCard, borderWidth: 2, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  seatCircleWrap: { alignItems: 'center', justifyContent: 'center' },
+  speakHalo: { position: 'absolute', borderWidth: 1.8 },
+  seatCircle: {
+    backgroundColor: '#11131D',
+    borderWidth: 1.8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
   seatAvatarImg: { width: '100%', height: '100%' },
-  seatInitial: { color: COLORS.textPrimary, fontWeight: '800', fontSize: 16 },
-  crownPin: { position: 'absolute', top: 0, right: 0, width: 17, height: 17, borderRadius: 8.5, backgroundColor: COLORS.gold, alignItems: 'center', justifyContent: 'center' },
-  mutePin: { position: 'absolute', bottom: 0, right: 0, width: 17, height: 17, borderRadius: 8.5, backgroundColor: COLORS.danger, alignItems: 'center', justifyContent: 'center' },
-  seatBadge: { backgroundColor: COLORS.bgCard, paddingHorizontal: 7, paddingVertical: 2, borderRadius: RADIUS.full, maxWidth: '100%' },
-  seatLabel: { color: COLORS.textSecondary, fontSize: 10, fontWeight: '700' },
+  seatInitial: { color: '#F8FAFC', fontWeight: '800', fontSize: 15 },
+  crownPin: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    width: 17,
+    height: 17,
+    borderRadius: 8.5,
+    backgroundColor: '#F5D08A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mutePin: {
+    position: 'absolute',
+    bottom: 0,
+    right: 0,
+    width: 17,
+    height: 17,
+    borderRadius: 8.5,
+    backgroundColor: '#DC2626',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  seatBadge: {
+    backgroundColor: '#11131D',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: RADIUS.full,
+    maxWidth: '100%',
+  },
+  seatLabel: { color: '#CBD5E1', fontSize: 10, fontWeight: '700' },
   seatCoinsPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 2,
-    backgroundColor: 'rgba(245,158,11,0.14)',
+    backgroundColor: 'rgba(245,208,138,0.12)',
     paddingHorizontal: 5,
     paddingVertical: 1,
     borderRadius: RADIUS.full,
   },
-  seatCoinsText: { color: COLORS.goldSoft, fontSize: 9, fontWeight: '800' },
+  seatCoinsText: { color: '#F5D08A', fontSize: 9, fontWeight: '800' },
   chatAreaWrap: { flex: 1, position: 'relative' },
-  chatBox: { flex: 1, backgroundColor: 'rgba(22, 30, 46, 0.5)', borderRadius: RADIUS.md, borderWidth: 1, borderColor: COLORS.borderSubtle },
+  chatBox: {
+    flex: 1,
+    backgroundColor: 'rgba(13, 15, 24, 0.56)',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.06)',
+  },
   chatContent: { padding: 10, gap: 6 },
-  chatBubble: { alignSelf: 'flex-start', backgroundColor: 'rgba(11,15,25,0.58)', paddingHorizontal: 10, paddingVertical: 5, borderRadius: RADIUS.sm },
-  chatBubbleGift: { backgroundColor: 'rgba(245,158,11,0.14)', borderWidth: 1, borderColor: 'rgba(245,158,11,0.35)' },
-  chatBubbleSys: { backgroundColor: 'rgba(16,185,129,0.12)' },
-  chatLine: { color: COLORS.textPrimary, fontSize: 12, lineHeight: 17 },
-  vipChatTag: { color: COLORS.gold, fontWeight: '900', fontSize: 10.5 },
-  chatUser: { color: COLORS.goldSoft, fontWeight: '800' },
+  chatBubble: {
+    alignSelf: 'flex-start',
+    backgroundColor: 'rgba(5,6,10,0.62)',
+    paddingHorizontal: 10,
+    paddingVertical: 5.5,
+    borderRadius: 10,
+  },
+  chatBubbleGift: {
+    backgroundColor: 'rgba(245,208,138,0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(245,208,138,0.28)',
+  },
+  chatBubbleSys: { backgroundColor: 'rgba(52,211,153,0.1)' },
+  chatLine: { color: '#F8FAFC', fontSize: 12, lineHeight: 17 },
+  vipChatTag: { color: '#F5D08A', fontWeight: '800', fontSize: 10.5 },
+  chatUser: { color: '#F5D08A', fontWeight: '800' },
   particlesLayer: { ...StyleSheet.absoluteFillObject, justifyContent: 'flex-end' },
   floatingEmoji: { position: 'absolute', bottom: 8, fontSize: 22 },
   reactionBar: { flexGrow: 0 },
   reactionBarContent: { alignItems: 'center', gap: 6, paddingVertical: 2 },
-  emojiBtn: { backgroundColor: COLORS.bgCard, paddingHorizontal: 10, paddingVertical: 5, borderRadius: RADIUS.full, borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)' },
+  emojiBtn: {
+    backgroundColor: '#11131D',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: RADIUS.full,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.06)',
+  },
   emojiText: { fontSize: 14 },
-  quickChip: { backgroundColor: 'rgba(99,102,241,0.18)', borderWidth: 1, borderColor: 'rgba(99,102,241,0.4)', paddingHorizontal: 11, paddingVertical: 5, borderRadius: RADIUS.full },
-  quickChipText: { color: COLORS.textPrimary, fontSize: 11.5, fontWeight: '700' },
-  programChip: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(245,158,11,0.14)', borderWidth: 1, borderColor: COLORS.gold, paddingHorizontal: 11, paddingVertical: 5, borderRadius: RADIUS.full },
-  programChipText: { color: COLORS.gold, fontSize: 11.5, fontWeight: '800' },
+  quickChip: {
+    backgroundColor: '#171A26',
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: RADIUS.full,
+  },
+  quickChipText: { color: '#CBD5E1', fontSize: 11.5, fontWeight: '700' },
+  programChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(245,208,138,0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(245,208,138,0.3)',
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: RADIUS.full,
+  },
+  programChipText: { color: '#F5D08A', fontSize: 11.5, fontWeight: '700' },
   chatInputRow: { flexDirection: 'row', gap: 8 },
-  input: { flex: 1, backgroundColor: COLORS.bgCard, color: COLORS.textPrimary, paddingHorizontal: 14, paddingVertical: 9, borderRadius: RADIUS.full, borderWidth: 1, borderColor: COLORS.borderSubtle, fontSize: 13 },
-  sendChatBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: COLORS.accentIndigo, alignItems: 'center', justifyContent: 'center' },
+  input: {
+    flex: 1,
+    backgroundColor: '#11131D',
+    color: '#F8FAFC',
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: RADIUS.full,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.07)',
+    fontSize: 13,
+  },
+  sendChatBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#F5D08A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   dock: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   dockLeft: { flexDirection: 'row', gap: 8 },
-  iconCircle: { width: 40, height: 40, borderRadius: 20, backgroundColor: COLORS.bgCard, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: COLORS.borderSubtle },
+  iconCircle: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#11131D',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+  },
   queueCountBadge: {
     position: 'absolute',
     top: -3,
@@ -1823,123 +2476,247 @@ const styles = StyleSheet.create({
     minWidth: 16,
     height: 16,
     borderRadius: 8,
-    backgroundColor: COLORS.accentMagenta,
+    backgroundColor: '#F5D08A',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 3,
   },
-  queueCountText: { color: '#FFFFFF', fontSize: 9, fontWeight: '900' },
+  queueCountText: { color: '#05060A', fontSize: 9, fontWeight: '900' },
   dockRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  pkPill: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: COLORS.accentMagentaDeep, paddingHorizontal: 13, paddingVertical: 10, borderRadius: RADIUS.full },
-  pkPillText: { color: COLORS.textPrimary, fontWeight: '800', fontSize: 12 },
-  giftCircle: { width: 44, height: 44, borderRadius: 22, backgroundColor: COLORS.gold, alignItems: 'center', justifyContent: 'center' },
-  sheetBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.7)', justifyContent: 'flex-end' },
+  pkPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#171A26',
+    borderWidth: 1,
+    borderColor: 'rgba(245,208,138,0.35)',
+    paddingHorizontal: 13,
+    paddingVertical: 10,
+    borderRadius: RADIUS.full,
+  },
+  pkPillRunning: {
+    backgroundColor: '#DC2626',
+    borderColor: '#DC2626',
+  },
+  pkPillText: { color: '#F5D08A', fontWeight: '800', fontSize: 12 },
+  giftCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.74)', justifyContent: 'flex-end' },
   actionSheet: {
     width: '100%',
     maxWidth: 520,
     alignSelf: 'center',
-    backgroundColor: COLORS.bgCard,
-    borderTopLeftRadius: RADIUS.lg,
-    borderTopRightRadius: RADIUS.lg,
-    padding: SPACING.lg,
-    gap: 10,
+    backgroundColor: '#11131D',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingHorizontal: 18,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+    gap: 12,
   },
-  sheetTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
-  sheetTitle: { color: COLORS.textPrimary, fontSize: 16, fontWeight: '800' },
-  deckLabel: { color: COLORS.textSecondary, fontSize: 11.5, fontWeight: '800', marginTop: 2 },
+  sheetHandle: {
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    alignSelf: 'center',
+  },
+  sheetTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  sheetTitle: { color: '#F8FAFC', fontSize: 16.5, fontWeight: '800' },
+  sheetCloseBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: '#171A26',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  deckLabel: { color: '#94A3B8', fontSize: 12, fontWeight: '600' },
   themeGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   themeCard: {
-    width: '48.6%',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: COLORS.bgPrimary,
-    borderRadius: RADIUS.md,
+    backgroundColor: '#171A26',
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
-    padding: 8,
+    borderColor: 'rgba(255,255,255,0.06)',
+    padding: 9,
   },
-  themeCardActive: { borderColor: COLORS.gold, backgroundColor: 'rgba(245,158,11,0.14)' },
-  themeSwatch: { width: 22, height: 22, borderRadius: 6, borderWidth: 1, borderColor: 'rgba(255,255,255,0.2)' },
-  themeName: { color: COLORS.textPrimary, fontSize: 12, fontWeight: '700', flex: 1 },
+  themeCardActive: {
+    borderColor: '#F5D08A',
+    backgroundColor: 'rgba(245,208,138,0.1)',
+  },
+  themeSwatch: {
+    width: 22,
+    height: 22,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.18)',
+  },
+  themeName: { color: '#F8FAFC', fontSize: 12, fontWeight: '700', flex: 1 },
   bgmChip: {
-    paddingHorizontal: 12,
+    paddingHorizontal: 13,
     paddingVertical: 7,
     borderRadius: RADIUS.full,
-    backgroundColor: COLORS.bgPrimary,
-    borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
+    backgroundColor: '#171A26',
   },
-  bgmChipActive: { backgroundColor: COLORS.accentIndigo, borderColor: COLORS.accentIndigoGlow },
-  bgmText: { color: COLORS.textSecondary, fontSize: 12, fontWeight: '700' },
+  bgmChipActive: { backgroundColor: '#F5D08A' },
+  bgmText: { color: '#CBD5E1', fontSize: 12, fontWeight: '700' },
   sfxRow: { flexDirection: 'row', gap: 8 },
   sfxBtn: {
     flex: 1,
     alignItems: 'center',
     gap: 4,
-    paddingVertical: 10,
-    borderRadius: RADIUS.md,
-    backgroundColor: COLORS.bgPrimary,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
+    paddingVertical: 11,
+    borderRadius: 12,
+    backgroundColor: '#171A26',
   },
   sfxEmoji: { fontSize: 20 },
-  sfxText: { color: COLORS.textPrimary, fontSize: 11.5, fontWeight: '700' },
-  emptyQueueText: { color: COLORS.textSecondary, fontSize: 13, textAlign: 'center', paddingVertical: 14 },
-  dismissBtn: { backgroundColor: 'rgba(255,255,255,0.1)', paddingHorizontal: 10, paddingVertical: 6, borderRadius: RADIUS.full },
-  dismissBtnText: { color: COLORS.textSecondary, fontSize: 11, fontWeight: '700' },
+  sfxText: { color: '#F8FAFC', fontSize: 11.5, fontWeight: '700' },
+  emptyQueueText: { color: '#94A3B8', fontSize: 13, textAlign: 'center', paddingVertical: 16 },
+  dismissBtn: {
+    backgroundColor: '#1F2433',
+    paddingHorizontal: 11,
+    paddingVertical: 6.5,
+    borderRadius: RADIUS.full,
+  },
+  dismissBtnText: { color: '#CBD5E1', fontSize: 11.5, fontWeight: '700' },
   requestSelfBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    backgroundColor: 'rgba(245,158,11,0.14)',
-    borderWidth: 1,
-    borderColor: COLORS.gold,
-    paddingVertical: 11,
+    backgroundColor: '#F5D08A',
+    paddingVertical: 12,
     borderRadius: RADIUS.full,
-    marginTop: 4,
+    marginTop: 2,
   },
-  requestSelfText: { color: COLORS.gold, fontSize: 13, fontWeight: '800' },
+  requestSelfText: { color: '#05060A', fontSize: 13.5, fontWeight: '800' },
   actionList: { gap: 8 },
   actionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: COLORS.bgPrimary,
+    backgroundColor: '#171A26',
     paddingHorizontal: 14,
     paddingVertical: 13,
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
+    borderRadius: 14,
   },
-  dangerBtn: { borderColor: 'rgba(186,26,26,0.45)', backgroundColor: 'rgba(186,26,26,0.1)' },
-  actionBtnText: { color: COLORS.textPrimary, fontSize: 14, fontWeight: '700' },
+  dangerBtn: { backgroundColor: 'rgba(248,113,113,0.1)' },
+  actionBtnText: { color: '#F8FAFC', fontSize: 14, fontWeight: '700' },
   programRow: {
-    backgroundColor: COLORS.bgPrimary,
-    padding: 12,
-    borderRadius: RADIUS.md,
+    backgroundColor: '#171A26',
+    padding: 13,
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
+    borderColor: 'rgba(255,255,255,0.05)',
     gap: 8,
   },
-  programRowActive: { borderColor: COLORS.gold, backgroundColor: 'rgba(245,158,11,0.12)' },
+  programRowActive: {
+    borderColor: '#F5D08A',
+    backgroundColor: 'rgba(245,208,138,0.1)',
+  },
   programRowTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  programVotes: { color: COLORS.gold, fontSize: 12, fontWeight: '800' },
-  programTrack: { height: 6, backgroundColor: '#2C303B', borderRadius: 3, overflow: 'hidden' },
-  programFill: { height: '100%', backgroundColor: COLORS.accentIndigoGlow, borderRadius: 3 },
+  programVotes: { color: '#F5D08A', fontSize: 12, fontWeight: '800' },
+  programTrack: { height: 6, backgroundColor: '#0D0F18', borderRadius: 3, overflow: 'hidden' },
+  programFill: { height: '100%', backgroundColor: '#F5D08A', borderRadius: 3 },
   listenerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: COLORS.bgPrimary,
+    backgroundColor: '#171A26',
     padding: 12,
-    borderRadius: RADIUS.md,
+    borderRadius: 14,
   },
   listenerInfo: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  listenerAv: { width: 32, height: 32, borderRadius: 16, backgroundColor: COLORS.accentIndigo, alignItems: 'center', justifyContent: 'center' },
-  listenerName: { color: COLORS.textPrimary, fontSize: 14, fontWeight: '700' },
-  inviteBtn: { backgroundColor: COLORS.accentIndigo, paddingHorizontal: 12, paddingVertical: 6, borderRadius: RADIUS.full },
-  invitedBtn: { backgroundColor: COLORS.emerald },
-  inviteBtnText: { color: '#FFFFFF', fontSize: 11.5, fontWeight: '800' },
+  listenerAv: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: 'rgba(245,208,138,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  listenerInitial: { color: '#F5D08A', fontWeight: '800', fontSize: 14 },
+  listenerName: { color: '#F8FAFC', fontSize: 14, fontWeight: '700' },
+  inviteBtn: {
+    backgroundColor: '#F5D08A',
+    paddingHorizontal: 13,
+    paddingVertical: 6.5,
+    borderRadius: RADIUS.full,
+  },
+  invitedBtn: { backgroundColor: '#34D399' },
+  inviteBtnText: { color: '#05060A', fontSize: 11.5, fontWeight: '800' },
+  videoStageCard: {
+    backgroundColor: 'rgba(13, 15, 24, 0.88)',
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: 'rgba(245, 208, 138, 0.2)',
+    padding: 10,
+    gap: 8,
+    marginBottom: 8,
+  },
+  videoStageBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  videoLivePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(225, 29, 116, 0.2)',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: RADIUS.full,
+  },
+  videoLiveDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#FB7185' },
+  videoLiveLabel: { color: '#FDA4AF', fontSize: 10, fontWeight: '800', letterSpacing: 0.4 },
+  soloCamFrame: {
+    height: 184,
+    borderRadius: 14,
+    overflow: 'hidden',
+    backgroundColor: '#11131D',
+    justifyContent: 'flex-end',
+  },
+  panelWrap: { gap: 6 },
+  panelMainCam: {
+    height: 132,
+    borderRadius: 12,
+    overflow: 'hidden',
+    backgroundColor: '#11131D',
+    justifyContent: 'flex-end',
+  },
+  panelGuestRow: { flexDirection: 'row', gap: 6 },
+  panelGuestTile: {
+    flex: 1,
+    height: 68,
+    borderRadius: 10,
+    overflow: 'hidden',
+    backgroundColor: '#11131D',
+    justifyContent: 'flex-end',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+  },
+  videoGuestName: { color: '#F8FAFC', fontSize: 10.5, fontWeight: '700' },
+  joinCamBox: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(23, 26, 38, 0.9)',
+  },
+  joinCamText: { color: '#F5D08A', fontSize: 11, fontWeight: '700' },
 });

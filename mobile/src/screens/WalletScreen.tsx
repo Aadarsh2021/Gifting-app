@@ -7,8 +7,9 @@ import {
   ScrollView,
   Modal,
   Image,
+  KeyboardAvoidingView,
+  Platform,
   StyleSheet,
-  Alert,
   useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -29,7 +30,6 @@ import {
   History,
   UserCheck,
   Car,
-  Award,
   Sparkles,
   Edit3,
   Copy,
@@ -43,7 +43,7 @@ import {
   Plus,
   Plane,
 } from 'lucide-react-native';
-import { COLORS, RADIUS, SPACING } from '../theme/tokens';
+import { COLORS, RADIUS } from '../theme/tokens';
 import { AvatarFrameId, EntryRideId, useAppStore } from '../store/useAppStore';
 import { useGiftStore } from '../store/useGiftStore';
 import { INDIAN_LANGUAGES } from '../data/catalog';
@@ -52,6 +52,7 @@ import VipPerksModal from '../components/VipPerksModal';
 import CoinRechargeModal from '../components/CoinRechargeModal';
 import UserProfileModal, { PublicProfileData } from '../components/UserProfileModal';
 import GiftAnimationOverlay from '../components/GiftAnimationOverlay';
+import AppDialog, { AppDialogCard, AppDialogConfig } from '../components/AppDialog';
 
 const MY_AVATAR = 'https://i.pravatar.cc/200?u=indigo-djsir';
 
@@ -59,24 +60,24 @@ const FRAME_CONFIG: Record<
   AvatarFrameId,
   { name: string; cost: number; colors: readonly [string, string, string] }
 > = {
-  gold: { name: 'Golden Crown', cost: 0, colors: ['#F59E0B', '#EC4899', '#F59E0B'] },
-  neon: { name: 'Neon Pulse', cost: 0, colors: ['#6366F1', '#EC4899', '#38BDF8'] },
-  royal: { name: 'Royal Prism', cost: 499, colors: ['#8B5CF6', '#FDE047', '#DB2777'] },
+  gold: { name: 'Champagne Ring', cost: 0, colors: ['#FDE68A', '#E5A93C', '#F5D08A'] },
+  neon: { name: 'Indigo Pulse', cost: 0, colors: ['#818CF8', '#EC4899', '#38BDF8'] },
+  royal: { name: 'Velvet Prism', cost: 499, colors: ['#8B5CF6', '#F5D08A', '#DB2777'] },
   emerald: { name: 'Emerald Aura', cost: 799, colors: ['#10B981', '#3B82F6', '#34D399'] },
 };
 
-const RIDE_CONFIG: { id: EntryRideId; cost: number; tag: string }[] = [
-  { id: 'Neon Sports Car', cost: 0, tag: 'Owned' },
-  { id: 'Royal Carriage', cost: 899, tag: '899c' },
-  { id: 'Cyber Superbike', cost: 1299, tag: '1,299c' },
-  { id: 'Golden Jet', cost: 2499, tag: '2,499c' },
+const RIDE_CONFIG: { id: EntryRideId; label: string; cost: number; tag: string }[] = [
+  { id: 'Neon Sports Car', label: 'Sports Car', cost: 0, tag: 'Owned' },
+  { id: 'Royal Carriage', label: 'Velvet Carriage', cost: 899, tag: '899c' },
+  { id: 'Cyber Superbike', label: 'Superbike', cost: 1299, tag: '1,299c' },
+  { id: 'Golden Jet', label: 'Golden Jet', cost: 2499, tag: '2,499c' },
 ];
 
-type ProfileTab = 'Overview' | 'Wardrobe' | 'Gallery';
+type ProfileTab = 'Wallet' | 'Wardrobe' | 'Profile';
 
 export default function WalletScreen() {
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const {
     user,
@@ -112,7 +113,7 @@ export default function WalletScreen() {
   } = useAppStore();
   const { triggerEntrance } = useGiftStore();
 
-  const [activeTab, setActiveTab] = useState<ProfileTab>('Overview');
+  const [activeTab, setActiveTab] = useState<ProfileTab>('Wallet');
   const [vipVisible, setVipVisible] = useState(false);
   const [rechargeVisible, setRechargeVisible] = useState(false);
   const [settingsVisible, setSettingsVisible] = useState(false);
@@ -123,9 +124,11 @@ export default function WalletScreen() {
   const [viewedProfile, setViewedProfile] = useState<PublicProfileData | null>(null);
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
+  const [dialog, setDialog] = useState<AppDialogConfig | null>(null);
+  const [sheetDialog, setSheetDialog] = useState<AppDialogConfig | null>(null);
 
   const [upiId, setUpiId] = useState('aarav.mehta@okicici');
-  const [lastPayout, setLastPayout] = useState('Last Payout: ₹1,200 (IMPS 18s)');
+  const [lastPayout, setLastPayout] = useState('Last payout: ₹1,200 (IMPS)');
   const [friendCode, setFriendCode] = useState('');
   const [appealNote, setAppealNote] = useState('');
 
@@ -133,6 +136,15 @@ export default function WalletScreen() {
   const [draftName, setDraftName] = useState(user?.name || 'DJ Sir');
   const [draftCity, setDraftCity] = useState(user?.city || 'Mumbai, IN');
   const [draftLang, setDraftLang] = useState(user?.language || 'Hindi');
+
+  const isCompact = width < 360;
+  const isTablet = width >= 600;
+  const horizontalPad = isTablet ? 24 : isCompact ? 14 : 16;
+  const shellWidth = Math.min(width, 680);
+  const innerWidth = shellWidth - horizontalPad * 2;
+  const wardrobeCardWidth = Math.floor((innerWidth - 36) / 2);
+  const photoTileSize = Math.floor((innerWidth - 42) / 3);
+  const modalMaxWidth = isTablet ? 560 : 500;
 
   const inrValue = user ? ((user.points / 10000) * 80).toFixed(2) : '0.00';
   const inrNumeric = Number(inrValue);
@@ -143,8 +155,6 @@ export default function WalletScreen() {
   const displayName = user?.name || 'DJ Sir';
   const vipTier = user?.vipTier ?? 4;
   const displayId = String(user?.uid ?? 7777);
-  const isTablet = width >= 600;
-  const horizontalPad = isTablet ? 24 : width < 360 ? 12 : 16;
   const activeFrameColors = FRAME_CONFIG[equippedFrame]?.colors ?? FRAME_CONFIG.gold.colors;
 
   const openSettings = () => {
@@ -157,7 +167,12 @@ export default function WalletScreen() {
   const saveProfile = () => {
     const cleanName = draftName.trim();
     if (cleanName.length < 2) {
-      Alert.alert('Invalid Name', 'Please enter at least 2 characters.');
+      setSheetDialog({
+        title: 'Invalid Name',
+        message: 'Please enter at least 2 characters.',
+        tone: 'danger',
+        confirmLabel: 'OK',
+      });
       return;
     }
     updateProfile({
@@ -186,14 +201,21 @@ export default function WalletScreen() {
 
   const handleWithdraw = () => {
     if (!upiId.includes('@')) {
-      Alert.alert('Invalid UPI ID', 'Please enter a valid UPI ID (e.g. name@okicici).');
+      setDialog({
+        title: 'Invalid UPI ID',
+        message: 'Enter a valid UPI ID (e.g. name@okicici).',
+        tone: 'danger',
+        confirmLabel: 'OK',
+      });
       return;
     }
     if (inrNumeric < 100) {
-      Alert.alert(
-        'Minimum ₹100 Required',
-        `Current host earnings: ₹${inrValue}. Earn ₹${(100 - inrNumeric).toFixed(2)} more to withdraw.`,
-      );
+      setDialog({
+        title: 'Minimum ₹100',
+        message: `Current earnings: ₹${inrValue}. Earn ₹${(100 - inrNumeric).toFixed(2)} more to withdraw.`,
+        tone: 'info',
+        confirmLabel: 'OK',
+      });
       return;
     }
     const pointsToDeduct = user?.points ?? 0;
@@ -203,37 +225,48 @@ export default function WalletScreen() {
       amount: `₹${inrValue}`,
       kind: 'payout',
     });
-    setLastPayout(`Last Payout: ₹${inrValue} (${upiId})`);
-    Alert.alert('Instant UPI Payout Sent', `₹${inrValue} transferred via IMPS to ${upiId}!`);
+    setLastPayout(`Last payout: ₹${inrValue} (${upiId})`);
+    setDialog({
+      title: 'Payout Sent',
+      message: `₹${inrValue} transferred via IMPS to ${upiId}.`,
+      tone: 'success',
+      confirmLabel: 'Done',
+    });
   };
 
   const deleteAccount = () => {
-    Alert.alert(
-      'Delete Account (DPDP)',
-      'This will permanently delete your account and personal data under DPDP rules. This action cannot be undone.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Request Deletion',
-          style: 'destructive',
-          onPress: resetToAuth,
-        },
-      ],
-    );
+    setDialog({
+      title: 'Delete Account',
+      message: 'This permanently deletes your Indigo account and data. This cannot be undone.',
+      tone: 'danger',
+      cancelLabel: 'Cancel',
+      confirmLabel: 'Delete',
+      onConfirm: resetToAuth,
+    });
   };
 
   const handleSelectFrame = (frameId: AvatarFrameId) => {
     const cfg = FRAME_CONFIG[frameId];
     const ok = equipFrame(frameId, cfg.cost);
     if (!ok) {
-      Alert.alert('Insufficient Coins', `Need ${cfg.cost.toLocaleString()} Coins to unlock ${cfg.name}.`);
+      setDialog({
+        title: 'Insufficient Coins',
+        message: `Need ${cfg.cost.toLocaleString()} coins for ${cfg.name}.`,
+        tone: 'danger',
+        confirmLabel: 'OK',
+      });
     }
   };
 
-  const handleSelectRide = (rideId: EntryRideId, cost: number) => {
+  const handleSelectRide = (rideId: EntryRideId, label: string, cost: number) => {
     const ok = equipRide(rideId, cost);
     if (!ok) {
-      Alert.alert('Insufficient Coins', `Need ${cost.toLocaleString()} Coins to unlock ${rideId}.`);
+      setDialog({
+        title: 'Insufficient Coins',
+        message: `Need ${cost.toLocaleString()} coins for ${label}.`,
+        tone: 'danger',
+        confirmLabel: 'OK',
+      });
     }
   };
 
@@ -249,313 +282,290 @@ export default function WalletScreen() {
     <View style={styles.screen}>
       <ScrollView
         style={styles.container}
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={{
+          paddingTop: Math.max(insets.top + 8, 16),
           paddingBottom: Math.max(insets.bottom + 28, 36),
           gap: 14,
         }}
         showsVerticalScrollIndicator={false}
       >
-        {/* Luxury Gradient Hero Header */}
-        <LinearGradient
-          colors={['#312E81', '#6D28D9', '#9D174D']}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={[
-            styles.heroBanner,
-            {
-              paddingTop: Math.max(insets.top + 12, 20),
-              paddingHorizontal: horizontalPad,
-            },
-          ]}
-        >
-          <View style={styles.topHeader}>
-            <TouchableOpacity style={styles.svipTopPill} onPress={() => setVipVisible(true)}>
-              <Crown size={12} color="#2A1700" />
-              <Text style={styles.svipTopText}>SVIP {vipTier} • ACTIVE</Text>
+        {/* Top Utility Bar */}
+        <View style={[styles.topHeader, { paddingHorizontal: horizontalPad }]}>
+          <TouchableOpacity style={styles.vipTopPill} onPress={() => setVipVisible(true)}>
+            <Crown size={12} color="#05060A" />
+            <Text style={styles.vipTopText}>VIP {vipTier}</Text>
+          </TouchableOpacity>
+          <View style={styles.headerBtns}>
+            <TouchableOpacity
+              style={styles.iconBtn}
+              onPress={() => setTxVisible(true)}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              accessibilityRole="button"
+              accessibilityLabel="Transaction history"
+            >
+              <History size={16} color="#CBD5E1" />
             </TouchableOpacity>
-            <View style={styles.headerBtns}>
-              <TouchableOpacity
-                style={styles.glassIconBtn}
-                onPress={() => setTxVisible(true)}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                accessibilityRole="button"
-                accessibilityLabel="Transaction history"
-              >
-                <History size={16} color="#FFFFFF" />
+            <TouchableOpacity
+              style={styles.iconBtn}
+              onPress={openSettings}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              accessibilityRole="button"
+              accessibilityLabel="Edit profile and settings"
+            >
+              <Settings size={16} color="#CBD5E1" />
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* Clean Identity Block */}
+        <View style={[styles.heroProfileRow, { paddingHorizontal: horizontalPad }]}>
+          <TouchableOpacity
+            activeOpacity={0.9}
+            onPress={() => setActiveTab('Wardrobe')}
+            style={styles.avatarWrap}
+          >
+            <LinearGradient colors={activeFrameColors} style={styles.avatarRing}>
+              <View style={styles.avatarInner}>
+                {!avatarFailed ? (
+                  <Image
+                    source={{ uri: user?.avatar || MY_AVATAR }}
+                    style={styles.avatarImg}
+                    resizeMode="cover"
+                    onError={() => setAvatarFailed(true)}
+                  />
+                ) : (
+                  <Text style={styles.avatarText}>{displayName.slice(0, 2).toUpperCase()}</Text>
+                )}
+              </View>
+            </LinearGradient>
+          </TouchableOpacity>
+
+          <View style={styles.profileMeta}>
+            <View style={styles.nameEditRow}>
+              <Text style={[styles.profileName, isCompact && { fontSize: 19 }]} numberOfLines={1}>
+                {displayName}
+              </Text>
+              <TouchableOpacity onPress={openSettings} style={styles.editPill}>
+                <Edit3 size={11} color="#CBD5E1" />
+                <Text style={styles.editPillText}>Edit</Text>
               </TouchableOpacity>
+            </View>
+
+            <View style={styles.profileSubRow}>
               <TouchableOpacity
-                style={styles.glassIconBtn}
-                onPress={openSettings}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                accessibilityRole="button"
-                accessibilityLabel="Edit profile and settings"
+                onPress={handleCopyId}
+                style={styles.idPill}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               >
-                <Settings size={16} color="#FFFFFF" />
+                <Text style={styles.idPillText}>
+                  {copiedId ? `Copied #${displayId}` : `ID ${displayId}`}
+                </Text>
+                {copiedId ? <Check size={10} color="#F5D08A" /> : <Copy size={10} color="#F5D08A" />}
               </TouchableOpacity>
-            </View>
-          </View>
-
-          <View style={styles.heroProfileRow}>
-            <TouchableOpacity activeOpacity={0.9} onPress={() => setActiveTab('Wardrobe')} style={styles.avatarWrap}>
-              <LinearGradient colors={activeFrameColors} style={styles.avatarRing}>
-                <View style={styles.avatarInner}>
-                  {!avatarFailed ? (
-                    <Image
-                      source={{ uri: MY_AVATAR }}
-                      style={styles.avatarImg}
-                      resizeMode="cover"
-                      onError={() => setAvatarFailed(true)}
-                    />
-                  ) : (
-                    <Text style={styles.avatarText}>{displayName.slice(0, 2).toUpperCase()}</Text>
-                  )}
-                </View>
-              </LinearGradient>
-              <View style={styles.vipOverlapBadge}>
-                <Crown size={9} color="#2A1700" />
-                <Text style={styles.vipOverlapText}>VIP {vipTier}</Text>
-              </View>
-            </TouchableOpacity>
-
-            <View style={styles.profileMeta}>
-              <View style={styles.nameEditRow}>
-                <Text style={styles.profileName} numberOfLines={1}>{displayName}</Text>
-                <TouchableOpacity onPress={openSettings} style={styles.editPill}>
-                  <Edit3 size={11} color="#FFFFFF" />
-                  <Text style={styles.editPillText}>Edit</Text>
-                </TouchableOpacity>
-              </View>
-
-              <View style={styles.profileSubRow}>
-                <TouchableOpacity
-                  onPress={handleCopyId}
-                  style={styles.idPill}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Copy user ID ${displayId}`}
-                >
-                  <Text style={styles.idPillText}>{copiedId ? `Copied #${displayId}` : `ID: ${displayId}`}</Text>
-                  {copiedId ? <Check size={10} color="#2A1700" /> : <Copy size={10} color="#2A1700" />}
-                </TouchableOpacity>
-                <View style={styles.locPill}>
-                  <MapPin size={10} color="rgba(255,255,255,0.85)" />
-                  <Text style={styles.locationText}>
-                    {user?.language ?? 'Hindi'} • {user?.city ?? 'Mumbai, IN'}
-                  </Text>
-                </View>
+              <View style={styles.locPill}>
+                <MapPin size={11} color="#64748B" />
+                <Text style={styles.locationText} numberOfLines={1}>
+                  {user?.language ?? 'Hindi'} · {user?.city ?? 'Mumbai, IN'}
+                </Text>
               </View>
             </View>
           </View>
+        </View>
 
-          {/* Frosted Social Stats Strip */}
-          <View style={styles.heroStatsBar}>
-            <View style={styles.statCol}>
-              <Text style={styles.statValue}>1,284</Text>
-              <Text style={styles.statLabel}>Followers</Text>
-            </View>
-            <View style={styles.statDivider} />
-            <TouchableOpacity style={styles.statCol} onPress={() => setListModal('following')}>
-              <Text style={styles.statValue}>{followingIds.length}</Text>
-              <Text style={styles.statLabel}>Following</Text>
-            </TouchableOpacity>
-            <View style={styles.statDivider} />
-            <TouchableOpacity style={styles.statCol} onPress={() => setListModal('rooms')}>
-              <Text style={styles.statValue}>{rooms.length}</Text>
-              <Text style={styles.statLabel}>Live Rooms</Text>
-            </TouchableOpacity>
+        {/* Minimalist Stats Row */}
+        <View style={[styles.statsBar, { marginHorizontal: horizontalPad }]}>
+          <View style={styles.statCol}>
+            <Text style={styles.statValue}>1,284</Text>
+            <Text style={styles.statLabel}>Followers</Text>
           </View>
-        </LinearGradient>
+          <View style={styles.statDivider} />
+          <TouchableOpacity style={styles.statCol} onPress={() => setListModal('following')}>
+            <Text style={styles.statValue}>{followingIds.length}</Text>
+            <Text style={styles.statLabel}>Following</Text>
+          </TouchableOpacity>
+          <View style={styles.statDivider} />
+          <TouchableOpacity style={styles.statCol} onPress={() => setListModal('rooms')}>
+            <Text style={styles.statValue}>{rooms.length}</Text>
+            <Text style={styles.statLabel}>Rooms</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Clean Underline Tabs */}
+        <View style={[styles.tabBar, { paddingHorizontal: horizontalPad }]}>
+          {(['Wallet', 'Wardrobe', 'Profile'] as const).map((tab) => {
+            const active = activeTab === tab;
+            return (
+              <TouchableOpacity
+                key={tab}
+                onPress={() => setActiveTab(tab)}
+                style={styles.tabBtn}
+                activeOpacity={0.85}
+              >
+                <Text style={[styles.tabText, active && styles.tabTextActive]}>{tab}</Text>
+                <View style={[styles.tabUnderline, !active && { opacity: 0 }]} />
+              </TouchableOpacity>
+            );
+          })}
+        </View>
 
         <View style={[styles.bodyWrap, { paddingHorizontal: horizontalPad }]}>
-          {/* Nobility Medals & Perks Strip */}
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.medalRow}>
-            <TouchableOpacity style={styles.medalPill} onPress={() => setActiveTab('Wardrobe')}>
-              <Car size={13} color={COLORS.gold} />
-              <Text style={styles.medalText}>{equippedRide}</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.medalPill} onPress={() => setVipVisible(true)}>
-              <Award size={13} color={COLORS.accentMagenta} />
-              <Text style={styles.medalText}>PK Champion</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.medalPillEmerald} onPress={() => setKycVisible(true)}>
-              <ShieldCheck size={13} color={COLORS.emerald} />
-              <Text style={[styles.medalText, { color: COLORS.emerald }]}>
-                {user?.kycStatus === 'verified' ? 'Selfie KYC • 0 Strikes' : 'Verify Selfie KYC'}
-              </Text>
-            </TouchableOpacity>
-          </ScrollView>
-
-          {/* 3-Tab Profile Switcher */}
-          <View style={styles.profileTabBar}>
-            {(['Overview', 'Wardrobe', 'Gallery'] as const).map((tab) => {
-              const active = activeTab === tab;
-              return (
-                <TouchableOpacity
-                  key={tab}
-                  onPress={() => setActiveTab(tab)}
-                  style={[styles.profileTabBtn, active && styles.profileTabBtnActive]}
-                >
-                  <Text style={[styles.profileTabText, active && styles.profileTabTextActive]}>{tab}</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-
-          {activeTab === 'Overview' ? (
+          {activeTab === 'Wallet' ? (
             <>
-              {/* Daily Check-In + Instant Referral Strip */}
-              <View style={styles.quickActionGrid}>
-                <TouchableOpacity
-                  activeOpacity={0.88}
-                  style={[styles.quickActionCard, checkedInToday && styles.quickActionDone]}
-                  onPress={() => {
-                    const earned = claimDailyCheckIn();
-                    if (earned > 0) {
-                      Alert.alert('Daily Check-In Claimed!', `+${earned} Coins added (Day ${checkInStreak + 1} Streak)!`);
-                    } else {
-                      Alert.alert('Already Claimed', 'Come back tomorrow to keep your 7-day coin streak!');
-                    }
-                  }}
-                >
-                  <CalendarCheck size={17} color={checkedInToday ? COLORS.emerald : COLORS.gold} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.quickActionTitle}>
-                      {checkedInToday ? `Day ${checkInStreak} Claimed` : `Day ${checkInStreak + 1} Check-In`}
-                    </Text>
-                    <Text style={styles.quickActionSub}>
-                      {checkedInToday ? 'Streak active' : `+${Math.min(500, 50 * (checkInStreak + 1))} Free Coins`}
-                    </Text>
-                  </View>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  activeOpacity={0.88}
-                  style={styles.quickActionCard}
-                  onPress={() => setReferralVisible(true)}
-                >
-                  <Gift size={17} color={COLORS.accentMagenta} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.quickActionTitle}>Refer &amp; Earn</Text>
-                    <Text style={styles.quickActionSub}>
-                      {redeemedReferral ? 'Reward Credited' : '+250 Instant Coins'}
-                    </Text>
-                  </View>
-                </TouchableOpacity>
-              </View>
-
-              {/* 2-Column Wealth & Charm Level Cards */}
-              <View style={styles.xpGridRow}>
-                <View style={styles.xpCard}>
-                  <View style={styles.xpHeaderRow}>
-                    <View style={styles.xpTitleRow}>
-                      <Sparkles size={13} color={COLORS.gold} />
-                      <Text style={[styles.xpLabel, { color: COLORS.gold }]}>Wealth Lv.{wealthLv}</Text>
-                    </View>
-                    <Text style={styles.xpPct}>{wealthPct}%</Text>
-                  </View>
-                  <View style={styles.track}>
-                    <View style={[styles.fill, { width: `${wealthPct}%`, backgroundColor: COLORS.gold }]} />
-                  </View>
-                </View>
-
-                <View style={styles.xpCard}>
-                  <View style={styles.xpHeaderRow}>
-                    <View style={styles.xpTitleRow}>
-                      <Crown size={13} color={COLORS.accentMagenta} />
-                      <Text style={[styles.xpLabel, { color: COLORS.accentMagenta }]}>Charm Lv.{charmLv}</Text>
-                    </View>
-                    <Text style={styles.xpPct}>{charmPct}%</Text>
-                  </View>
-                  <View style={styles.track}>
-                    <View style={[styles.fill, { width: `${charmPct}%`, backgroundColor: COLORS.accentMagenta }]} />
-                  </View>
-                </View>
-              </View>
-
-              {/* Gradient Coins Wallet Card */}
-              <LinearGradient
-                colors={['#1E1B4B', '#312E81']}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.coinsCard}
-              >
-                <View>
-                  <Text style={styles.coinsLabel}>Indigo Coins Balance</Text>
+              {/* Coins Balance */}
+              <View style={styles.coinsCard}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={styles.coinsLabel}>Coins balance</Text>
                   <View style={styles.coinsRow}>
-                    <Coins size={24} color={COLORS.gold} />
-                    <Text style={styles.coinsValue}>{(user?.coins ?? 14850).toLocaleString()}</Text>
+                    <Coins size={22} color="#F5D08A" />
+                    <Text style={[styles.coinsValue, isCompact && { fontSize: 22 }]}>
+                      {(user?.coins ?? 14850).toLocaleString()}
+                    </Text>
                   </View>
                 </View>
                 <TouchableOpacity activeOpacity={0.9} onPress={() => setRechargeVisible(true)}>
                   <LinearGradient
-                    colors={[COLORS.gold, '#D97706']}
+                    colors={['#FDE68A', '#E5A93C']}
                     start={{ x: 0, y: 0 }}
                     end={{ x: 1, y: 0 }}
                     style={styles.rechargeBtn}
                   >
-                    <Text style={styles.rechargeText}>+ Top Up</Text>
+                    <Text style={styles.rechargeText}>Top Up</Text>
                   </LinearGradient>
                 </TouchableOpacity>
-              </LinearGradient>
+              </View>
 
-              {/* Host Earnings (75% Split) Card */}
+              {/* Daily Check-in + Refer */}
+              <View style={styles.quickActionGrid}>
+                <TouchableOpacity
+                  activeOpacity={0.86}
+                  style={[styles.quickActionCard, checkedInToday && styles.quickActionDone]}
+                  onPress={() => {
+                    const earned = claimDailyCheckIn();
+                    if (earned > 0) {
+                      setDialog({
+                        title: 'Daily Check-In',
+                        message: `+${earned} coins added (Day ${checkInStreak + 1}).`,
+                        tone: 'success',
+                        confirmLabel: 'Nice',
+                      });
+                    } else {
+                      setDialog({
+                        title: 'Already Claimed',
+                        message: 'Come back tomorrow for your next check-in.',
+                        tone: 'info',
+                        confirmLabel: 'OK',
+                      });
+                    }
+                  }}
+                >
+                  <CalendarCheck size={17} color={checkedInToday ? '#34D399' : '#F5D08A'} />
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.quickActionTitle} numberOfLines={1}>
+                      {checkedInToday ? `Day ${checkInStreak} done` : `Day ${checkInStreak + 1} check-in`}
+                    </Text>
+                    <Text style={styles.quickActionSub} numberOfLines={1}>
+                      {checkedInToday
+                        ? 'Streak active'
+                        : `+${Math.min(500, 50 * (checkInStreak + 1))} coins`}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  activeOpacity={0.86}
+                  style={styles.quickActionCard}
+                  onPress={() => setReferralVisible(true)}
+                >
+                  <Gift size={17} color="#F5D08A" />
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.quickActionTitle} numberOfLines={1}>
+                      Invite &amp; earn
+                    </Text>
+                    <Text style={styles.quickActionSub} numberOfLines={1}>
+                      {redeemedReferral ? 'Claimed' : '+250 coins'}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              </View>
+
+              {/* Host Earnings & UPI Payout */}
               <View style={styles.earningsCard}>
                 <View style={styles.earningsHeader}>
-                  <Text style={styles.earningsTitle}>Host Earnings (75% Fair Split)</Text>
-                  <View style={styles.kycBadge}>
-                    <ShieldCheck size={13} color={COLORS.emerald} />
-                    <Text style={styles.kycText}>IMPS Ready</Text>
-                  </View>
-                </View>
-
-                <View style={styles.amountRow}>
-                  <Text style={styles.amountValue}>₹{inrValue}</Text>
+                  <Text style={styles.earningsTitle}>Host earnings</Text>
                   <Text style={styles.rateNote}>10,000 pts = ₹80</Text>
                 </View>
 
+                <Text style={styles.amountValue}>₹{inrValue}</Text>
+
                 <View style={styles.upiInputBox}>
-                  <Text style={styles.upiPrefix}>UPI:</Text>
+                  <Text style={styles.upiPrefix}>UPI</Text>
                   <TextInput
                     value={upiId}
                     onChangeText={setUpiId}
-                    placeholder="yourname@okicici"
-                    placeholderTextColor={COLORS.textSecondary}
+                    placeholder="name@okicici"
+                    placeholderTextColor="#5C6478"
                     autoCapitalize="none"
                     style={styles.upiInput}
                   />
                 </View>
 
                 <TouchableOpacity activeOpacity={0.9} style={styles.withdrawBtn} onPress={handleWithdraw}>
-                  <Zap size={17} color={COLORS.bgPrimary} />
-                  <Text style={styles.withdrawText}>Instant UPI Withdraw (Min ₹100)</Text>
+                  <Zap size={16} color="#05060A" />
+                  <Text style={styles.withdrawText}>Withdraw to UPI (Min ₹100)</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity style={styles.payoutFooter} onPress={() => setTxVisible(true)}>
-                  <Text style={styles.payoutNote} numberOfLines={1}>{lastPayout}</Text>
-                  <Text style={styles.payoutSettled}>View History →</Text>
+                  <Text style={styles.payoutNote} numberOfLines={1}>
+                    {lastPayout}
+                  </Text>
+                  <Text style={styles.payoutSettled}>History →</Text>
                 </TouchableOpacity>
               </View>
 
-              {/* VIP Perks & DPDP Account Actions */}
-              <View style={styles.footerActions}>
-                <TouchableOpacity style={styles.vipPerksBtn} onPress={() => setVipVisible(true)}>
-                  <Crown size={15} color={COLORS.gold} />
-                  <Text style={styles.vipPerksText} numberOfLines={1}>
-                    VIP Perks ({user?.vipDaysLeft ?? 30}d)
-                  </Text>
+              {/* Account Utility List */}
+              <View style={styles.menuCard}>
+                <TouchableOpacity style={styles.menuRow} onPress={() => setVipVisible(true)}>
+                  <View style={styles.menuLeft}>
+                    <Crown size={16} color="#F5D08A" />
+                    <Text style={styles.menuTitle}>VIP &amp; Vanity ID</Text>
+                  </View>
+                  <View style={styles.menuRight}>
+                    <Text style={styles.menuSub}>{user?.vipDaysLeft ?? 30}d left</Text>
+                    <ChevronRight size={16} color="#64748B" />
+                  </View>
                 </TouchableOpacity>
 
-                <TouchableOpacity style={styles.deleteBtn} onPress={deleteAccount}>
-                  <Trash2 size={14} color="#F87171" />
-                  <Text style={styles.deleteText} numberOfLines={1}>Delete (DPDP)</Text>
+                <TouchableOpacity style={styles.menuRow} onPress={() => setKycVisible(true)}>
+                  <View style={styles.menuLeft}>
+                    <ShieldCheck size={16} color="#34D399" />
+                    <Text style={styles.menuTitle}>Selfie KYC &amp; Safety</Text>
+                  </View>
+                  <View style={styles.menuRight}>
+                    <Text style={[styles.menuSub, { color: '#34D399' }]}>
+                      {user?.kycStatus === 'verified' ? 'Verified' : 'Verify'}
+                    </Text>
+                    <ChevronRight size={16} color="#64748B" />
+                  </View>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.menuRow, { borderBottomWidth: 0 }]}
+                  onPress={deleteAccount}
+                >
+                  <View style={styles.menuLeft}>
+                    <Trash2 size={16} color="#F87171" />
+                    <Text style={[styles.menuTitle, { color: '#F87171' }]}>Delete account</Text>
+                  </View>
+                  <ChevronRight size={16} color="#64748B" />
                 </TouchableOpacity>
               </View>
             </>
           ) : activeTab === 'Wardrobe' ? (
             <View style={styles.wardrobeWrap}>
-              {/* Avatar Frames Backpack */}
+              {/* Avatar Frames */}
               <View style={styles.wardrobeSection}>
-                <Text style={styles.wardrobeTitle}>Avatar Frames</Text>
+                <Text style={styles.wardrobeTitle}>Avatar frames</Text>
                 <View style={styles.wardrobeGrid}>
                   {(Object.keys(FRAME_CONFIG) as AvatarFrameId[]).map((frameId) => {
                     const cfg = FRAME_CONFIG[frameId];
@@ -565,14 +575,25 @@ export default function WalletScreen() {
                       <TouchableOpacity
                         key={frameId}
                         onPress={() => handleSelectFrame(frameId)}
-                        style={[styles.wardrobeCard, equipped && styles.wardrobeCardActive]}
+                        style={[
+                          styles.wardrobeCard,
+                          { width: wardrobeCardWidth },
+                          equipped && styles.wardrobeCardActive,
+                        ]}
                       >
                         <LinearGradient colors={cfg.colors} style={styles.framePreviewRing}>
                           <View style={styles.framePreviewCore} />
                         </LinearGradient>
-                        <Text style={styles.wardrobeItemName} numberOfLines={1}>{cfg.name}</Text>
+                        <Text style={styles.wardrobeItemName} numberOfLines={1}>
+                          {cfg.name}
+                        </Text>
                         <View style={[styles.wardrobePill, equipped && styles.wardrobePillEquipped]}>
-                          <Text style={[styles.wardrobePillText, equipped && { color: COLORS.bgPrimary }]}>
+                          <Text
+                            style={[
+                              styles.wardrobePillText,
+                              equipped && { color: '#05060A' },
+                            ]}
+                          >
                             {equipped ? 'Equipped' : owned ? 'Equip' : `${cfg.cost}c`}
                           </Text>
                         </View>
@@ -582,13 +603,13 @@ export default function WalletScreen() {
                 </View>
               </View>
 
-              {/* Entry Rides Backpack */}
+              {/* Entry Rides */}
               <View style={styles.wardrobeSection}>
                 <View style={styles.wardrobeHeaderRow}>
-                  <Text style={styles.wardrobeTitle}>VIP Entry Rides</Text>
+                  <Text style={styles.wardrobeTitle}>Entry rides</Text>
                   <TouchableOpacity style={styles.previewRideBtn} onPress={previewRideEntrance}>
-                    <Play size={11} color="#2A1700" />
-                    <Text style={styles.previewRideText}>Preview Ride</Text>
+                    <Play size={11} color="#05060A" />
+                    <Text style={styles.previewRideText}>Preview</Text>
                   </TouchableOpacity>
                 </View>
 
@@ -607,15 +628,26 @@ export default function WalletScreen() {
                     return (
                       <TouchableOpacity
                         key={ride.id}
-                        onPress={() => handleSelectRide(ride.id, ride.cost)}
-                        style={[styles.wardrobeCard, equipped && styles.wardrobeCardActive]}
+                        onPress={() => handleSelectRide(ride.id, ride.label, ride.cost)}
+                        style={[
+                          styles.wardrobeCard,
+                          { width: wardrobeCardWidth },
+                          equipped && styles.wardrobeCardActive,
+                        ]}
                       >
                         <View style={styles.rideIconCircle}>
-                          <Icon size={20} color={COLORS.gold} />
+                          <Icon size={19} color="#F5D08A" />
                         </View>
-                        <Text style={styles.wardrobeItemName} numberOfLines={1}>{ride.id}</Text>
+                        <Text style={styles.wardrobeItemName} numberOfLines={1}>
+                          {ride.label}
+                        </Text>
                         <View style={[styles.wardrobePill, equipped && styles.wardrobePillEquipped]}>
-                          <Text style={[styles.wardrobePillText, equipped && { color: COLORS.bgPrimary }]}>
+                          <Text
+                            style={[
+                              styles.wardrobePillText,
+                              equipped && { color: '#05060A' },
+                            ]}
+                          >
                             {equipped ? 'Active' : owned ? 'Equip' : ride.tag}
                           </Text>
                         </View>
@@ -627,24 +659,61 @@ export default function WalletScreen() {
             </View>
           ) : (
             <View style={styles.galleryWrap}>
-              {/* Family Guild Card */}
-              <TouchableOpacity activeOpacity={0.85} style={styles.familyCard} onPress={() => setVipVisible(true)}>
-                <View style={styles.familyLeft}>
-                  <LinearGradient colors={[COLORS.accentIndigoGlow, COLORS.accentMagenta]} style={styles.familyBadge}>
-                    <Shield size={20} color="#FFFFFF" />
-                  </LinearGradient>
-                  <View>
-                    <Text style={styles.familyTitle}>Family: {familyName}</Text>
-                    <Text style={styles.familySub}>Rank #3 • 42 Members • 1.84M Combat Pts</Text>
+              {/* Level Progress */}
+              <View style={styles.xpGridRow}>
+                <View style={styles.xpCard}>
+                  <View style={styles.xpHeaderRow}>
+                    <View style={styles.xpTitleRow}>
+                      <Sparkles size={13} color="#F5D08A" />
+                      <Text style={[styles.xpLabel, { color: '#F5D08A' }]}>Wealth {wealthLv}</Text>
+                    </View>
+                    <Text style={styles.xpPct}>{wealthPct}%</Text>
+                  </View>
+                  <View style={styles.track}>
+                    <View style={[styles.fill, { width: `${wealthPct}%`, backgroundColor: '#F5D08A' }]} />
                   </View>
                 </View>
-                <ChevronRight size={20} color={COLORS.textSecondary} />
-              </TouchableOpacity>
 
-              {/* CP (Couple) Bonding Card */}
+                <View style={styles.xpCard}>
+                  <View style={styles.xpHeaderRow}>
+                    <View style={styles.xpTitleRow}>
+                      <Crown size={13} color="#FB7185" />
+                      <Text style={[styles.xpLabel, { color: '#FB7185' }]}>Charm {charmLv}</Text>
+                    </View>
+                    <Text style={styles.xpPct}>{charmPct}%</Text>
+                  </View>
+                  <View style={styles.track}>
+                    <View style={[styles.fill, { width: `${charmPct}%`, backgroundColor: '#FB7185' }]} />
+                  </View>
+                </View>
+              </View>
+
+              {/* Family */}
               <TouchableOpacity
                 activeOpacity={0.85}
-                style={styles.cpCard}
+                style={styles.familyCard}
+                onPress={() => setVipVisible(true)}
+              >
+                <View style={styles.familyLeft}>
+                  <View style={styles.familyBadge}>
+                    <Shield size={18} color="#F5D08A" />
+                  </View>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.familyTitle} numberOfLines={1}>
+                      {familyName}
+                    </Text>
+                    <Text style={styles.familySub} numberOfLines={1}>
+                      Rank #3 · 42 members · 1.84M pts
+                    </Text>
+                  </View>
+                </View>
+                <ChevronRight size={18} color="#64748B" />
+              </TouchableOpacity>
+
+              {/* CP Partner */}
+              <TouchableOpacity
+                activeOpacity={0.85}
+                style={styles.familyCard}
                 onPress={() =>
                   cpPartner
                     ? setViewedProfile({ name: cpPartner.name, avatar: cpPartner.avatar })
@@ -652,55 +721,62 @@ export default function WalletScreen() {
                 }
               >
                 <View style={styles.familyLeft}>
-                  <LinearGradient colors={['#DB2777', '#F43F5E']} style={styles.familyBadge}>
-                    <Heart size={20} color="#FFFFFF" />
-                  </LinearGradient>
-                  <View>
-                    <Text style={styles.familyTitle}>
-                      {cpPartner ? `CP Partner: ${cpPartner.name} (Lv.${cpPartner.level})` : 'No CP Bond Yet'}
+                  <View style={styles.familyBadge}>
+                    <Heart size={18} color="#FB7185" />
+                  </View>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.familyTitle} numberOfLines={1}>
+                      {cpPartner ? `${cpPartner.name} (CP Lv.${cpPartner.level})` : 'No CP partner'}
                     </Text>
-                    <Text style={styles.familySub}>
+                    <Text style={styles.familySub} numberOfLines={1}>
                       {cpPartner
-                        ? `${cpPartner.ringName} • ${cpPartner.cpPoints.toLocaleString()} CP Pts`
-                        : 'Tap any user profile → Propose CP to bond!'}
+                        ? `${cpPartner.ringName} · ${cpPartner.cpPoints.toLocaleString()} pts`
+                        : 'Open a user profile to propose CP'}
                     </Text>
                   </View>
                 </View>
                 {cpPartner ? (
                   <TouchableOpacity
                     onPress={() =>
-                      Alert.alert('Unbind CP?', `Remove CP bond with ${cpPartner.name}?`, [
-                        { text: 'Cancel', style: 'cancel' },
-                        { text: 'Unbind', style: 'destructive', onPress: breakCpBond },
-                      ])
+                      setDialog({
+                        title: 'Unbind CP?',
+                        message: `Remove CP bond with ${cpPartner.name}?`,
+                        tone: 'danger',
+                        cancelLabel: 'Cancel',
+                        confirmLabel: 'Unbind',
+                        onConfirm: breakCpBond,
+                      })
                     }
                     style={styles.unfollowBtn}
                   >
                     <Text style={styles.unfollowText}>Unbind</Text>
                   </TouchableOpacity>
                 ) : (
-                  <ChevronRight size={20} color={COLORS.textSecondary} />
+                  <ChevronRight size={18} color="#64748B" />
                 )}
               </TouchableOpacity>
 
               {/* Highlights Photo Grid */}
               <View style={styles.wardrobeSection}>
                 <View style={styles.wardrobeHeaderRow}>
-                  <Text style={styles.wardrobeTitle}>Room Highlights ({profilePhotos.length})</Text>
+                  <Text style={styles.wardrobeTitle}>Highlights ({profilePhotos.length})</Text>
                   <TouchableOpacity
                     style={styles.addPhotoBtn}
                     onPress={() =>
                       addProfilePhoto(`https://picsum.photos/seed/indigo-${Date.now()}/400/400`)
                     }
                   >
-                    <Plus size={12} color="#FFFFFF" />
-                    <Text style={styles.addPhotoText}>Add Highlight</Text>
+                    <Plus size={12} color="#05060A" />
+                    <Text style={styles.addPhotoText}>Add</Text>
                   </TouchableOpacity>
                 </View>
 
                 <View style={styles.photoGrid}>
                   {profilePhotos.map((uri, idx) => (
-                    <View key={`${uri}-${idx}`} style={styles.photoTile}>
+                    <View
+                      key={`${uri}-${idx}`}
+                      style={[styles.photoTile, { width: photoTileSize, height: photoTileSize }]}
+                    >
                       <Image source={{ uri }} style={styles.photoImg} resizeMode="cover" />
                     </View>
                   ))}
@@ -715,97 +791,140 @@ export default function WalletScreen() {
       <CoinRechargeModal visible={rechargeVisible} onClose={() => setRechargeVisible(false)} />
 
       {/* Settings & Edit Profile Modal */}
-      <Modal visible={settingsVisible} transparent animationType="slide" onRequestClose={() => setSettingsVisible(false)}>
-        <View style={styles.backdrop}>
-          <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom + 16, 24) }]}>
+      <Modal
+        visible={settingsVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setSettingsVisible(false)}
+      >
+        <KeyboardAvoidingView
+          style={styles.backdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <View
+            style={[
+              styles.sheet,
+              {
+                maxWidth: modalMaxWidth,
+                maxHeight: Math.min(Math.round(height * 0.84), 560),
+                paddingHorizontal: horizontalPad,
+                paddingBottom: Math.max(insets.bottom + 16, 24),
+              },
+            ]}
+          >
+            <View style={styles.handle} />
             <View style={styles.sheetHeader}>
-              <Text style={styles.sheetTitle}>Edit Profile &amp; Settings</Text>
+              <Text style={styles.sheetTitle}>Edit profile</Text>
               <TouchableOpacity
                 onPress={() => setSettingsVisible(false)}
                 style={styles.closeBtn}
                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                accessibilityRole="button"
-                accessibilityLabel="Close settings"
               >
                 <X size={16} color={COLORS.textSecondary} />
               </TouchableOpacity>
             </View>
 
-            <Text style={styles.fieldLabel}>Stage Name</Text>
-            <TextInput
-              value={draftName}
-              onChangeText={setDraftName}
-              placeholder="Stage Name"
-              placeholderTextColor={COLORS.textSecondary}
-              style={styles.fieldInput}
-            />
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              style={{ flexGrow: 0 }}
+              contentContainerStyle={{ gap: 11 }}
+            >
+              <Text style={styles.fieldLabel}>Stage name</Text>
+              <TextInput
+                value={draftName}
+                onChangeText={setDraftName}
+                placeholder="Stage name"
+                placeholderTextColor="#5C6478"
+                style={styles.fieldInput}
+              />
 
-            <Text style={styles.fieldLabel}>City / Region</Text>
-            <TextInput
-              value={draftCity}
-              onChangeText={setDraftCity}
-              placeholder="Mumbai, IN"
-              placeholderTextColor={COLORS.textSecondary}
-              style={styles.fieldInput}
-            />
+              <Text style={styles.fieldLabel}>City</Text>
+              <TextInput
+                value={draftCity}
+                onChangeText={setDraftCity}
+                placeholder="Mumbai, IN"
+                placeholderTextColor="#5C6478"
+                style={styles.fieldInput}
+              />
 
-            <Text style={styles.fieldLabel}>Primary Language</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-              {INDIAN_LANGUAGES.map((lang) => {
-                const active = draftLang === lang;
-                return (
-                  <TouchableOpacity
-                    key={lang}
-                    onPress={() => setDraftLang(lang)}
-                    style={[styles.langChip, active && styles.langChipActive]}
-                  >
-                    <Text style={[styles.langChipText, active && { color: '#FFFFFF' }]}>{lang}</Text>
-                  </TouchableOpacity>
-                );
-              })}
+              <Text style={styles.fieldLabel}>Language</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                {INDIAN_LANGUAGES.map((lang) => {
+                  const active = draftLang === lang;
+                  return (
+                    <TouchableOpacity
+                      key={lang}
+                      onPress={() => setDraftLang(lang)}
+                      style={[styles.langChip, active && styles.langChipActive]}
+                    >
+                      <Text style={[styles.langChipText, active && { color: '#05060A' }]}>
+                        {lang}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
             </ScrollView>
 
             <TouchableOpacity style={styles.saveBtn} onPress={saveProfile}>
-              <Text style={styles.saveBtnText}>Save Profile</Text>
+              <Text style={styles.saveBtnText}>Save changes</Text>
             </TouchableOpacity>
 
             <TouchableOpacity style={styles.logoutBtn} onPress={resetToAuth}>
               <LogOut size={15} color="#F87171" />
-              <Text style={styles.logoutText}>Log Out</Text>
+              <Text style={styles.logoutText}>Log out</Text>
             </TouchableOpacity>
           </View>
-        </View>
+          {sheetDialog ? <AppDialogCard {...sheetDialog} onClose={() => setSheetDialog(null)} /> : null}
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Transaction Ledger Modal */}
-      <Modal visible={txVisible} transparent animationType="slide" onRequestClose={() => setTxVisible(false)}>
+      <Modal
+        visible={txVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setTxVisible(false)}
+      >
         <View style={styles.backdrop}>
-          <View style={[styles.sheet, { maxHeight: '75%', paddingBottom: Math.max(insets.bottom + 16, 24) }]}>
+          <View
+            style={[
+              styles.sheet,
+              {
+                maxWidth: modalMaxWidth,
+                maxHeight: Math.min(Math.round(height * 0.78), 540),
+                paddingHorizontal: horizontalPad,
+                paddingBottom: Math.max(insets.bottom + 16, 24),
+              },
+            ]}
+          >
+            <View style={styles.handle} />
             <View style={styles.sheetHeader}>
-              <Text style={styles.sheetTitle}>Transaction History</Text>
+              <Text style={styles.sheetTitle}>History</Text>
               <TouchableOpacity
                 onPress={() => setTxVisible(false)}
                 style={styles.closeBtn}
                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                accessibilityRole="button"
-                accessibilityLabel="Close transaction history"
               >
                 <X size={16} color={COLORS.textSecondary} />
               </TouchableOpacity>
             </View>
-            <ScrollView contentContainerStyle={{ gap: 8 }}>
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
               {transactions.map((tx) => (
                 <View key={tx.id} style={styles.txRow}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.txTitle}>{tx.title}</Text>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.txTitle} numberOfLines={1}>
+                      {tx.title}
+                    </Text>
                     <Text style={styles.txTime}>{tx.time}</Text>
                   </View>
                   <Text
                     style={[
                       styles.txAmt,
-                      tx.kind === 'credit' && { color: COLORS.gold },
-                      tx.kind === 'payout' && { color: COLORS.emerald },
-                      tx.kind === 'debit' && { color: COLORS.accentMagenta },
+                      tx.kind === 'credit' && { color: '#F5D08A' },
+                      tx.kind === 'payout' && { color: '#34D399' },
+                      tx.kind === 'debit' && { color: '#FB7185' },
                     ]}
                   >
                     {tx.amount}
@@ -818,24 +937,40 @@ export default function WalletScreen() {
       </Modal>
 
       {/* Following / Live Rooms Inspector Modal */}
-      <Modal visible={!!listModal} transparent animationType="slide" onRequestClose={() => setListModal(null)}>
+      <Modal
+        visible={!!listModal}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setListModal(null)}
+      >
         <View style={styles.backdrop}>
-          <View style={[styles.sheet, { maxHeight: '75%', paddingBottom: Math.max(insets.bottom + 16, 24) }]}>
+          <View
+            style={[
+              styles.sheet,
+              {
+                maxWidth: modalMaxWidth,
+                maxHeight: Math.min(Math.round(height * 0.78), 540),
+                paddingHorizontal: horizontalPad,
+                paddingBottom: Math.max(insets.bottom + 16, 24),
+              },
+            ]}
+          >
+            <View style={styles.handle} />
             <View style={styles.sheetHeader}>
               <Text style={styles.sheetTitle}>
-                {listModal === 'following' ? `Following (${followingIds.length})` : `Active Rooms (${rooms.length})`}
+                {listModal === 'following'
+                  ? `Following (${followingIds.length})`
+                  : `Live rooms (${rooms.length})`}
               </Text>
               <TouchableOpacity
                 onPress={() => setListModal(null)}
                 style={styles.closeBtn}
                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                accessibilityRole="button"
-                accessibilityLabel="Close list"
               >
                 <X size={16} color={COLORS.textSecondary} />
               </TouchableOpacity>
             </View>
-            <ScrollView contentContainerStyle={{ gap: 8 }}>
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
               {listModal === 'following' ? (
                 followingIds.length === 0 ? (
                   <Text style={styles.emptyListText}>You aren&apos;t following anyone yet.</Text>
@@ -849,8 +984,10 @@ export default function WalletScreen() {
                           setViewedProfile({ name: person });
                         }}
                       >
-                        <UserCheck size={16} color={COLORS.emerald} />
-                        <Text style={styles.txTitle}>{person}</Text>
+                        <UserCheck size={16} color="#34D399" />
+                        <Text style={styles.txTitle} numberOfLines={1}>
+                          {person}
+                        </Text>
                       </TouchableOpacity>
                       <TouchableOpacity style={styles.unfollowBtn} onPress={() => toggleFollow(person)}>
                         <Text style={styles.unfollowText}>Unfollow</Text>
@@ -873,9 +1010,13 @@ export default function WalletScreen() {
                       });
                     }}
                   >
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.txTitle}>{rm.title}</Text>
-                      <Text style={styles.txTime}>{rm.host} • {rm.lang} • {rm.listeners} listening</Text>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={styles.txTitle} numberOfLines={1}>
+                        {rm.title}
+                      </Text>
+                      <Text style={styles.txTime} numberOfLines={1}>
+                        {rm.host} · {rm.lang} · {rm.listeners} listening
+                      </Text>
                     </View>
                     <Text style={styles.joinLink}>Join →</Text>
                   </TouchableOpacity>
@@ -887,44 +1028,77 @@ export default function WalletScreen() {
       </Modal>
 
       {/* Referral Rewards Modal */}
-      <Modal visible={referralVisible} transparent animationType="slide" onRequestClose={() => setReferralVisible(false)}>
-        <View style={styles.backdrop}>
-          <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom + 16, 24) }]}>
+      <Modal
+        visible={referralVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setReferralVisible(false)}
+      >
+        <KeyboardAvoidingView
+          style={styles.backdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <View
+            style={[
+              styles.sheet,
+              {
+                maxWidth: modalMaxWidth,
+                maxHeight: Math.min(Math.round(height * 0.78), 460),
+                paddingHorizontal: horizontalPad,
+                paddingBottom: Math.max(insets.bottom + 16, 24),
+              },
+            ]}
+          >
+            <View style={styles.handle} />
             <View style={styles.sheetHeader}>
-              <Text style={styles.sheetTitle}>Instant Referral Rewards</Text>
+              <Text style={styles.sheetTitle}>Invite &amp; earn</Text>
               <TouchableOpacity
                 onPress={() => setReferralVisible(false)}
                 style={styles.closeBtn}
                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                accessibilityRole="button"
-                accessibilityLabel="Close referral rewards"
               >
                 <X size={16} color={COLORS.textSecondary} />
               </TouchableOpacity>
             </View>
 
-            <View style={styles.txRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.txTime}>Your Invite Code (Share for +250c)</Text>
-                <Text style={[styles.txTitle, { color: COLORS.gold, fontSize: 16 }]}>{referralCode}</Text>
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              style={{ flexGrow: 0 }}
+              contentContainerStyle={{ gap: 12 }}
+            >
+              <View style={styles.txRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.txTime}>Your invite code</Text>
+                  <Text style={[styles.txTitle, { color: '#F5D08A', fontSize: 16 }]}>
+                    {referralCode}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  style={styles.unfollowBtn}
+                  onPress={() =>
+                    setSheetDialog({
+                      title: 'Code Ready',
+                      message: `Share ${referralCode} with friends to earn +250 coins each.`,
+                      tone: 'gold',
+                      confirmLabel: 'Got it',
+                    })
+                  }
+                >
+                  <Text style={styles.unfollowText}>Share</Text>
+                </TouchableOpacity>
               </View>
-              <TouchableOpacity
-                style={styles.unfollowBtn}
-                onPress={() => Alert.alert('Code Copied!', `Share ${referralCode} with friends!`)}
-              >
-                <Text style={styles.unfollowText}>Share</Text>
-              </TouchableOpacity>
-            </View>
 
-            <Text style={styles.fieldLabel}>Have a Friend&apos;s Referral Code?</Text>
-            <TextInput
-              value={friendCode}
-              onChangeText={setFriendCode}
-              placeholder="e.g. INDIGO101"
-              placeholderTextColor={COLORS.textSecondary}
-              autoCapitalize="characters"
-              style={styles.fieldInput}
-            />
+              <Text style={styles.fieldLabel}>Redeem a friend&apos;s code</Text>
+              <TextInput
+                value={friendCode}
+                onChangeText={setFriendCode}
+                placeholder="e.g. INDIGO101"
+                placeholderTextColor="#5C6478"
+                autoCapitalize="characters"
+                style={styles.fieldInput}
+              />
+            </ScrollView>
 
             <TouchableOpacity
               style={[styles.saveBtn, redeemedReferral && { opacity: 0.55 }]}
@@ -932,97 +1106,146 @@ export default function WalletScreen() {
               onPress={() => {
                 const ok = redeemReferralCode(friendCode);
                 if (!ok) {
-                  Alert.alert('Invalid Code', 'Enter at least 4 characters (1-time bonus).');
+                  setSheetDialog({
+                    title: 'Invalid Code',
+                    message: 'Enter at least 4 characters.',
+                    tone: 'danger',
+                    confirmLabel: 'OK',
+                  });
                   return;
                 }
                 setReferralVisible(false);
-                Alert.alert('Referral Credited!', '+250 Coins instantly added to your wallet!');
+                setDialog({
+                  title: 'Bonus Added',
+                  message: '+250 coins credited to your wallet.',
+                  tone: 'success',
+                  confirmLabel: 'Nice',
+                });
               }}
             >
               <Text style={styles.saveBtnText}>
-                {redeemedReferral ? 'Referral Bonus Already Claimed' : 'Claim +250 Coins'}
+                {redeemedReferral ? 'Bonus claimed' : 'Claim +250 coins'}
               </Text>
             </TouchableOpacity>
           </View>
-        </View>
+          {sheetDialog ? <AppDialogCard {...sheetDialog} onClose={() => setSheetDialog(null)} /> : null}
+        </KeyboardAvoidingView>
       </Modal>
 
-      {/* Selfie KYC & 3-Strike Appeal SLA Modal */}
-      <Modal visible={kycVisible} transparent animationType="slide" onRequestClose={() => setKycVisible(false)}>
-        <View style={styles.backdrop}>
-          <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom + 16, 24) }]}>
+      {/* Selfie KYC & Safety Appeal Modal */}
+      <Modal
+        visible={kycVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setKycVisible(false)}
+      >
+        <KeyboardAvoidingView
+          style={styles.backdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <View
+            style={[
+              styles.sheet,
+              {
+                maxWidth: modalMaxWidth,
+                maxHeight: Math.min(Math.round(height * 0.82), 520),
+                paddingHorizontal: horizontalPad,
+                paddingBottom: Math.max(insets.bottom + 16, 24),
+              },
+            ]}
+          >
+            <View style={styles.handle} />
             <View style={styles.sheetHeader}>
-              <Text style={styles.sheetTitle}>Selfie KYC &amp; Safety Appeal</Text>
+              <Text style={styles.sheetTitle}>KYC &amp; Safety</Text>
               <TouchableOpacity
                 onPress={() => setKycVisible(false)}
                 style={styles.closeBtn}
                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                accessibilityRole="button"
-                accessibilityLabel="Close safety appeal"
               >
                 <X size={16} color={COLORS.textSecondary} />
               </TouchableOpacity>
             </View>
 
-            <View style={styles.txRow}>
-              <Camera size={18} color={COLORS.emerald} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.txTitle}>
-                  Selfie Face Auth: {user?.kycStatus === 'verified' ? 'Verified ✓' : 'Pending'}
-                </Text>
-                <Text style={styles.txTime}>Required for ₹100 Instant UPI Host Payouts</Text>
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              style={{ flexGrow: 0 }}
+              contentContainerStyle={{ gap: 11 }}
+            >
+              <View style={styles.txRow}>
+                <Camera size={18} color="#34D399" />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.txTitle}>
+                    Selfie verification · {user?.kycStatus === 'verified' ? 'Verified' : 'Pending'}
+                  </Text>
+                  <Text style={styles.txTime}>Required for UPI payouts</Text>
+                </View>
+                {user?.kycStatus !== 'verified' ? (
+                  <TouchableOpacity
+                    style={styles.unfollowBtn}
+                    onPress={() => {
+                      submitSelfieKyc();
+                      setSheetDialog({
+                        title: 'Verified',
+                        message: 'Selfie verification complete.',
+                        tone: 'success',
+                        confirmLabel: 'Done',
+                      });
+                    }}
+                  >
+                    <Text style={styles.joinLink}>Verify</Text>
+                  </TouchableOpacity>
+                ) : null}
               </View>
-              {user?.kycStatus !== 'verified' ? (
-                <TouchableOpacity
-                  style={styles.unfollowBtn}
-                  onPress={() => {
-                    submitSelfieKyc();
-                    Alert.alert('Selfie KYC Verified', 'You are now approved for Instant UPI payouts!');
-                  }}
-                >
-                  <Text style={styles.joinLink}>Verify Now</Text>
-                </TouchableOpacity>
-              ) : null}
-            </View>
 
-            <View style={styles.txRow}>
-              <ShieldCheck size={18} color={COLORS.gold} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.txTitle}>3-Strike Fair Policy • {strikes}/3 Strikes</Text>
-                <Text style={styles.txTime}>
-                  Speaker-level warnings only — NO unfair device locks!
-                </Text>
+              <View style={styles.txRow}>
+                <ShieldCheck size={18} color="#F5D08A" />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.txTitle}>Account strikes · {strikes}/3</Text>
+                  <Text style={styles.txTime}>Appeal any moderation decision</Text>
+                </View>
               </View>
-            </View>
 
-            <Text style={styles.fieldLabel}>Human Appeal (24h SLA)</Text>
-            <TextInput
-              value={appealNote}
-              onChangeText={setAppealNote}
-              placeholder="Explain if a warning/mute was unfair..."
-              placeholderTextColor={COLORS.textSecondary}
-              style={styles.fieldInput}
-            />
+              <Text style={styles.fieldLabel}>Submit appeal</Text>
+              <TextInput
+                value={appealNote}
+                onChangeText={setAppealNote}
+                placeholder="Describe what happened..."
+                placeholderTextColor="#5C6478"
+                style={styles.fieldInput}
+              />
+            </ScrollView>
 
             <TouchableOpacity
               style={styles.saveBtn}
               onPress={() => {
                 if (!appealNote.trim()) {
-                  Alert.alert('Enter Details', 'Please describe your appeal reason.');
+                  setSheetDialog({
+                    title: 'Enter Details',
+                    message: 'Please describe your appeal reason.',
+                    tone: 'danger',
+                    confirmLabel: 'OK',
+                  });
                   return;
                 }
                 submitAppeal(appealNote);
                 setAppealNote('');
                 setKycVisible(false);
-                Alert.alert('Appeal Submitted', 'Human review team SLA: within 24 hours.');
+                setDialog({
+                  title: 'Appeal Submitted',
+                  message: 'We will review it within 24 hours.',
+                  tone: 'success',
+                  confirmLabel: 'Done',
+                });
               }}
             >
               <Text style={styles.saveBtnText}>
-                {appealStatus === 'submitted' ? 'Appeal In Review (24h SLA)' : 'Submit Human Appeal'}
+                {appealStatus === 'submitted' ? 'Appeal in review' : 'Submit appeal'}
               </Text>
             </TouchableOpacity>
           </View>
-        </View>
+          {sheetDialog ? <AppDialogCard {...sheetDialog} onClose={() => setSheetDialog(null)} /> : null}
+        </KeyboardAvoidingView>
       </Modal>
 
       <UserProfileModal
@@ -1030,414 +1253,368 @@ export default function WalletScreen() {
         profile={viewedProfile}
         onClose={() => setViewedProfile(null)}
       />
+      <AppDialog dialog={dialog} onClose={() => setDialog(null)} />
       <GiftAnimationOverlay />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: COLORS.bgPrimary },
-  container: { flex: 1, width: '100%', maxWidth: 760, alignSelf: 'center' },
-  heroBanner: {
-    paddingBottom: 18,
-    borderBottomLeftRadius: 28,
-    borderBottomRightRadius: 28,
-    gap: 16,
-  },
+  screen: { flex: 1, backgroundColor: '#05060A' },
+  container: { flex: 1, width: '100%', maxWidth: 680, alignSelf: 'center' },
   topHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  svipTopPill: {
+  vipTopPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: COLORS.gold,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    backgroundColor: '#F5D08A',
+    paddingHorizontal: 11,
+    paddingVertical: 5.5,
     borderRadius: RADIUS.full,
   },
-  svipTopText: { color: '#2A1700', fontSize: 10.5, fontWeight: '900', letterSpacing: 0.4 },
+  vipTopText: { color: '#05060A', fontSize: 11.5, fontWeight: '800' },
   headerBtns: { flexDirection: 'row', gap: 8 },
-  glassIconBtn: {
+  iconBtn: {
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: 'rgba(11, 15, 25, 0.35)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.22)',
+    backgroundColor: '#11131D',
     alignItems: 'center',
     justifyContent: 'center',
   },
   heroProfileRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
-  avatarWrap: { width: 82, height: 82, alignItems: 'center', justifyContent: 'center' },
-  avatarRing: { width: 78, height: 78, borderRadius: 39, padding: 3, alignItems: 'center', justifyContent: 'center' },
+  avatarWrap: { width: 72, height: 72, alignItems: 'center', justifyContent: 'center' },
+  avatarRing: { width: 72, height: 72, borderRadius: 36, padding: 2.5, alignItems: 'center', justifyContent: 'center' },
   avatarInner: {
     width: '100%',
     height: '100%',
-    borderRadius: 36,
-    backgroundColor: COLORS.bgCard,
+    borderRadius: 34,
+    backgroundColor: '#171A26',
     borderWidth: 2,
-    borderColor: COLORS.bgPrimary,
+    borderColor: '#05060A',
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
   },
   avatarImg: { width: '100%', height: '100%' },
-  avatarText: { color: COLORS.textPrimary, fontSize: 22, fontWeight: '800' },
-  vipOverlapBadge: {
-    position: 'absolute',
-    bottom: -3,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    backgroundColor: COLORS.gold,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: RADIUS.full,
-    borderWidth: 1.5,
-    borderColor: COLORS.bgPrimary,
-  },
-  vipOverlapText: { color: '#2A1700', fontSize: 10, fontWeight: '900' },
-  profileMeta: { flex: 1, gap: 6 },
+  avatarText: { color: '#F8FAFC', fontSize: 21, fontWeight: '800' },
+  profileMeta: { flex: 1, gap: 6, minWidth: 0 },
   nameEditRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  profileName: { color: '#FFFFFF', fontSize: 21, fontWeight: '800', flexShrink: 1 },
+  profileName: { color: '#F8FAFC', fontSize: 22, fontWeight: '800', letterSpacing: -0.4, flexShrink: 1 },
   editPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: 'rgba(255,255,255,0.18)',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
+    backgroundColor: '#11131D',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
     borderRadius: RADIUS.full,
   },
-  editPillText: { color: '#FFFFFF', fontSize: 10.5, fontWeight: '700' },
+  editPillText: { color: '#CBD5E1', fontSize: 11, fontWeight: '600' },
   profileSubRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   idPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: COLORS.gold,
+    backgroundColor: '#11131D',
     paddingHorizontal: 9,
-    paddingVertical: 3,
+    paddingVertical: 3.5,
     borderRadius: RADIUS.full,
   },
-  idPillText: { color: '#2A1700', fontSize: 11, fontWeight: '900' },
-  locPill: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  locationText: { color: 'rgba(255,255,255,0.86)', fontSize: 12, fontWeight: '600' },
-  heroStatsBar: {
+  idPillText: { color: '#F5D08A', fontSize: 11, fontWeight: '700' },
+  locPill: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1 },
+  locationText: { color: '#64748B', fontSize: 12, fontWeight: '500' },
+  statsBar: {
     flexDirection: 'row',
-    backgroundColor: 'rgba(11, 15, 25, 0.45)',
-    borderRadius: RADIUS.md,
+    backgroundColor: '#0D0F18',
+    borderRadius: 16,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.16)',
-    paddingVertical: 11,
+    borderColor: 'rgba(255,255,255,0.06)',
+    paddingVertical: 12,
     alignItems: 'center',
   },
   statCol: { flex: 1, alignItems: 'center' },
-  statValue: { color: '#FFFFFF', fontSize: 16.5, fontWeight: '800' },
-  statLabel: { color: 'rgba(255,255,255,0.75)', fontSize: 11, marginTop: 1, fontWeight: '600' },
-  statDivider: { width: 1, height: 26, backgroundColor: 'rgba(255,255,255,0.18)' },
+  statValue: { color: '#F8FAFC', fontSize: 16.5, fontWeight: '800' },
+  statLabel: { color: '#64748B', fontSize: 11, marginTop: 2, fontWeight: '500' },
+  statDivider: { width: 1, height: 24, backgroundColor: 'rgba(255,255,255,0.07)' },
+  tabBar: {
+    flexDirection: 'row',
+    gap: 24,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.06)',
+  },
+  tabBtn: { paddingTop: 4, alignItems: 'center' },
+  tabText: { color: '#64748B', fontSize: 14.5, fontWeight: '600' },
+  tabTextActive: { color: '#F8FAFC', fontWeight: '700' },
+  tabUnderline: {
+    marginTop: 7,
+    height: 2.5,
+    width: 22,
+    borderRadius: 2,
+    backgroundColor: '#F5D08A',
+  },
   bodyWrap: { gap: 13 },
-  medalRow: { gap: 8 },
-  medalPill: {
+  coinsCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    backgroundColor: COLORS.bgCard,
+    justifyContent: 'space-between',
+    gap: 12,
+    backgroundColor: '#11131D',
+    borderRadius: 18,
     borderWidth: 1,
-    borderColor: 'rgba(245,158,11,0.32)',
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: RADIUS.full,
+    borderColor: 'rgba(255,255,255,0.07)',
+    padding: 18,
   },
-  medalPillEmerald: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: 'rgba(16,185,129,0.12)',
-    borderWidth: 1,
-    borderColor: 'rgba(16,185,129,0.4)',
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: RADIUS.full,
-  },
-  medalText: { color: COLORS.textPrimary, fontSize: 11.5, fontWeight: '700' },
-  profileTabBar: {
-    flexDirection: 'row',
-    backgroundColor: COLORS.bgCard,
-    borderRadius: RADIUS.full,
-    padding: 4,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
-  },
-  profileTabBtn: {
-    flex: 1,
-    paddingVertical: 8,
-    borderRadius: RADIUS.full,
-    alignItems: 'center',
-  },
-  profileTabBtnActive: { backgroundColor: COLORS.accentIndigo },
-  profileTabText: { color: COLORS.textSecondary, fontSize: 12.5, fontWeight: '700' },
-  profileTabTextActive: { color: '#FFFFFF', fontWeight: '800' },
-  wardrobeWrap: { gap: 14 },
-  wardrobeSection: {
-    backgroundColor: COLORS.bgCard,
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
-    padding: 13,
-    gap: 10,
-  },
-  wardrobeHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  wardrobeTitle: { color: COLORS.textPrimary, fontSize: 14.5, fontWeight: '800' },
-  previewRideBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: COLORS.gold,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: RADIUS.full,
-  },
-  previewRideText: { color: '#2A1700', fontSize: 11, fontWeight: '900' },
-  wardrobeGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  wardrobeCard: {
-    width: '48.6%',
-    backgroundColor: COLORS.bgPrimary,
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
-    padding: 12,
-    alignItems: 'center',
-    gap: 7,
-  },
-  wardrobeCardActive: { borderColor: COLORS.gold, backgroundColor: 'rgba(245,158,11,0.12)' },
-  framePreviewRing: { width: 46, height: 46, borderRadius: 23, padding: 3, alignItems: 'center', justifyContent: 'center' },
-  framePreviewCore: { width: '100%', height: '100%', borderRadius: 20, backgroundColor: COLORS.bgCard },
-  rideIconCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: 'rgba(245,158,11,0.14)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: 'rgba(245,158,11,0.35)',
-  },
-  wardrobeItemName: { color: COLORS.textPrimary, fontSize: 12.5, fontWeight: '800' },
-  wardrobePill: {
-    backgroundColor: 'rgba(99,102,241,0.2)',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: RADIUS.full,
-  },
-  wardrobePillEquipped: { backgroundColor: COLORS.gold },
-  wardrobePillText: { color: COLORS.textPrimary, fontSize: 11, fontWeight: '800' },
-  galleryWrap: { gap: 12 },
-  addPhotoBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: COLORS.accentIndigo,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: RADIUS.full,
-  },
-  addPhotoText: { color: '#FFFFFF', fontSize: 11, fontWeight: '800' },
-  photoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  photoTile: {
-    width: '31.5%',
-    aspectRatio: 1,
-    borderRadius: RADIUS.sm,
-    overflow: 'hidden',
-    backgroundColor: COLORS.bgPrimary,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
-  },
-  photoImg: { width: '100%', height: '100%' },
-  xpGridRow: { flexDirection: 'row', gap: 10 },
-  xpCard: {
-    flex: 1,
-    gap: 7,
-    backgroundColor: COLORS.bgCard,
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
-    padding: 13,
-  },
-  xpHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  xpTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  xpLabel: { fontSize: 11.5, fontWeight: '800' },
-  xpPct: { color: COLORS.textSecondary, fontSize: 11, fontWeight: '700' },
-  track: { height: 8, borderRadius: RADIUS.full, backgroundColor: '#2C303B', overflow: 'hidden' },
-  fill: { height: '100%', borderRadius: RADIUS.full },
+  coinsLabel: { color: '#94A3B8', fontSize: 12, fontWeight: '600' },
+  coinsRow: { flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 4 },
+  coinsValue: { color: '#F8FAFC', fontSize: 25, fontWeight: '800', letterSpacing: -0.4 },
+  rechargeBtn: { paddingHorizontal: 18, paddingVertical: 11, borderRadius: RADIUS.full },
+  rechargeText: { color: '#05060A', fontSize: 13, fontWeight: '800' },
   quickActionGrid: { flexDirection: 'row', gap: 10 },
   quickActionCard: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: COLORS.bgCard,
-    borderRadius: RADIUS.md,
+    backgroundColor: '#11131D',
+    borderRadius: 16,
     borderWidth: 1,
-    borderColor: 'rgba(245, 158, 11, 0.32)',
-    padding: 12,
+    borderColor: 'rgba(255,255,255,0.06)',
+    padding: 13,
   },
-  quickActionDone: { borderColor: 'rgba(16, 185, 129, 0.4)' },
-  quickActionTitle: { color: COLORS.textPrimary, fontSize: 12.5, fontWeight: '800' },
-  quickActionSub: { color: COLORS.textSecondary, fontSize: 10.5, marginTop: 1 },
-  familyCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: COLORS.bgCard,
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
-    borderColor: 'rgba(99, 102, 241, 0.42)',
-    padding: SPACING.lg,
-  },
-  cpCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: COLORS.bgCard,
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
-    borderColor: 'rgba(236, 72, 153, 0.42)',
-    padding: SPACING.lg,
-  },
-  familyLeft: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  familyBadge: { width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  familyTitle: { color: COLORS.textPrimary, fontSize: 15, fontWeight: '800' },
-  familySub: { color: COLORS.textSecondary, fontSize: 11.5, marginTop: 2 },
-  coinsCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
-    borderColor: 'rgba(245, 158, 11, 0.45)',
-    padding: SPACING.lg,
-  },
-  coinsLabel: { color: 'rgba(248,250,252,0.78)', fontSize: 12, fontWeight: '600' },
-  coinsRow: { flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 4 },
-  coinsValue: { color: COLORS.goldSoft, fontSize: 25, fontWeight: '900' },
-  rechargeBtn: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: RADIUS.full },
-  rechargeText: { color: '#2A1700', fontSize: 12.5, fontWeight: '900' },
+  quickActionDone: { borderColor: 'rgba(52,211,153,0.35)' },
+  quickActionTitle: { color: '#F8FAFC', fontSize: 13, fontWeight: '700' },
+  quickActionSub: { color: '#64748B', fontSize: 11, marginTop: 1 },
   earningsCard: {
-    backgroundColor: COLORS.bgCard,
-    borderRadius: RADIUS.md,
+    backgroundColor: '#11131D',
+    borderRadius: 18,
     borderWidth: 1,
-    borderColor: 'rgba(16, 185, 129, 0.4)',
-    padding: SPACING.lg,
+    borderColor: 'rgba(255,255,255,0.07)',
+    padding: 18,
     gap: 12,
   },
-  earningsHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  earningsTitle: { color: COLORS.textPrimary, fontSize: 15, fontWeight: '800', flexShrink: 1 },
-  kycBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(16,185,129,0.14)', paddingHorizontal: 8, paddingVertical: 3, borderRadius: RADIUS.full },
-  kycText: { color: COLORS.emerald, fontSize: 10.5, fontWeight: '800' },
-  amountRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
-  amountValue: { color: COLORS.textPrimary, fontSize: 29, fontWeight: '900' },
-  rateNote: { color: COLORS.textSecondary, fontSize: 12 },
+  earningsHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  earningsTitle: { color: '#94A3B8', fontSize: 12.5, fontWeight: '600' },
+  rateNote: { color: '#64748B', fontSize: 11.5, fontWeight: '500' },
+  amountValue: { color: '#F8FAFC', fontSize: 28, fontWeight: '800', letterSpacing: -0.5 },
   upiInputBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    backgroundColor: COLORS.bgPrimary,
-    borderRadius: RADIUS.sm,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.12)',
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    gap: 10,
+    backgroundColor: '#171A26',
+    borderRadius: 14,
+    paddingHorizontal: 13,
+    paddingVertical: 11,
   },
-  upiPrefix: { color: COLORS.textSecondary, fontSize: 12, fontWeight: '700' },
-  upiInput: { flex: 1, color: COLORS.textPrimary, fontSize: 13, fontWeight: '600', padding: 0 },
+  upiPrefix: { color: '#64748B', fontSize: 12, fontWeight: '700' },
+  upiInput: { flex: 1, color: '#F8FAFC', fontSize: 13.5, fontWeight: '600', padding: 0 },
   withdrawBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
-    backgroundColor: COLORS.emerald,
+    gap: 7,
+    backgroundColor: '#34D399',
     paddingVertical: 13,
     borderRadius: RADIUS.full,
   },
-  withdrawText: { color: COLORS.bgPrimary, fontSize: 14, fontWeight: '800' },
+  withdrawText: { color: '#05060A', fontSize: 13.5, fontWeight: '800' },
   payoutFooter: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: 8,
+    paddingTop: 10,
     borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.1)',
+    borderTopColor: 'rgba(255,255,255,0.06)',
     gap: 8,
   },
-  payoutNote: { color: COLORS.textSecondary, fontSize: 12, flex: 1 },
-  payoutSettled: { color: COLORS.emerald, fontSize: 12, fontWeight: '800' },
-  footerActions: { flexDirection: 'row', gap: 10 },
-  vipPerksBtn: {
-    flex: 1,
+  payoutNote: { color: '#64748B', fontSize: 12, flex: 1 },
+  payoutSettled: { color: '#F5D08A', fontSize: 12, fontWeight: '700' },
+  menuCard: {
+    backgroundColor: '#11131D',
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.06)',
+    paddingHorizontal: 16,
+  },
+  menuRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: COLORS.bgCard,
-    borderWidth: 1,
-    borderColor: 'rgba(245, 158, 11, 0.38)',
-    borderRadius: RADIUS.md,
-    paddingVertical: 12,
-    paddingHorizontal: 8,
+    justifyContent: 'space-between',
+    paddingVertical: 15,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.05)',
   },
-  vipPerksText: { color: COLORS.gold, fontSize: 12, fontWeight: '800' },
-  deleteBtn: {
-    flex: 1,
+  menuLeft: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+  menuTitle: { color: '#F8FAFC', fontSize: 14, fontWeight: '600' },
+  menuRight: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  menuSub: { color: '#64748B', fontSize: 12, fontWeight: '600' },
+  wardrobeWrap: { gap: 14 },
+  wardrobeSection: {
+    backgroundColor: '#11131D',
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.06)',
+    padding: 14,
+    gap: 12,
+  },
+  wardrobeHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  wardrobeTitle: { color: '#F8FAFC', fontSize: 14.5, fontWeight: '700' },
+  previewRideBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: 'rgba(186, 26, 26, 0.1)',
-    borderWidth: 1,
-    borderColor: 'rgba(186, 26, 26, 0.4)',
-    borderRadius: RADIUS.md,
-    paddingVertical: 12,
-    paddingHorizontal: 8,
+    gap: 4,
+    backgroundColor: '#F5D08A',
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: RADIUS.full,
   },
-  deleteText: { color: '#F87171', fontSize: 12, fontWeight: '700' },
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.72)', justifyContent: 'flex-end' },
+  previewRideText: { color: '#05060A', fontSize: 11.5, fontWeight: '800' },
+  wardrobeGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  wardrobeCard: {
+    backgroundColor: '#171A26',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: 'transparent',
+    padding: 13,
+    alignItems: 'center',
+    gap: 7,
+  },
+  wardrobeCardActive: { borderColor: 'rgba(245,208,138,0.55)', backgroundColor: 'rgba(245,208,138,0.08)' },
+  framePreviewRing: { width: 44, height: 44, borderRadius: 22, padding: 3, alignItems: 'center', justifyContent: 'center' },
+  framePreviewCore: { width: '100%', height: '100%', borderRadius: 19, backgroundColor: '#11131D' },
+  rideIconCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#11131D',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  wardrobeItemName: { color: '#F8FAFC', fontSize: 12.5, fontWeight: '700' },
+  wardrobePill: {
+    backgroundColor: '#11131D',
+    paddingHorizontal: 11,
+    paddingVertical: 4,
+    borderRadius: RADIUS.full,
+  },
+  wardrobePillEquipped: { backgroundColor: '#F5D08A' },
+  wardrobePillText: { color: '#CBD5E1', fontSize: 11, fontWeight: '700' },
+  galleryWrap: { gap: 12 },
+  xpGridRow: { flexDirection: 'row', gap: 10 },
+  xpCard: {
+    flex: 1,
+    gap: 7,
+    backgroundColor: '#11131D',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.06)',
+    padding: 13,
+  },
+  xpHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  xpTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  xpLabel: { fontSize: 12, fontWeight: '700' },
+  xpPct: { color: '#64748B', fontSize: 11, fontWeight: '600' },
+  track: { height: 7, borderRadius: RADIUS.full, backgroundColor: '#1D2130', overflow: 'hidden' },
+  fill: { height: '100%', borderRadius: RADIUS.full },
+  familyCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    backgroundColor: '#11131D',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.06)',
+    padding: 14,
+  },
+  familyLeft: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, minWidth: 0 },
+  familyBadge: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: '#171A26',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  familyTitle: { color: '#F8FAFC', fontSize: 14.5, fontWeight: '700' },
+  familySub: { color: '#64748B', fontSize: 11.5, marginTop: 2 },
+  addPhotoBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#F5D08A',
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: RADIUS.full,
+  },
+  addPhotoText: { color: '#05060A', fontSize: 11.5, fontWeight: '800' },
+  photoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
+  photoTile: {
+    borderRadius: 12,
+    overflow: 'hidden',
+    backgroundColor: '#171A26',
+  },
+  photoImg: { width: '100%', height: '100%' },
+  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.8)', justifyContent: 'flex-end' },
+  handle: {
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    alignSelf: 'center',
+  },
   sheet: {
     width: '100%',
-    maxWidth: 520,
     alignSelf: 'center',
-    backgroundColor: COLORS.bgCard,
-    borderTopLeftRadius: RADIUS.lg,
-    borderTopRightRadius: RADIUS.lg,
-    padding: SPACING.lg,
+    backgroundColor: '#11131D',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderTopWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+    paddingTop: 10,
     gap: 12,
   },
   sheetHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  sheetTitle: { color: COLORS.textPrimary, fontSize: 17, fontWeight: '800' },
-  closeBtn: { width: 30, height: 30, borderRadius: 15, backgroundColor: COLORS.bgPrimary, alignItems: 'center', justifyContent: 'center' },
-  fieldLabel: { color: COLORS.textSecondary, fontSize: 12, fontWeight: '700' },
+  sheetTitle: { color: '#F8FAFC', fontSize: 17, fontWeight: '700' },
+  closeBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#171A26',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fieldLabel: { color: '#94A3B8', fontSize: 12, fontWeight: '600' },
   fieldInput: {
-    backgroundColor: COLORS.bgPrimary,
-    color: COLORS.textPrimary,
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    backgroundColor: '#171A26',
+    color: '#F8FAFC',
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
     fontSize: 14,
   },
-  langChip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: RADIUS.full, backgroundColor: COLORS.bgPrimary, borderWidth: 1, borderColor: COLORS.borderSubtle },
-  langChipActive: { backgroundColor: COLORS.accentIndigo, borderColor: COLORS.accentIndigoGlow },
-  langChipText: { color: COLORS.textSecondary, fontSize: 12, fontWeight: '700' },
-  saveBtn: { backgroundColor: COLORS.accentIndigo, paddingVertical: 13, borderRadius: RADIUS.full, alignItems: 'center', marginTop: 4 },
-  saveBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
+  langChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: RADIUS.full,
+    backgroundColor: '#171A26',
+  },
+  langChipActive: { backgroundColor: '#F5D08A' },
+  langChipText: { color: '#94A3B8', fontSize: 12, fontWeight: '600' },
+  saveBtn: {
+    backgroundColor: '#F5D08A',
+    paddingVertical: 13,
+    borderRadius: RADIUS.full,
+    alignItems: 'center',
+    marginTop: 2,
+  },
+  saveBtnText: { color: '#05060A', fontSize: 14, fontWeight: '800' },
   logoutBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    borderWidth: 1,
-    borderColor: 'rgba(186,26,26,0.45)',
-    backgroundColor: 'rgba(186,26,26,0.1)',
+    backgroundColor: 'rgba(248,113,113,0.1)',
     paddingVertical: 12,
     borderRadius: RADIUS.full,
   },
@@ -1446,17 +1623,22 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: COLORS.bgPrimary,
-    padding: 12,
-    borderRadius: RADIUS.md,
+    backgroundColor: '#171A26',
+    padding: 13,
+    borderRadius: 14,
     gap: 10,
   },
-  txTitle: { color: COLORS.textPrimary, fontSize: 13.5, fontWeight: '700' },
-  txTime: { color: COLORS.textSecondary, fontSize: 11, marginTop: 2 },
+  txTitle: { color: '#F8FAFC', fontSize: 13.5, fontWeight: '700' },
+  txTime: { color: '#64748B', fontSize: 11.5, marginTop: 2 },
   txAmt: { fontSize: 13, fontWeight: '800' },
-  emptyListText: { color: COLORS.textSecondary, fontSize: 13, textAlign: 'center', paddingVertical: 20 },
-  personRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 },
-  unfollowBtn: { borderWidth: 1, borderColor: COLORS.borderSubtle, paddingHorizontal: 10, paddingVertical: 5, borderRadius: RADIUS.full },
-  unfollowText: { color: COLORS.textSecondary, fontSize: 11.5, fontWeight: '700' },
-  joinLink: { color: COLORS.emerald, fontSize: 12.5, fontWeight: '800' },
+  emptyListText: { color: '#64748B', fontSize: 13, textAlign: 'center', paddingVertical: 20 },
+  personRow: { flexDirection: 'row', alignItems: 'center', gap: 9, flex: 1, minWidth: 0 },
+  unfollowBtn: {
+    backgroundColor: '#11131D',
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: RADIUS.full,
+  },
+  unfollowText: { color: '#CBD5E1', fontSize: 11.5, fontWeight: '600' },
+  joinLink: { color: '#F5D08A', fontSize: 12.5, fontWeight: '700' },
 });
