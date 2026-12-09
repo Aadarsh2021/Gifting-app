@@ -44,6 +44,7 @@ function GoLiveLauncher() {
     category,
     language,
     seatCount,
+    isFamilyOnly,
   }: GoLivePayload) => {
     const hostName = user?.name || 'You';
     addRoom({
@@ -53,6 +54,7 @@ function GoLiveLauncher() {
       host: hostName,
       listeners: 1,
       category,
+      isFamilyOnly,
       coverImage: 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&w=600&q=75',
       hostAvatar: 'https://i.pravatar.cc/120?u=indigo-you',
       speakerAvatars: ['https://i.pravatar.cc/100?u=indigo-you'],

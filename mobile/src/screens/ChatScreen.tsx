@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -113,8 +113,15 @@ export default function ChatScreen() {
   const [callSeconds, setCallSeconds] = useState(0);
   const [callMuted, setCallMuted] = useState(false);
   const [callSpeaker, setCallSpeaker] = useState(true);
+  const replyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const horizontalPad = width >= 600 ? 24 : width < 360 ? 12 : 16;
+
+  useEffect(() => {
+    return () => {
+      if (replyTimerRef.current) clearTimeout(replyTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!callTarget) return;
@@ -194,7 +201,9 @@ export default function ChatScreen() {
     );
     if (!overrideText) setDraft('');
 
-    setTimeout(() => {
+    if (replyTimerRef.current) clearTimeout(replyTimerRef.current);
+    replyTimerRef.current = setTimeout(() => {
+      replyTimerRef.current = null;
       const replies = [
         'Sounds good! Jumping on the mic now.',
         'Awesome, send me the room invite!',
@@ -236,7 +245,13 @@ export default function ChatScreen() {
               <View style={styles.greenDot} />
               <Text style={styles.onlineChipText}>Online</Text>
             </View>
-            <TouchableOpacity style={styles.newChatBtn} onPress={() => setNewChatOpen(true)}>
+            <TouchableOpacity
+              style={styles.newChatBtn}
+              onPress={() => setNewChatOpen(true)}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              accessibilityRole="button"
+              accessibilityLabel="Start new chat"
+            >
               <Plus size={16} color="#FFFFFF" />
             </TouchableOpacity>
           </View>
@@ -252,7 +267,12 @@ export default function ChatScreen() {
             style={styles.searchInput}
           />
           {query ? (
-            <TouchableOpacity onPress={() => setQuery('')}>
+            <TouchableOpacity
+              onPress={() => setQuery('')}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              accessibilityRole="button"
+              accessibilityLabel="Clear search"
+            >
               <X size={14} color={COLORS.textSecondary} />
             </TouchableOpacity>
           ) : null}
@@ -346,7 +366,13 @@ export default function ChatScreen() {
                       <Radio size={14} color={COLORS.bgPrimary} />
                       <Text style={styles.voipText}>Call</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity onPress={() => setActiveId(null)} style={styles.closeBtn}>
+                    <TouchableOpacity
+                      onPress={() => setActiveId(null)}
+                      style={styles.closeBtn}
+                      hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                      accessibilityRole="button"
+                      accessibilityLabel="Close chat"
+                    >
                       <X size={16} color={COLORS.textSecondary} />
                     </TouchableOpacity>
                   </View>
@@ -381,7 +407,13 @@ export default function ChatScreen() {
                     onSubmitEditing={() => sendDm()}
                     style={styles.dmInput}
                   />
-                  <TouchableOpacity style={styles.sendBtn} onPress={() => sendDm()}>
+                  <TouchableOpacity
+                    style={styles.sendBtn}
+                    onPress={() => sendDm()}
+                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Send message"
+                  >
                     <Send size={15} color="#FFFFFF" />
                   </TouchableOpacity>
                 </View>
@@ -397,7 +429,13 @@ export default function ChatScreen() {
           <View style={[styles.newChatSheet, { paddingBottom: Math.max(insets.bottom + 16, 22) }]}>
             <View style={styles.dmHeader}>
               <Text style={styles.dmName}>Start New Chat</Text>
-              <TouchableOpacity onPress={() => setNewChatOpen(false)} style={styles.closeBtn}>
+              <TouchableOpacity
+                onPress={() => setNewChatOpen(false)}
+                style={styles.closeBtn}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                accessibilityRole="button"
+                accessibilityLabel="Close new chat"
+              >
                 <X size={16} color={COLORS.textSecondary} />
               </TouchableOpacity>
             </View>

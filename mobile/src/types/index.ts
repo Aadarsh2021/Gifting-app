@@ -15,6 +15,7 @@ export interface Room {
   host: string;
   listeners: number;
   category: 'Party' | 'PK' | 'Game';
+  isFamilyOnly?: boolean;
   coverImage?: string;
   hostAvatar?: string;
   speakerAvatars?: string[];
@@ -59,14 +60,26 @@ export interface SeatInfo {
   locked: boolean;
   muted: boolean;
   speaking: boolean;
+  coinsEarned?: number;
+}
+
+export type PKMode = 'voice' | 'video' | 'fourway';
+
+export interface FourWaySquad {
+  id: string;
+  name: string;
+  avatar: string;
+  score: number;
 }
 
 export interface PKBattleState {
   status: 'idle' | 'running' | 'finished';
-  mode: 'voice' | 'video';
+  mode: PKMode;
   opponentName: string;
   redScore: number;
   blueScore: number;
+  fourWaySquads: FourWaySquad[];
+  fourWayTargetIdx: number;
   secondsLeft: number;
   is2xBuff: boolean;
   winner: 'red' | 'blue' | 'draw' | null;

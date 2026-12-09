@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Modal, View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from './LinearGradient';
-import { Radio, Swords, Gamepad2, Mic, X } from 'lucide-react-native';
+import { Radio, Swords, Gamepad2, Mic, Shield, X } from 'lucide-react-native';
 import { COLORS, RADIUS, SPACING } from '../theme/tokens';
 import { INDIAN_LANGUAGES } from '../data/catalog';
 import { AppLanguage } from '../types';
@@ -13,6 +13,7 @@ export interface GoLivePayload {
   category: 'Party' | 'PK' | 'Game';
   language: AppLanguage;
   seatCount: number;
+  isFamilyOnly?: boolean;
 }
 
 interface Props {
@@ -23,11 +24,11 @@ interface Props {
 
 const CATEGORIES = [
   { key: 'Party', label: 'Voice Party', icon: Radio },
-  { key: 'PK', label: '1v1 PK Arena', icon: Swords },
-  { key: 'Game', label: 'Game Squad', icon: Gamepad2 },
+  { key: 'PK', label: '1v1 / 4-Way PK', icon: Swords },
+  { key: 'Game', label: 'Ludo & Greedy', icon: Gamepad2 },
 ] as const;
 
-const SEAT_COUNTS = [8, 12, 15];
+const SEAT_COUNTS = [8, 12, 15, 30];
 
 export default function GoLiveModal({ visible, onClose, onCreate }: Props) {
   const insets = useSafeAreaInsets();
@@ -35,6 +36,7 @@ export default function GoLiveModal({ visible, onClose, onCreate }: Props) {
   const [category, setCategory] = useState<'Party' | 'PK' | 'Game'>('Party');
   const [language, setLanguage] = useState<AppLanguage>('Hindi');
   const [seatCount, setSeatCount] = useState<number>(12);
+  const [isFamilyOnly, setIsFamilyOnly] = useState(false);
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
@@ -43,7 +45,13 @@ export default function GoLiveModal({ visible, onClose, onCreate }: Props) {
           <View style={styles.handle} />
           <View style={styles.headerRow}>
             <Text style={styles.title}>Create Live Room</Text>
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
+            <TouchableOpacity
+              onPress={onClose}
+              style={styles.closeBtn}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              accessibilityRole="button"
+              accessibilityLabel="Close create room modal"
+            >
               <X size={16} color={COLORS.textSecondary} />
             </TouchableOpacity>
           </View>
@@ -109,6 +117,16 @@ export default function GoLiveModal({ visible, onClose, onCreate }: Props) {
                   );
                 })}
               </View>
+
+              <TouchableOpacity
+                onPress={() => setIsFamilyOnly((f) => !f)}
+                style={[styles.familyToggle, isFamilyOnly && styles.familyToggleActive]}
+              >
+                <Shield size={14} color={isFamilyOnly ? COLORS.gold : COLORS.textSecondary} />
+                <Text style={[styles.familyToggleText, isFamilyOnly && { color: COLORS.gold }]}>
+                  Family-Only Voice Room {isFamilyOnly ? '• ON' : '• OFF'}
+                </Text>
+              </TouchableOpacity>
             </View>
           </ScrollView>
 
@@ -122,6 +140,7 @@ export default function GoLiveModal({ visible, onClose, onCreate }: Props) {
                 category,
                 language,
                 seatCount,
+                isFamilyOnly,
               });
               onClose();
             }}
@@ -209,8 +228,22 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.12)',
   },
   seatActive: { backgroundColor: COLORS.gold, borderColor: COLORS.gold },
-  seatText: { color: COLORS.textSecondary, fontSize: 12, fontWeight: '700' },
+  seatText: { color: COLORS.textSecondary, fontSize: 11.5, fontWeight: '700' },
   seatTextActive: { color: COLORS.bgPrimary, fontWeight: '800' },
+  familyToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 10,
+    borderRadius: RADIUS.md,
+    backgroundColor: COLORS.bgPrimary,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
+    marginTop: 2,
+  },
+  familyToggleActive: { borderColor: COLORS.gold, backgroundColor: 'rgba(245,158,11,0.12)' },
+  familyToggleText: { color: COLORS.textSecondary, fontSize: 12, fontWeight: '700' },
   createBtn: { paddingVertical: 14, borderRadius: RADIUS.full, alignItems: 'center' },
   createText: { color: '#FFFFFF', fontWeight: '800', fontSize: 15 },
 });

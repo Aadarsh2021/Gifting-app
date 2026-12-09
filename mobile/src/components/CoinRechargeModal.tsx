@@ -42,7 +42,13 @@ export default function CoinRechargeModal({ visible, onClose }: Props) {
               <Zap size={17} color={COLORS.emerald} />
               <Text style={styles.title}>UPI Top-Up (+Bonus Coins)</Text>
             </View>
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
+            <TouchableOpacity
+              onPress={onClose}
+              style={styles.closeBtn}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              accessibilityRole="button"
+              accessibilityLabel="Close recharge modal"
+            >
               <X size={16} color={COLORS.textSecondary} />
             </TouchableOpacity>
           </View>
@@ -118,7 +124,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   bonusPill: { position: 'absolute', top: 6, right: 6, backgroundColor: COLORS.emerald, paddingHorizontal: 6, paddingVertical: 2, borderRadius: RADIUS.full },
-  bonusText: { color: COLORS.bgPrimary, fontSize: 9, fontWeight: '800' },
+  bonusText: { color: COLORS.bgPrimary, fontSize: 10, fontWeight: '800' },
   packCoins: { color: COLORS.gold, fontSize: 18, fontWeight: '800' },
   pricePill: { backgroundColor: COLORS.accentIndigo, paddingHorizontal: 14, paddingVertical: 5, borderRadius: RADIUS.full, marginTop: 2 },
   packPrice: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },

@@ -28,6 +28,8 @@ import {
   Swords,
   Gamepad2,
   Radio,
+  Flame,
+  Sparkles,
 } from 'lucide-react-native';
 import { COLORS, RADIUS, SPACING } from '../theme/tokens';
 import { useAppStore } from '../store/useAppStore';
@@ -35,7 +37,36 @@ import { INDIAN_LANGUAGES } from '../data/catalog';
 import { Room } from '../types';
 import { RootStackParamList } from '../navigation/RootNavigator';
 
-const FILTER_PILLS = ['All', 'Party', 'PK', 'Game', ...INDIAN_LANGUAGES];
+const FILTER_PILLS = ['All', 'Party', 'PK', 'Game', 'Family', ...INDIAN_LANGUAGES];
+const DISCOVERY_TABS = ['Hot', 'Nearby', 'New', 'Following'] as const;
+type DiscoveryTab = (typeof DISCOVERY_TABS)[number];
+
+const EVENT_BANNERS = [
+  {
+    id: 'ev-pk',
+    tag: 'TOURNAMENT',
+    title: 'Weekly PK Championship • ₹50k Pool',
+    sub: 'Join 1v1 or 4-Way Battles & climb Family Leaderboard',
+    grad: ['#6D28D9', '#DB2777'] as readonly [string, string],
+    action: 'leaderboard' as const,
+  },
+  {
+    id: 'ev-vip',
+    tag: 'NOBILITY',
+    title: 'SVIP 7 Emperor • 30-Day Entry Rides',
+    sub: 'Unlock Golden Jet & Royal Frames in your Wardrobe',
+    grad: ['#B45309', '#9D174D'] as readonly [string, string],
+    action: 'me' as const,
+  },
+  {
+    id: 'ev-lucky',
+    tag: 'JACKPOT',
+    title: 'Lucky Diya 50x • 75% Fair Host Split',
+    sub: 'Send Lucky Gifts in live rooms to trigger 50x coin bursts',
+    grad: ['#065F46', '#1D4ED8'] as readonly [string, string],
+    action: 'pkRoom' as const,
+  },
+];
 
 const COVER_GRADIENTS: readonly [string, string][] = [
   ['#312E81', '#831843'],
@@ -63,11 +94,36 @@ const QUICK_MATCH_AVATARS = [
 ];
 
 function MiniEqualizer({ color }: { color: string }) {
+  const b1 = useRef(new Animated.Value(0.45)).current;
+  const b2 = useRef(new Animated.Value(1)).current;
+  const b3 = useRef(new Animated.Value(0.6)).current;
+
+  useEffect(() => {
+    const makeLoop = (val: Animated.Value, d: number, low: number) =>
+      Animated.loop(
+        Animated.sequence([
+          Animated.timing(val, { toValue: 1, duration: d, useNativeDriver: true }),
+          Animated.timing(val, { toValue: low, duration: d, useNativeDriver: true }),
+        ]),
+      );
+    const l1 = makeLoop(b1, 340, 0.35);
+    const l2 = makeLoop(b2, 420, 0.4);
+    const l3 = makeLoop(b3, 300, 0.3);
+    l1.start();
+    l2.start();
+    l3.start();
+    return () => {
+      l1.stop();
+      l2.stop();
+      l3.stop();
+    };
+  }, [b1, b2, b3]);
+
   return (
     <View style={styles.eqWrap}>
-      <View style={[styles.eqBar, { height: 6, backgroundColor: color }]} />
-      <View style={[styles.eqBar, { height: 10, backgroundColor: color }]} />
-      <View style={[styles.eqBar, { height: 7, backgroundColor: color }]} />
+      <Animated.View style={[styles.eqBar, { height: 10, backgroundColor: color, transform: [{ scaleY: b1 }] }]} />
+      <Animated.View style={[styles.eqBar, { height: 10, backgroundColor: color, transform: [{ scaleY: b2 }] }]} />
+      <Animated.View style={[styles.eqBar, { height: 10, backgroundColor: color, transform: [{ scaleY: b3 }] }]} />
     </View>
   );
 }
@@ -212,14 +268,16 @@ function RoomCard({
 
 export default function ExploreScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { user, rooms, activeLanguage, setActiveLanguage } = useAppStore();
+  const { user, rooms, activeLanguage, setActiveLanguage, followingIds, familyName, setFamilyName } = useAppStore();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
 
+  const [discoveryTab, setDiscoveryTab] = useState<DiscoveryTab>('Hot');
+  const [eventIdx, setEventIdx] = useState(0);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [leaderboardVisible, setLeaderboardVisible] = useState(false);
-  const [joinedFamily, setJoinedFamily] = useState('Royal Royals (You)');
+  const [newFamilyInput, setNewFamilyInput] = useState('');
 
   const pulse = useRef(new Animated.Value(0.5)).current;
 
@@ -242,12 +300,14 @@ export default function ExploreScreen() {
   const coverHeight = isTablet ? 124 : isCompact ? 96 : 108;
   const topPad = Math.max(insets.top + 8, 16);
   const bottomPad = Math.max(insets.bottom + 20, 24);
+  const carouselCardWidth = Math.min(width, 1040) - horizontalPad * 2;
 
   const filtered: Room[] = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return rooms.filter((room) => {
+    const base = rooms.filter((room) => {
       const matchesFilter =
         activeLanguage === 'All' ||
+        (activeLanguage === 'Family' ? Boolean(room.isFamilyOnly) : false) ||
         room.category === activeLanguage ||
         room.lang === activeLanguage;
       const matchesSearch =
@@ -258,7 +318,22 @@ export default function ExploreScreen() {
         room.id.toLowerCase().includes(q);
       return matchesFilter && matchesSearch;
     });
-  }, [rooms, activeLanguage, searchQuery]);
+
+    if (discoveryTab === 'Hot') {
+      return [...base].sort((a, b) => b.listeners - a.listeners);
+    }
+    if (discoveryTab === 'Nearby') {
+      const nearbyLangs = new Set(['Hindi', 'Marathi', 'Punjabi', 'Gujarati']);
+      return base.filter((r) => nearbyLangs.has(r.lang));
+    }
+    if (discoveryTab === 'New') {
+      return [...base].reverse();
+    }
+    if (discoveryTab === 'Following') {
+      return base.filter((r) => followingIds.includes(r.host));
+    }
+    return base;
+  }, [rooms, activeLanguage, searchQuery, discoveryTab, followingIds]);
 
   const quickMatch = () => {
     const pool = filtered.length > 0 ? filtered : rooms;
@@ -270,6 +345,26 @@ export default function ExploreScreen() {
       hostName: target.host,
       category: target.category,
     });
+  };
+
+  const handleBannerPress = (action: (typeof EVENT_BANNERS)[number]['action']) => {
+    if (action === 'leaderboard') {
+      setLeaderboardVisible(true);
+      return;
+    }
+    if (action === 'me') {
+      (navigation as unknown as { navigate: (tab: string) => void }).navigate('Me');
+      return;
+    }
+    const pkRoom = rooms.find((r) => r.category === 'PK') ?? rooms[0];
+    if (pkRoom) {
+      navigation.navigate('VoiceRoom', {
+        roomId: pkRoom.id,
+        title: pkRoom.title,
+        hostName: pkRoom.host,
+        category: pkRoom.category,
+      });
+    }
   };
 
   const renderCategoryBadge = (category: Room['category']) => {
@@ -346,18 +441,78 @@ export default function ExploreScreen() {
         </LinearGradient>
       </TouchableOpacity>
 
-      {/* Section Title + Family Leaderboard */}
+      {/* Sliding Event / Tournament Carousel */}
+      <View style={styles.carouselWrap}>
+        <ScrollView
+          horizontal
+          pagingEnabled
+          showsHorizontalScrollIndicator={false}
+          onMomentumScrollEnd={(e) => {
+            const idx = Math.round(e.nativeEvent.contentOffset.x / Math.max(1, carouselCardWidth));
+            setEventIdx(Math.min(EVENT_BANNERS.length - 1, Math.max(0, idx)));
+          }}
+        >
+          {EVENT_BANNERS.map((ev) => (
+            <TouchableOpacity
+              key={ev.id}
+              activeOpacity={0.9}
+              onPress={() => handleBannerPress(ev.action)}
+              style={{ width: carouselCardWidth }}
+            >
+              <LinearGradient
+                colors={ev.grad}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 0 }}
+                style={styles.eventBanner}
+              >
+                <View style={styles.eventTextCol}>
+                  <View style={styles.eventTagPill}>
+                    <Sparkles size={10} color="#2A1700" />
+                    <Text style={styles.eventTagText}>{ev.tag}</Text>
+                  </View>
+                  <Text style={styles.eventTitle} numberOfLines={1}>{ev.title}</Text>
+                  <Text style={styles.eventSub} numberOfLines={1}>{ev.sub}</Text>
+                </View>
+                <Trophy size={24} color={COLORS.gold} />
+              </LinearGradient>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+        <View style={styles.dotsRow}>
+          {EVENT_BANNERS.map((ev, i) => (
+            <View
+              key={ev.id}
+              style={[styles.dot, i === eventIdx && styles.dotActive]}
+            />
+          ))}
+        </View>
+      </View>
+
+      {/* Discovery Sub-Tabs + Family Leaderboard */}
       <View style={styles.sectionRow}>
-        <Text style={styles.sectionTitle} numberOfLines={1}>
-          Active Party Rooms ({filtered.length})
-        </Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.subTabRow}>
+          {DISCOVERY_TABS.map((tab) => {
+            const active = discoveryTab === tab;
+            return (
+              <TouchableOpacity
+                key={tab}
+                onPress={() => setDiscoveryTab(tab)}
+                style={[styles.subTabBtn, active && styles.subTabBtnActive]}
+              >
+                {tab === 'Hot' ? <Flame size={11} color={active ? '#FFFFFF' : COLORS.gold} /> : null}
+                <Text style={[styles.subTabText, active && styles.subTabTextActive]}>{tab}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+
         <TouchableOpacity
           style={styles.familyBtn}
           activeOpacity={0.85}
           onPress={() => setLeaderboardVisible(true)}
         >
           <Trophy size={12} color={COLORS.gold} />
-          <Text style={styles.familyText}>Leaderboard</Text>
+          <Text style={styles.familyText}>Top</Text>
         </TouchableOpacity>
       </View>
     </View>
@@ -394,7 +549,9 @@ export default function ExploreScreen() {
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
+              accessibilityRole="button"
               accessibilityLabel="Toggle room search"
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
               style={[styles.searchBtn, searchOpen && styles.searchBtnActive]}
               onPress={() => {
                 setSearchOpen((prev) => !prev);
@@ -420,10 +577,16 @@ export default function ExploreScreen() {
               placeholder="Search room title, host, or language..."
               placeholderTextColor={COLORS.textSecondary}
               autoFocus
+              returnKeyType="search"
               style={styles.searchInput}
             />
             {searchQuery ? (
-              <TouchableOpacity onPress={() => setSearchQuery('')}>
+              <TouchableOpacity
+                onPress={() => setSearchQuery('')}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                accessibilityRole="button"
+                accessibilityLabel="Clear search"
+              >
                 <X size={14} color={COLORS.textSecondary} />
               </TouchableOpacity>
             ) : null}
@@ -470,15 +633,16 @@ export default function ExploreScreen() {
               <View style={styles.emptyBox}>
                 <Search size={28} color={COLORS.textSecondary} />
                 <Text style={styles.emptyTitle}>No matching rooms found</Text>
-                <Text style={styles.emptySub}>Try another language or clear your search filter.</Text>
+                <Text style={styles.emptySub}>Try another tab, language, or clear your search filter.</Text>
                 <TouchableOpacity
                   style={styles.resetBtn}
                   onPress={() => {
                     setActiveLanguage('All');
+                    setDiscoveryTab('Hot');
                     setSearchQuery('');
                   }}
                 >
-                  <Text style={styles.resetText}>Show All Rooms</Text>
+                  <Text style={styles.resetText}>Show Hot Rooms</Text>
                 </TouchableOpacity>
               </View>
             </ScrollView>
@@ -542,9 +706,32 @@ export default function ExploreScreen() {
               </View>
             </View>
 
+            <View style={styles.createFamRow}>
+              <TextInput
+                value={newFamilyInput}
+                onChangeText={setNewFamilyInput}
+                placeholder="Create new family name..."
+                placeholderTextColor={COLORS.textSecondary}
+                style={styles.createFamInput}
+                maxLength={24}
+              />
+              <TouchableOpacity
+                style={styles.createFamBtn}
+                onPress={() => {
+                  const clean = newFamilyInput.trim();
+                  if (clean.length < 3) return;
+                  setFamilyName(clean);
+                  setNewFamilyInput('');
+                }}
+              >
+                <Text style={styles.createFamBtnText}>Create</Text>
+              </TouchableOpacity>
+            </View>
+
             <ScrollView showsVerticalScrollIndicator={false} style={styles.modalScroll}>
               <View style={styles.modalList}>
                 {FAMILY_LEADERBOARD.map((fam) => {
+                  const cleanName = fam.name.replace(' (You)', '');
                   const rankColor =
                     fam.rank === 1
                       ? COLORS.gold
@@ -553,12 +740,12 @@ export default function ExploreScreen() {
                         : fam.rank === 3
                           ? '#FB923C'
                           : COLORS.textSecondary;
-                  const isJoined = joinedFamily === fam.name;
+                  const isJoined = familyName === cleanName;
                   return (
                     <TouchableOpacity
                       key={fam.rank}
                       activeOpacity={0.85}
-                      onPress={() => setJoinedFamily(fam.name)}
+                      onPress={() => setFamilyName(cleanName)}
                       style={[styles.famRow, isJoined && styles.famRowYou]}
                     >
                       <Text style={[styles.famRank, { color: rankColor }]}>#{fam.rank}</Text>
@@ -589,7 +776,7 @@ export default function ExploreScreen() {
               style={styles.closeModalBtn}
               onPress={() => setLeaderboardVisible(false)}
             >
-              <Text style={styles.closeModalText}>Close</Text>
+              <Text style={styles.closeModalText}>Active Family: {familyName}</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -672,7 +859,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: 16,
     borderRadius: RADIUS.md,
-    marginBottom: 14,
+    marginBottom: 10,
     gap: 12,
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.14)',
@@ -711,6 +898,36 @@ const styles = StyleSheet.create({
   },
   matchPillCompact: { paddingHorizontal: 11, paddingVertical: 8 },
   matchText: { color: COLORS.textPrimary, fontSize: 12.5, fontWeight: '800' },
+  carouselWrap: { marginBottom: 10, gap: 6 },
+  eventBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+  },
+  eventTextCol: { flex: 1, gap: 2 },
+  eventTagPill: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: COLORS.gold,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: RADIUS.full,
+    marginBottom: 2,
+  },
+  eventTagText: { color: '#2A1700', fontSize: 9.5, fontWeight: '900', letterSpacing: 0.4 },
+  eventTitle: { color: '#FFFFFF', fontSize: 13.5, fontWeight: '800' },
+  eventSub: { color: 'rgba(255,255,255,0.84)', fontSize: 11, fontWeight: '600' },
+  dotsRow: { flexDirection: 'row', justifyContent: 'center', gap: 5 },
+  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.22)' },
+  dotActive: { width: 16, backgroundColor: COLORS.gold },
   sectionRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -718,7 +935,24 @@ const styles = StyleSheet.create({
     marginBottom: 8,
     gap: 8,
   },
-  sectionTitle: { color: COLORS.textPrimary, fontSize: 15.5, fontWeight: '800', flexShrink: 1 },
+  subTabRow: { gap: 6, alignItems: 'center' },
+  subTabBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: RADIUS.full,
+    backgroundColor: COLORS.bgCard,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+  },
+  subTabBtnActive: {
+    backgroundColor: COLORS.accentMagentaDeep,
+    borderColor: COLORS.accentMagenta,
+  },
+  subTabText: { color: COLORS.textSecondary, fontSize: 12, fontWeight: '700' },
+  subTabTextActive: { color: '#FFFFFF', fontWeight: '800' },
   familyBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -784,7 +1018,7 @@ const styles = StyleSheet.create({
   },
   pkTagPill: { backgroundColor: COLORS.accentMagentaDeep },
   gameTagPill: { backgroundColor: COLORS.emerald },
-  tagText: { color: COLORS.textPrimary, fontSize: 9.5, fontWeight: '800' },
+  tagText: { color: COLORS.textPrimary, fontSize: 10, fontWeight: '800' },
   coverBottomRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -819,7 +1053,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.14)',
   },
-  langChipText: { color: COLORS.textPrimary, fontSize: 9.5, fontWeight: '700' },
+  langChipText: { color: COLORS.textPrimary, fontSize: 10, fontWeight: '700' },
   cardFooter: { padding: 10, gap: 8 },
   roomTitle: { color: COLORS.textPrimary, fontSize: 13.5, fontWeight: '700' },
   footerBottom: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 6 },
@@ -906,6 +1140,25 @@ const styles = StyleSheet.create({
   },
   famJoinedPill: { backgroundColor: COLORS.emerald, borderColor: COLORS.emerald },
   famJoinText: { color: COLORS.textPrimary, fontSize: 11, fontWeight: '800' },
+  createFamRow: { flexDirection: 'row', gap: 8, marginBottom: 4 },
+  createFamInput: {
+    flex: 1,
+    backgroundColor: COLORS.bgPrimary,
+    color: COLORS.textPrimary,
+    borderRadius: RADIUS.full,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    fontSize: 12.5,
+  },
+  createFamBtn: {
+    backgroundColor: COLORS.gold,
+    borderRadius: RADIUS.full,
+    paddingHorizontal: 14,
+    justifyContent: 'center',
+  },
+  createFamBtnText: { color: '#2A1700', fontSize: 12, fontWeight: '800' },
   closeModalBtn: {
     backgroundColor: COLORS.accentIndigo,
     borderRadius: RADIUS.full,

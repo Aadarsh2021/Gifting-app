@@ -81,6 +81,8 @@ export default function GiftTrayModal({ visible, roomId, targetRecipient, onClos
       receiverId: allSeats ? 'all-seats' : recipientName,
       roomId,
       giftId: selectedGift.id,
+      combo,
+      allSeats,
       giftName: `${selectedGift.name} x${combo}`,
       coins: totalCost,
       luckyBonus,
@@ -127,7 +129,13 @@ export default function GiftTrayModal({ visible, roomId, targetRecipient, onClos
                 </Text>
               </TouchableOpacity>
             </View>
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
+            <TouchableOpacity
+              onPress={onClose}
+              style={styles.closeBtn}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              accessibilityRole="button"
+              accessibilityLabel="Close gift tray"
+            >
               <X size={16} color={COLORS.textSecondary} />
             </TouchableOpacity>
           </View>
@@ -283,7 +291,7 @@ const styles = StyleSheet.create({
   },
   giftSelected: { borderColor: COLORS.gold, backgroundColor: 'rgba(245, 158, 11, 0.14)' },
   luckyBadge: { position: 'absolute', top: 4, right: 4, backgroundColor: COLORS.accentMagentaDeep, paddingHorizontal: 5, paddingVertical: 1, borderRadius: 4 },
-  luckyBadgeText: { color: COLORS.textPrimary, fontSize: 8, fontWeight: '800' },
+  luckyBadgeText: { color: COLORS.textPrimary, fontSize: 9.5, fontWeight: '800' },
   giftIconCircle: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
   giftName: { color: COLORS.textPrimary, fontSize: 11, fontWeight: '700' },
   costRow: { flexDirection: 'row', alignItems: 'center', gap: 3 },

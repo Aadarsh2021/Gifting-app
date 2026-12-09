@@ -84,11 +84,12 @@ export const SAMPLE_ROOMS: Room[] = [
   },
   {
     id: 'room-106',
-    title: 'Mumbai Comedy Adda',
+    title: 'Mumbai Family Adda',
     lang: 'Marathi',
     host: 'Omkar',
     listeners: 75,
     category: 'Party',
+    isFamilyOnly: true,
     coverImage: 'https://picsum.photos/seed/indigo-comedy-106/600/400',
     hostAvatar: 'https://i.pravatar.cc/150?u=indigo-omkar',
     speakerAvatars: [

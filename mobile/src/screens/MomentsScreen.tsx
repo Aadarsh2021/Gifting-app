@@ -264,8 +264,14 @@ export default function MomentsScreen() {
                     <Text style={styles.timeText}>{p.time}</Text>
                   </TouchableOpacity>
                   {p.isMine ? (
-                    <TouchableOpacity onPress={() => deletePost(p.id)} style={styles.deletePostBtn}>
-                      <Trash2 size={14} color={COLORS.danger} />
+                    <TouchableOpacity
+                      onPress={() => deletePost(p.id)}
+                      style={styles.deletePostBtn}
+                      hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                      accessibilityRole="button"
+                      accessibilityLabel="Delete post"
+                    >
+                      <Trash2 size={14} color="#F87171" />
                     </TouchableOpacity>
                   ) : (
                     <TouchableOpacity
@@ -306,7 +312,13 @@ export default function MomentsScreen() {
                 ) : null}
 
                 <View style={styles.actionsRow}>
-                  <TouchableOpacity style={styles.actionPill} onPress={() => toggleLike(p.id)}>
+                  <TouchableOpacity
+                    style={styles.actionPill}
+                    onPress={() => toggleLike(p.id)}
+                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                    accessibilityRole="button"
+                    accessibilityLabel={p.liked ? `Unlike post, ${p.likes} likes` : `Like post, ${p.likes} likes`}
+                  >
                     <Heart
                       size={15}
                       color={p.liked ? COLORS.accentMagenta : COLORS.textSecondary}
@@ -319,6 +331,9 @@ export default function MomentsScreen() {
                   <TouchableOpacity
                     style={styles.actionPill}
                     onPress={() => setActiveCommentPostId(p.id)}
+                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`View comments, ${p.commentsList.length}`}
                   >
                     <MessageCircle size={15} color={COLORS.textSecondary} />
                     <Text style={styles.actionText}>{p.commentsList.length}</Text>
@@ -336,7 +351,13 @@ export default function MomentsScreen() {
           <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom + 16, 24) }]}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Share a Moment</Text>
-              <TouchableOpacity onPress={() => setComposeOpen(false)} style={styles.closeBtn}>
+              <TouchableOpacity
+                onPress={() => setComposeOpen(false)}
+                style={styles.closeBtn}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                accessibilityRole="button"
+                accessibilityLabel="Close compose modal"
+              >
                 <X size={16} color={COLORS.textSecondary} />
               </TouchableOpacity>
             </View>
@@ -379,7 +400,13 @@ export default function MomentsScreen() {
                   <Text style={styles.modalTitle}>
                     Comments ({commentPost.commentsList.length})
                   </Text>
-                  <TouchableOpacity onPress={() => setActiveCommentPostId(null)} style={styles.closeBtn}>
+                  <TouchableOpacity
+                    onPress={() => setActiveCommentPostId(null)}
+                    style={styles.closeBtn}
+                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Close comments"
+                  >
                     <X size={16} color={COLORS.textSecondary} />
                   </TouchableOpacity>
                 </View>
@@ -409,7 +436,13 @@ export default function MomentsScreen() {
                     onSubmitEditing={addComment}
                     style={styles.commentInput}
                   />
-                  <TouchableOpacity style={styles.commentSendBtn} onPress={addComment}>
+                  <TouchableOpacity
+                    style={styles.commentSendBtn}
+                    onPress={addComment}
+                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Send comment"
+                  >
                     <Send size={15} color="#FFFFFF" />
                   </TouchableOpacity>
                 </View>

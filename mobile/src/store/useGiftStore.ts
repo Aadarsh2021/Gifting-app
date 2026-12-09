@@ -9,20 +9,31 @@ export interface ComboBannerState {
   hostPoints: number;
 }
 
+export interface VipEntranceState {
+  id: string;
+  userName: string;
+  vipTier: number;
+  rideName: string;
+}
+
 interface GiftState {
   queue: GiftEvent[];
   activeFullGift: GiftEvent | null;
   comboBanner: ComboBannerState | null;
+  vipEntrance: VipEntranceState | null;
   marqueeText: string | null;
   enqueueGift: (event: GiftEvent) => void;
   finishActiveGift: () => void;
   clearCombo: () => void;
+  triggerEntrance: (payload: Omit<VipEntranceState, 'id'>) => void;
+  clearEntrance: () => void;
 }
 
 export const useGiftStore = create<GiftState>((set, get) => ({
   queue: [],
   activeFullGift: null,
   comboBanner: null,
+  vipEntrance: null,
   marqueeText: null,
   enqueueGift: (event) => {
     const isMega = event.coinsSpent >= 1000 || event.multiplier > 1;
@@ -38,7 +49,7 @@ export const useGiftStore = create<GiftState>((set, get) => ({
       prevCombo.giftName === event.name;
 
     const nextCombo: ComboBannerState = {
-      id: String(Date.now()),
+      id: `${Date.now()}-${Math.random()}`,
       senderName: event.senderName,
       giftName: event.name,
       comboCount: sameCombo ? prevCombo.comboCount + incomingCount : incomingCount,
@@ -69,4 +80,12 @@ export const useGiftStore = create<GiftState>((set, get) => ({
     set({ activeFullGift: next ?? null, queue: rest });
   },
   clearCombo: () => set({ comboBanner: null }),
+  triggerEntrance: (payload) =>
+    set({
+      vipEntrance: {
+        ...payload,
+        id: `ent-${Date.now()}-${Math.random()}`,
+      },
+    }),
+  clearEntrance: () => set({ vipEntrance: null }),
 }));
