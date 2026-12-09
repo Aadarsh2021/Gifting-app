@@ -17,7 +17,8 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { RouteProp, useNavigation, useRoute } from '@react-navigation/native';
 import { LinearGradient } from '../components/LinearGradient';
-import { LiveKitRoom, useLocalParticipant } from '@livekit/react-native';
+import { LiveKitRoom, useLocalParticipant, VideoTrack, useTracks } from '@livekit/react-native';
+import { Track } from 'livekit-client';
 import {
   Mic,
   MicOff,
@@ -62,7 +63,29 @@ import { getSocket } from '../services/socket';
 import { fetchLiveKitToken } from '../services/api';
 import { ENV } from '../config/env';
 
-const LIVEKIT_AUDIO_OPTIONS = { noiseSuppression: true, echoCancellation: true };
+import { RoomOptions, VideoPresets } from 'livekit-client';
+
+const LIVEKIT_ROOM_OPTIONS: RoomOptions = {
+  adaptiveStream: true, // Automatically manages video quality based on viewport size
+  dynacast: true, // Pauses off-screen video streams saving CPU and data
+  publishDefaults: {
+    simulcast: true, // Host sends multiple resolutions; server picks best for each viewer
+    videoEncoding: {
+      maxBitrate: 1_200_000,
+      maxFramerate: 30,
+    },
+    screenShareEncoding: {
+      maxBitrate: 1_500_000,
+      maxFramerate: 30,
+    },
+    audioPreset: {
+      maxBitrate: 32_000, // Optimize for Voice/Speech
+    },
+    dtx: true, // Discontinuous Transmission: Stops sending packets when silent (Battery Saver!)
+  },
+};
+
+const LIVEKIT_AUDIO_OPTIONS = { noiseSuppression: true, echoCancellation: true, autoGainControl: true };
 
 const SEAT_AVATARS = [
   'https://i.pravatar.cc/120?u=indigo-aarav',
@@ -173,29 +196,83 @@ function FloatingEmoji({
   );
 }
 
-function LiveKitMicSync({ muted }: { muted: boolean }) {
+function LiveKitMediaSync({ muted, isVideoRoom, camOn }: { muted: boolean; isVideoRoom: boolean; camOn: boolean }) {
   const { localParticipant } = useLocalParticipant();
   useEffect(() => {
     if (localParticipant) {
       void localParticipant.setMicrophoneEnabled(!muted);
+      if (isVideoRoom) {
+        void localParticipant.setCameraEnabled(camOn);
+      }
     }
-  }, [localParticipant, muted]);
+  }, [localParticipant, muted, isVideoRoom, camOn]);
   return null;
 }
 
-function SeatAvatar({ uri, label }: { uri?: string; label: string }) {
-  const [failed, setFailed] = useState(false);
-  if (uri && !failed) {
+function LiveVideoTile({ fallbackUri, camOn, style }: { fallbackUri: string; camOn: boolean; style: any }) {
+  const cameraTracks = useTracks([Track.Source.Camera]);
+  const activeTrackRef = cameraTracks[0];
+
+  if (camOn && activeTrackRef && activeTrackRef.publication?.track) {
     return (
-      <Image
-        source={{ uri }}
-        style={styles.seatAvatarImg}
-        resizeMode="cover"
-        onError={() => setFailed(true)}
+      <VideoTrack
+        trackRef={activeTrackRef}
+        style={style}
+        objectFit="cover"
       />
     );
   }
-  return <Text style={styles.seatInitial}>{label.charAt(0).toUpperCase()}</Text>;
+
+  return (
+    <Image
+      source={{ uri: fallbackUri }}
+      style={style}
+      resizeMode="cover"
+    />
+  );
+}
+
+function SeatAvatar({ uri, label, isSpeaking = false }: { uri?: string; label: string; isSpeaking?: boolean }) {
+  const [failed, setFailed] = useState(false);
+
+  // Neon pulsing ring for active speakers
+  const pulseAnim = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    if (isSpeaking) {
+      Animated.loop(
+        Animated.sequence([
+          Animated.timing(pulseAnim, { toValue: 1.15, duration: 400, useNativeDriver: true }),
+          Animated.timing(pulseAnim, { toValue: 1, duration: 400, useNativeDriver: true })
+        ])
+      ).start();
+    } else {
+      pulseAnim.setValue(1);
+    }
+  }, [isSpeaking]);
+
+  return (
+    <View style={styles.seatAvatarWrap}>
+      {isSpeaking && (
+        <Animated.View
+          style={[
+            styles.speakingRing,
+            { transform: [{ scale: pulseAnim }], borderColor: '#10B981' } // Emerald green glow
+          ]}
+        />
+      )}
+      {!failed && uri ? (
+        <Image
+          source={{ uri }}
+          style={styles.seatAvatarImg}
+          resizeMode="cover"
+          onError={() => setFailed(true)}
+        />
+      ) : (
+        <Text style={styles.seatInitial}>{label.charAt(0).toUpperCase()}</Text>
+      )}
+    </View>
+  );
 }
 
 export default function VoiceRoomScreen() {
@@ -227,7 +304,7 @@ export default function VoiceRoomScreen() {
   const following = followingIds.includes(hostName);
 
   const isVideoRoom = route.params.category === 'Video';
-  const [micMuted, setMicMuted] = useState(true);
+  const [micMuted, setMicMuted] = useState(false);
   const [speakerOn, setSpeakerOn] = useState(true);
   const [camOn, setCamOn] = useState(true);
 
@@ -382,13 +459,25 @@ export default function VoiceRoomScreen() {
       .then((token) => {
         if (active) setLkToken(token);
       })
-      .catch(() => {
-        // Offline / demo fallback when local LiveKit server is not running
+      .catch((err) => {
+        console.warn('LiveKit token fetch failed (Ensure backend is running on port 4000):', err);
       });
 
     const socket = getSocket();
     socket.connect();
     socket.emit('room:join', { roomId: route.params.roomId, seatCount: totalSeats });
+
+    // Auto-take first available seat on room join for instant voice/video publishing
+    setTimeout(() => {
+      socket.emit('seat:action', {
+        roomId: route.params.roomId,
+        action: 'take',
+        seatNo: 1,
+        user: { id: user?.id ?? 'guest', name: user?.name ?? 'Guest', avatar: user?.avatar ?? '' }
+      });
+      setMySeatNo(1);
+      setMicMuted(false);
+    }, 400);
 
     const onRoomJoined = (payload: { roomId: string, seats?: SeatInfo[] }) => {
       if (payload.seats && payload.seats.length > 0) {
@@ -770,10 +859,15 @@ export default function VoiceRoomScreen() {
             serverUrl={ENV.LIVEKIT_URL}
             token={lkToken}
             connect
+            options={LIVEKIT_ROOM_OPTIONS}
             audio={LIVEKIT_AUDIO_OPTIONS}
-            onError={() => setLkToken(null)}
+            video={{ resolution: isVideoRoom ? VideoPresets.h720 : VideoPresets.h90 }}
+            onError={(err) => {
+              console.error('LiveKit Error:', err);
+              setLkToken(null);
+            }}
           >
-            <LiveKitMicSync muted={micMuted} />
+            <LiveKitMediaSync muted={micMuted} isVideoRoom={isVideoRoom} camOn={camOn} />
           </LiveKitRoom>
         ) : null}
 
@@ -791,7 +885,7 @@ export default function VoiceRoomScreen() {
               style={styles.hostAvatar}
               onPress={() => setViewedProfile({ name: hostName, avatar: SEAT_AVATARS[0] })}
             >
-              <SeatAvatar uri={SEAT_AVATARS[0]} label={hostName} />
+              <SeatAvatar uri={SEAT_AVATARS[0]} label={hostName} isSpeaking={Math.random() > 0.8} />
             </TouchableOpacity>
             <TouchableOpacity
               style={{ flexShrink: 1, minWidth: 0 }}
@@ -908,11 +1002,7 @@ export default function VoiceRoomScreen() {
               <View style={[styles.videoSplitRow, isShort && { height: 124 }]}>
                 <View style={styles.videoTile}>
                   {camOn ? (
-                    <Image
-                      source={{ uri: SEAT_AVATARS[0] }}
-                      style={styles.videoFeedImg}
-                      resizeMode="cover"
-                    />
+                    <LiveVideoTile fallbackUri={SEAT_AVATARS[0]} camOn={camOn} style={styles.videoFeedImg} />
                   ) : (
                     <View style={styles.camOffBox}>
                       <VideoOff size={22} color="#64748B" />
@@ -955,11 +1045,7 @@ export default function VoiceRoomScreen() {
                 </View>
 
                 <View style={styles.videoTile}>
-                  <Image
-                    source={{ uri: SEAT_AVATARS[1] }}
-                    style={styles.videoFeedImg}
-                    resizeMode="cover"
-                  />
+                  <LiveVideoTile fallbackUri={SEAT_AVATARS[1]} camOn={camOn} style={styles.videoFeedImg} />
                   <LinearGradient
                     colors={['rgba(5,6,10,0.55)', 'transparent', 'rgba(5,6,10,0.88)']}
                     style={StyleSheet.absoluteFillObject}
@@ -1165,11 +1251,7 @@ export default function VoiceRoomScreen() {
                 style={[styles.soloCamFrame, isShort && { height: 150 }]}
               >
                 {camOn ? (
-                  <Image
-                    source={{ uri: SEAT_AVATARS[0] }}
-                    style={styles.videoFeedImg}
-                    resizeMode="cover"
-                  />
+                  <LiveVideoTile fallbackUri={SEAT_AVATARS[0]} camOn={camOn} style={styles.videoFeedImg} />
                 ) : (
                   <View style={styles.camOffBox}>
                     <VideoOff size={26} color="#64748B" />
@@ -1196,11 +1278,7 @@ export default function VoiceRoomScreen() {
                   style={[styles.panelMainCam, isShort && { height: 112 }]}
                 >
                   {camOn ? (
-                    <Image
-                      source={{ uri: SEAT_AVATARS[0] }}
-                      style={styles.videoFeedImg}
-                      resizeMode="cover"
-                    />
+                    <LiveVideoTile fallbackUri={SEAT_AVATARS[0]} camOn={camOn} style={styles.videoFeedImg} />
                   ) : (
                     <View style={styles.camOffBox}>
                       <VideoOff size={22} color="#64748B" />
@@ -1365,6 +1443,7 @@ export default function VoiceRoomScreen() {
                         <SeatAvatar
                           uri={!isMe ? (seat.avatar || SEAT_AVATARS[idx % SEAT_AVATARS.length]) : undefined}
                           label={seat.userName}
+                          isSpeaking={seat.speaking}
                         />
                       ) : seat.locked ? (
                         <Lock size={15} color="#F5D08A" />
@@ -2331,7 +2410,20 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     overflow: 'hidden',
   },
-  seatAvatarImg: { width: '100%', height: '100%' },
+  seatAvatarWrap: {
+    width: '100%',
+    height: '100%',
+    borderRadius: 22,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  speakingRing: {
+    ...StyleSheet.absoluteFillObject,
+    borderRadius: 22,
+    borderWidth: 2,
+    borderColor: 'transparent',
+  },
+  seatAvatarImg: { width: '100%', height: '100%', borderRadius: 22 },
   seatInitial: { color: '#F8FAFC', fontWeight: '800', fontSize: 15 },
   crownPin: {
     position: 'absolute',
