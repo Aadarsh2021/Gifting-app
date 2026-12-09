@@ -1,36 +1,69 @@
 import React, { useState } from 'react';
-import { Modal, View, Text, TouchableOpacity, StyleSheet, Alert } from 'react-native';
+import { Modal, View, Text, TouchableOpacity, ScrollView, StyleSheet, Alert, useWindowDimensions } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from './LinearGradient';
-import { Coins, Sparkles, X } from 'lucide-react-native';
+import { Coins, X, Heart, Coffee, Mic, Crown, Sparkles, Car, Shield, Zap, type LucideIcon } from 'lucide-react-native';
 import { COLORS, RADIUS, SPACING } from '../theme/tokens';
 import { GIFTS_CATALOG } from '../data/catalog';
 import { GiftDef, GiftTab } from '../types';
 import { useAppStore } from '../store/useAppStore';
 import { getSocket } from '../services/socket';
+import CoinRechargeModal from './CoinRechargeModal';
 
 const TABS: GiftTab[] = ['Popular', 'Lucky 2x-50x', 'Luxury', 'VIP'];
-const COMBOS = [1, 10, 66];
+const COMBOS = [1, 10, 66, 99];
+
+const GIFT_ARTWORK: Record<number, { icon: LucideIcon; bg: string; color: string }> = {
+  1: { icon: Heart, bg: 'rgba(236, 72, 153, 0.18)', color: '#EC4899' },
+  2: { icon: Coffee, bg: 'rgba(245, 158, 11, 0.18)', color: '#F59E0B' },
+  3: { icon: Mic, bg: 'rgba(99, 102, 241, 0.2)', color: '#818CF8' },
+  4: { icon: Crown, bg: 'rgba(245, 158, 11, 0.22)', color: '#FBBF24' },
+  5: { icon: Sparkles, bg: 'rgba(236, 72, 153, 0.22)', color: '#F472B6' },
+  6: { icon: Car, bg: 'rgba(16, 185, 129, 0.2)', color: '#34D399' },
+  7: { icon: Shield, bg: 'rgba(139, 92, 246, 0.22)', color: '#A78BFA' },
+  8: { icon: Zap, bg: 'rgba(245, 158, 11, 0.26)', color: '#FDE047' },
+};
 
 interface Props {
   visible: boolean;
   roomId: string;
+  targetRecipient?: string;
   onClose: () => void;
-  onGiftSent?: (gift: GiftDef, combo: number, luckyBonus: number, multiplier: number) => void;
+  onGiftSent?: (
+    gift: GiftDef,
+    combo: number,
+    luckyBonus: number,
+    multiplier: number,
+    recipient: string,
+    actualCost: number,
+  ) => void;
 }
 
-export default function GiftTrayModal({ visible, roomId, onClose, onGiftSent }: Props) {
-  const { user, updateBalances } = useAppStore();
+export default function GiftTrayModal({ visible, roomId, targetRecipient, onClose, onGiftSent }: Props) {
+  const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const { user, updateBalances, addTransaction } = useAppStore();
   const [activeTab, setActiveTab] = useState<GiftTab>('Popular');
   const [combo, setCombo] = useState<number>(10);
   const [selectedGift, setSelectedGift] = useState<GiftDef>(GIFTS_CATALOG[0]);
   const [allSeats, setAllSeats] = useState(false);
+  const [rechargeOpen, setRechargeOpen] = useState(false);
 
+  const recipientName = allSeats ? 'All Seats' : targetRecipient || 'Host';
   const gifts = GIFTS_CATALOG.filter((g) => g.tab === activeTab);
+  const totalCost = selectedGift.coinCost * combo * (allSeats ? 2 : 1);
+  const isCompact = width < 360;
 
   const handleSend = () => {
-    const totalCost = selectedGift.coinCost * combo * (allSeats ? 2 : 1);
     if (!user || user.coins < totalCost) {
-      Alert.alert('Insufficient Coins', 'Tap + Recharge (UPI 10% Bonus) to add Coins!');
+      Alert.alert(
+        'Insufficient Coins',
+        `You need ${totalCost.toLocaleString()} Coins. Top up with +10% UPI Bonus!`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Recharge Now', onPress: () => setRechargeOpen(true) },
+        ],
+      );
       return;
     }
 
@@ -45,7 +78,7 @@ export default function GiftTrayModal({ visible, roomId, onClose, onGiftSent }: 
       idempotencyKey: `${user.id}-${Date.now()}`,
       senderId: user.id,
       senderName: user.name,
-      receiverId: allSeats ? 'all-seats' : 'room-host',
+      receiverId: allSeats ? 'all-seats' : recipientName,
       roomId,
       giftId: selectedGift.id,
       giftName: `${selectedGift.name} x${combo}`,
@@ -55,27 +88,43 @@ export default function GiftTrayModal({ visible, roomId, onClose, onGiftSent }: 
     });
 
     updateBalances(-totalCost + luckyBonus, hostPoints);
-    onGiftSent?.(selectedGift, combo, luckyBonus, multiplier);
+    addTransaction({
+      title: `Gift: ${selectedGift.name} x${combo} → ${recipientName}`,
+      amount: `-${totalCost.toLocaleString()} Coins${luckyBonus > 0 ? ` (+${luckyBonus} Lucky)` : ''}`,
+      kind: 'debit',
+    });
+    onGiftSent?.(selectedGift, combo, luckyBonus, multiplier, recipientName, totalCost);
     onClose();
   };
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <>
+      <Modal
+        visible={visible && !rechargeOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={onClose}
+      >
       <View style={styles.backdrop}>
-        <View style={styles.sheet}>
+        <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom + 14, 20) }]}>
+          <View style={styles.handle} />
           {/* Receiver Header */}
           <View style={styles.receiverRow}>
             <View style={styles.receiverLeft}>
               <Text style={styles.toLabel}>To:</Text>
               <View style={styles.hostPill}>
-                <View style={styles.miniAv}><Text style={styles.miniAvText}>A</Text></View>
-                <Text style={styles.hostPillText}>Host</Text>
+                <View style={styles.miniAv}>
+                  <Text style={styles.miniAvText}>{(targetRecipient || 'H').charAt(0).toUpperCase()}</Text>
+                </View>
+                <Text style={styles.hostPillText}>{targetRecipient || 'Host'}</Text>
               </View>
               <TouchableOpacity
                 onPress={() => setAllSeats(!allSeats)}
                 style={[styles.allSeatsPill, allSeats && styles.allSeatsActive]}
               >
-                <Text style={[styles.allSeatsText, allSeats && { color: COLORS.bgPrimary }]}>All Mic Seats</Text>
+                <Text style={[styles.allSeatsText, allSeats && { color: COLORS.bgPrimary }]}>
+                  All Seats (2x)
+                </Text>
               </TouchableOpacity>
             </View>
             <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
@@ -84,7 +133,7 @@ export default function GiftTrayModal({ visible, roomId, onClose, onGiftSent }: 
           </View>
 
           {/* Category Tabs */}
-          <View style={styles.tabRow}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabRow}>
             {TABS.map((t) => {
               const active = activeTab === t;
               return (
@@ -101,28 +150,37 @@ export default function GiftTrayModal({ visible, roomId, onClose, onGiftSent }: 
                 </TouchableOpacity>
               );
             })}
-          </View>
+          </ScrollView>
 
-          {/* 4-Column Gift Grid */}
+          {/* Gift Grid */}
           <View style={styles.giftGrid}>
             {gifts.map((g) => {
               const selected = selectedGift.id === g.id;
+              const art = GIFT_ARTWORK[g.id] ?? { icon: Sparkles, bg: 'rgba(99,102,241,0.2)', color: COLORS.accentIndigoGlow };
+              const IconComp = art.icon;
               return (
                 <TouchableOpacity
                   key={g.id}
                   onPress={() => setSelectedGift(g)}
-                  style={[styles.giftCard, selected && styles.giftSelected]}
+                  style={[
+                    styles.giftCard,
+                    { width: isCompact ? '31%' : '23.2%' },
+                    selected && styles.giftSelected,
+                  ]}
                 >
                   {g.isLucky && (
                     <View style={styles.luckyBadge}>
                       <Text style={styles.luckyBadgeText}>LUCKY</Text>
                     </View>
                   )}
-                  <View style={styles.giftIconCircle}>
-                    <Sparkles size={18} color={selected ? COLORS.gold : COLORS.accentIndigoGlow} />
+                  <View style={[styles.giftIconCircle, { backgroundColor: art.bg }]}>
+                    <IconComp size={20} color={art.color} />
                   </View>
                   <Text style={styles.giftName} numberOfLines={1}>{g.name}</Text>
-                  <Text style={styles.giftCost}>{g.coinCost.toLocaleString()}</Text>
+                  <View style={styles.costRow}>
+                    <Coins size={10} color={COLORS.gold} />
+                    <Text style={styles.giftCost}>{g.coinCost.toLocaleString()}</Text>
+                  </View>
                 </TouchableOpacity>
               );
             })}
@@ -140,7 +198,7 @@ export default function GiftTrayModal({ visible, roomId, onClose, onGiftSent }: 
                     style={[styles.comboPill, active && styles.comboActive]}
                   >
                     <Text style={[styles.comboText, active && { color: COLORS.bgPrimary }]}>
-                      {c === 10 ? '10x Combo' : `${c}x`}
+                      {c}x
                     </Text>
                   </TouchableOpacity>
                 );
@@ -153,7 +211,7 @@ export default function GiftTrayModal({ visible, roomId, onClose, onGiftSent }: 
                 end={{ x: 1, y: 0 }}
                 style={styles.sendBtn}
               >
-                <Text style={styles.sendText}>Send</Text>
+                <Text style={styles.sendText}>Send • {totalCost.toLocaleString()}</Text>
               </LinearGradient>
             </TouchableOpacity>
           </View>
@@ -166,22 +224,38 @@ export default function GiftTrayModal({ visible, roomId, onClose, onGiftSent }: 
             </View>
             <TouchableOpacity
               style={styles.rechargeBtn}
-              onPress={() => Alert.alert('UPI Recharge', 'Opening UPI Top-Up (+10% Bonus Coins)!')}
+              onPress={() => setRechargeOpen(true)}
             >
               <Text style={styles.rechargeText}>+ Recharge (UPI 10% Bonus)</Text>
             </TouchableOpacity>
           </View>
         </View>
       </View>
-    </Modal>
+      </Modal>
+
+      <CoinRechargeModal visible={rechargeOpen} onClose={() => setRechargeOpen(false)} />
+    </>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.68)', justifyContent: 'flex-end' },
-  sheet: { backgroundColor: COLORS.bgCard, borderTopLeftRadius: RADIUS.lg, borderTopRightRadius: RADIUS.lg, padding: SPACING.lg, borderTopWidth: 1, borderColor: COLORS.borderSubtle, gap: 12 },
-  receiverRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  receiverLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.72)', justifyContent: 'flex-end' },
+  sheet: {
+    width: '100%',
+    maxWidth: 540,
+    alignSelf: 'center',
+    backgroundColor: COLORS.bgCard,
+    borderTopLeftRadius: RADIUS.lg,
+    borderTopRightRadius: RADIUS.lg,
+    paddingHorizontal: SPACING.lg,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
+    gap: 12,
+  },
+  handle: { width: 40, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.2)', alignSelf: 'center' },
+  receiverRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  receiverLeft: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap', flex: 1 },
   toLabel: { color: COLORS.textSecondary, fontSize: 12, fontWeight: '600' },
   hostPill: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: COLORS.bgPrimary, paddingHorizontal: 10, paddingVertical: 5, borderRadius: RADIUS.full, borderWidth: 1, borderColor: COLORS.borderSubtle },
   miniAv: { width: 18, height: 18, borderRadius: 9, backgroundColor: COLORS.accentIndigo, alignItems: 'center', justifyContent: 'center' },
@@ -190,28 +264,38 @@ const styles = StyleSheet.create({
   allSeatsPill: { borderWidth: 1, borderColor: COLORS.gold, paddingHorizontal: 10, paddingVertical: 5, borderRadius: RADIUS.full },
   allSeatsActive: { backgroundColor: COLORS.gold },
   allSeatsText: { color: COLORS.gold, fontSize: 11, fontWeight: '700' },
-  closeBtn: { padding: 6, backgroundColor: COLORS.bgPrimary, borderRadius: RADIUS.full },
-  tabRow: { flexDirection: 'row', gap: 12, borderBottomWidth: 1, borderBottomColor: COLORS.borderSubtle, paddingBottom: 8 },
+  closeBtn: { padding: 7, backgroundColor: COLORS.bgPrimary, borderRadius: RADIUS.full },
+  tabRow: { gap: 16, borderBottomWidth: 1, borderBottomColor: COLORS.borderSubtle, paddingBottom: 8 },
   tab: { paddingVertical: 4 },
-  tabActive: { borderBottomWidth: 2, borderBottomColor: COLORS.textPrimary },
-  tabText: { color: COLORS.textSecondary, fontSize: 12.5, fontWeight: '600' },
+  tabActive: { borderBottomWidth: 2, borderBottomColor: COLORS.gold },
+  tabText: { color: COLORS.textSecondary, fontSize: 13, fontWeight: '600' },
   tabTextActive: { color: COLORS.textPrimary, fontWeight: '800' },
   giftGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  giftCard: { width: '23%', backgroundColor: COLORS.bgPrimary, paddingVertical: 10, paddingHorizontal: 6, borderRadius: RADIUS.md, borderWidth: 1, borderColor: COLORS.borderSubtle, alignItems: 'center', gap: 4 },
+  giftCard: {
+    backgroundColor: COLORS.bgPrimary,
+    paddingVertical: 11,
+    paddingHorizontal: 6,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+    alignItems: 'center',
+    gap: 5,
+  },
   giftSelected: { borderColor: COLORS.gold, backgroundColor: 'rgba(245, 158, 11, 0.14)' },
-  luckyBadge: { position: 'absolute', top: 4, right: 4, backgroundColor: COLORS.accentMagentaDeep, paddingHorizontal: 4, paddingVertical: 1, borderRadius: 4 },
+  luckyBadge: { position: 'absolute', top: 4, right: 4, backgroundColor: COLORS.accentMagentaDeep, paddingHorizontal: 5, paddingVertical: 1, borderRadius: 4 },
   luckyBadgeText: { color: COLORS.textPrimary, fontSize: 8, fontWeight: '800' },
-  giftIconCircle: { width: 34, height: 34, borderRadius: 17, backgroundColor: COLORS.bgCard, alignItems: 'center', justifyContent: 'center' },
+  giftIconCircle: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
   giftName: { color: COLORS.textPrimary, fontSize: 11, fontWeight: '700' },
-  giftCost: { color: COLORS.gold, fontSize: 11, fontWeight: '700' },
+  costRow: { flexDirection: 'row', alignItems: 'center', gap: 3 },
+  giftCost: { color: COLORS.gold, fontSize: 11, fontWeight: '800' },
   sendRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 },
   comboRow: { flexDirection: 'row', gap: 6 },
-  comboPill: { paddingHorizontal: 11, paddingVertical: 8, borderRadius: RADIUS.full, backgroundColor: COLORS.bgPrimary, borderWidth: 1, borderColor: COLORS.borderSubtle },
+  comboPill: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: RADIUS.full, backgroundColor: COLORS.bgPrimary, borderWidth: 1, borderColor: COLORS.borderSubtle },
   comboActive: { backgroundColor: COLORS.gold, borderColor: COLORS.gold },
-  comboText: { color: COLORS.textPrimary, fontWeight: '700', fontSize: 11.5 },
-  sendBtn: { paddingHorizontal: 26, paddingVertical: 10, borderRadius: RADIUS.full },
-  sendText: { color: COLORS.textPrimary, fontWeight: '800', fontSize: 13.5 },
-  bottomBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingTop: 4 },
+  comboText: { color: COLORS.textPrimary, fontWeight: '800', fontSize: 12 },
+  sendBtn: { paddingHorizontal: 20, paddingVertical: 10, borderRadius: RADIUS.full },
+  sendText: { color: '#FFFFFF', fontWeight: '800', fontSize: 13 },
+  bottomBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingTop: 2 },
   balLeft: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   balText: { color: COLORS.goldSoft, fontSize: 14, fontWeight: '800' },
   rechargeBtn: { backgroundColor: COLORS.emerald, paddingHorizontal: 14, paddingVertical: 8, borderRadius: RADIUS.full },

@@ -35,6 +35,7 @@ export interface GiftEvent {
   id: string;
   giftId: number;
   name: string;
+  comboCount?: number;
   coinsSpent: number;
   hostPoints: number;
   luckyBonus: number;
@@ -46,6 +47,7 @@ export interface GiftEvent {
 export interface ChatMessage {
   id: string;
   user: string;
+  vipBadge?: string;
   text: string;
   kind: 'chat' | 'gift' | 'system';
 }
@@ -61,6 +63,8 @@ export interface SeatInfo {
 
 export interface PKBattleState {
   status: 'idle' | 'running' | 'finished';
+  mode: 'voice' | 'video';
+  opponentName: string;
   redScore: number;
   blueScore: number;
   secondsLeft: number;

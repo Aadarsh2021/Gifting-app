@@ -31,7 +31,7 @@ import {
 } from 'lucide-react-native';
 import { COLORS, RADIUS, SPACING } from '../theme/tokens';
 import { useAppStore } from '../store/useAppStore';
-import { INDIAN_LANGUAGES, SAMPLE_ROOMS } from '../data/catalog';
+import { INDIAN_LANGUAGES } from '../data/catalog';
 import { Room } from '../types';
 import { RootStackParamList } from '../navigation/RootNavigator';
 
@@ -212,13 +212,14 @@ function RoomCard({
 
 export default function ExploreScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { user, activeLanguage, setActiveLanguage } = useAppStore();
+  const { user, rooms, activeLanguage, setActiveLanguage } = useAppStore();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [leaderboardVisible, setLeaderboardVisible] = useState(false);
+  const [joinedFamily, setJoinedFamily] = useState('Royal Royals (You)');
 
   const pulse = useRef(new Animated.Value(0.5)).current;
 
@@ -244,7 +245,7 @@ export default function ExploreScreen() {
 
   const filtered: Room[] = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return SAMPLE_ROOMS.filter((room) => {
+    return rooms.filter((room) => {
       const matchesFilter =
         activeLanguage === 'All' ||
         room.category === activeLanguage ||
@@ -257,12 +258,18 @@ export default function ExploreScreen() {
         room.id.toLowerCase().includes(q);
       return matchesFilter && matchesSearch;
     });
-  }, [activeLanguage, searchQuery]);
+  }, [rooms, activeLanguage, searchQuery]);
 
   const quickMatch = () => {
-    const pool = filtered.length > 0 ? filtered : SAMPLE_ROOMS;
+    const pool = filtered.length > 0 ? filtered : rooms;
+    if (pool.length === 0) return;
     const target = pool[Math.floor(Math.random() * pool.length)];
-    navigation.navigate('VoiceRoom', { roomId: target.id, title: target.title });
+    navigation.navigate('VoiceRoom', {
+      roomId: target.id,
+      title: target.title,
+      hostName: target.host,
+      category: target.category,
+    });
   };
 
   const renderCategoryBadge = (category: Room['category']) => {
@@ -494,7 +501,14 @@ export default function ExploreScreen() {
                   index={index}
                   cardGap={cardGap}
                   coverHeight={coverHeight}
-                  onPress={() => navigation.navigate('VoiceRoom', { roomId: item.id, title: item.title })}
+                  onPress={() =>
+                    navigation.navigate('VoiceRoom', {
+                      roomId: item.id,
+                      title: item.title,
+                      hostName: item.host,
+                      category: item.category,
+                    })
+                  }
                   renderCategoryBadge={renderCategoryBadge}
                 />
               )}
@@ -539,10 +553,13 @@ export default function ExploreScreen() {
                         : fam.rank === 3
                           ? '#FB923C'
                           : COLORS.textSecondary;
+                  const isJoined = joinedFamily === fam.name;
                   return (
-                    <View
+                    <TouchableOpacity
                       key={fam.rank}
-                      style={[styles.famRow, fam.isYou && styles.famRowYou]}
+                      activeOpacity={0.85}
+                      onPress={() => setJoinedFamily(fam.name)}
+                      style={[styles.famRow, isJoined && styles.famRowYou]}
                     >
                       <Text style={[styles.famRank, { color: rankColor }]}>#{fam.rank}</Text>
                       <View style={styles.famAvatarWrap}>
@@ -555,10 +572,14 @@ export default function ExploreScreen() {
                       </View>
                       <View style={{ flex: 1 }}>
                         <Text style={styles.famName} numberOfLines={1}>{fam.name}</Text>
-                        <Text style={styles.famMembers}>{fam.members} Members</Text>
+                        <Text style={styles.famMembers}>{fam.members} Members • {fam.pts}</Text>
                       </View>
-                      <Text style={styles.famPts}>{fam.pts}</Text>
-                    </View>
+                      <View style={[styles.famJoinPill, isJoined && styles.famJoinedPill]}>
+                        <Text style={[styles.famJoinText, isJoined && { color: COLORS.bgPrimary }]}>
+                          {isJoined ? 'Joined' : 'Join'}
+                        </Text>
+                      </View>
+                    </TouchableOpacity>
                   );
                 })}
               </View>
@@ -876,7 +897,15 @@ const styles = StyleSheet.create({
   famAvatarText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
   famName: { color: COLORS.textPrimary, fontSize: 13.5, fontWeight: '700' },
   famMembers: { color: COLORS.textSecondary, fontSize: 11 },
-  famPts: { color: COLORS.goldSoft, fontSize: 12, fontWeight: '800' },
+  famJoinPill: {
+    borderWidth: 1,
+    borderColor: COLORS.accentIndigoGlow,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: RADIUS.full,
+  },
+  famJoinedPill: { backgroundColor: COLORS.emerald, borderColor: COLORS.emerald },
+  famJoinText: { color: COLORS.textPrimary, fontSize: 11, fontWeight: '800' },
   closeModalBtn: {
     backgroundColor: COLORS.accentIndigo,
     borderRadius: RADIUS.full,
