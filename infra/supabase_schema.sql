@@ -1,4 +1,4 @@
--- Lush Voice Party MVP — Supabase PostgreSQL Schema & ACID Gift Ledger
+-- Indigo — Supabase PostgreSQL Schema & ACID Gift Ledger
 CREATE TABLE IF NOT EXISTS users (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   uid BIGINT UNIQUE NOT NULL,

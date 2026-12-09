@@ -12,12 +12,90 @@ export const INDIAN_LANGUAGES: AppLanguage[] = [
 ];
 
 export const SAMPLE_ROOMS: Room[] = [
-  { id: 'room-101', title: 'Midnight Music & Karaoke', lang: 'Hindi', host: 'Aarav', listeners: 142, category: 'Party' },
-  { id: 'room-102', title: 'Ludo + Greedy Party', lang: 'Punjabi', host: 'Simran', listeners: 89, category: 'Game' },
-  { id: 'room-103', title: 'PK Battle Arena (1v1)', lang: 'Hindi', host: 'Kabir', listeners: 310, category: 'PK' },
-  { id: 'room-104', title: 'Chill Chai & Poetry', lang: 'Telugu', host: 'Riya', listeners: 64, category: 'Party' },
-  { id: 'room-105', title: 'Kollywood Beats Night', lang: 'Tamil', host: 'Karthik', listeners: 118, category: 'Party' },
-  { id: 'room-106', title: 'Mumbai Comedy Adda', lang: 'Marathi', host: 'Omkar', listeners: 75, category: 'Party' },
+  {
+    id: 'room-101',
+    title: 'Midnight Music & Karaoke',
+    lang: 'Hindi',
+    host: 'Aarav',
+    listeners: 142,
+    category: 'Party',
+    coverImage: 'https://picsum.photos/seed/indigo-karaoke-101/600/400',
+    hostAvatar: 'https://i.pravatar.cc/150?u=indigo-aarav',
+    speakerAvatars: [
+      'https://i.pravatar.cc/100?u=spk-1',
+      'https://i.pravatar.cc/100?u=spk-2',
+    ],
+  },
+  {
+    id: 'room-102',
+    title: 'Ludo + Greedy Party',
+    lang: 'Punjabi',
+    host: 'Simran',
+    listeners: 89,
+    category: 'Game',
+    coverImage: 'https://picsum.photos/seed/indigo-gaming-102/600/400',
+    hostAvatar: 'https://i.pravatar.cc/150?u=indigo-simran',
+    speakerAvatars: [
+      'https://i.pravatar.cc/100?u=spk-3',
+      'https://i.pravatar.cc/100?u=spk-4',
+    ],
+  },
+  {
+    id: 'room-103',
+    title: 'PK Battle Arena (1v1)',
+    lang: 'Hindi',
+    host: 'Kabir',
+    listeners: 310,
+    category: 'PK',
+    coverImage: 'https://picsum.photos/seed/indigo-arena-103/600/400',
+    hostAvatar: 'https://i.pravatar.cc/150?u=indigo-kabir',
+    speakerAvatars: [
+      'https://i.pravatar.cc/100?u=spk-5',
+      'https://i.pravatar.cc/100?u=spk-6',
+    ],
+  },
+  {
+    id: 'room-104',
+    title: 'Chill Chai & Poetry',
+    lang: 'Telugu',
+    host: 'Riya',
+    listeners: 64,
+    category: 'Party',
+    coverImage: 'https://picsum.photos/seed/indigo-poetry-104/600/400',
+    hostAvatar: 'https://i.pravatar.cc/150?u=indigo-riya',
+    speakerAvatars: [
+      'https://i.pravatar.cc/100?u=spk-7',
+      'https://i.pravatar.cc/100?u=spk-8',
+    ],
+  },
+  {
+    id: 'room-105',
+    title: 'Kollywood Beats Night',
+    lang: 'Tamil',
+    host: 'Karthik',
+    listeners: 118,
+    category: 'Party',
+    coverImage: 'https://picsum.photos/seed/indigo-beats-105/600/400',
+    hostAvatar: 'https://i.pravatar.cc/150?u=indigo-karthik',
+    speakerAvatars: [
+      'https://i.pravatar.cc/100?u=spk-9',
+      'https://i.pravatar.cc/100?u=spk-10',
+    ],
+  },
+  {
+    id: 'room-106',
+    title: 'Mumbai Comedy Adda',
+    lang: 'Marathi',
+    host: 'Omkar',
+    listeners: 75,
+    category: 'Party',
+    coverImage: 'https://picsum.photos/seed/indigo-comedy-106/600/400',
+    hostAvatar: 'https://i.pravatar.cc/150?u=indigo-omkar',
+    speakerAvatars: [
+      'https://i.pravatar.cc/100?u=spk-11',
+      'https://i.pravatar.cc/100?u=spk-12',
+    ],
+  },
 ];
 
 export const GIFTS_CATALOG: GiftDef[] = [

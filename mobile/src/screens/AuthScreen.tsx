@@ -37,6 +37,7 @@ export default function AuthScreen() {
   const [displayName, setDisplayName] = useState('');
   const [pendingIdentifier, setPendingIdentifier] = useState('');
   const [pendingUser, setPendingUser] = useState<UserProfile | null>(null);
+  const [offlineFallback, setOfflineFallback] = useState(false);
 
   const finishLogin = (profile: UserProfile) => {
     setActiveLanguage('All');
@@ -54,6 +55,7 @@ export default function AuthScreen() {
     setLoading(true);
     try {
       const res = await authenticateUnified({ identifier, method });
+      setOfflineFallback(false);
       if (res.isNewUser) {
         setPendingIdentifier(identifier);
         setPendingUser(res.user);
@@ -64,6 +66,7 @@ export default function AuthScreen() {
       }
     } catch {
       // Offline demo fallback when backend is not running locally
+      setOfflineFallback(true);
       const uid = Math.floor(100000 + Math.random() * 899999);
       const fallbackUser: UserProfile = {
         id: `user-${uid}`,
@@ -89,6 +92,10 @@ export default function AuthScreen() {
   const handleCompleteRegister = async () => {
     if (!pendingUser) return;
     const finalName = displayName.trim() || pendingUser.name;
+    if (offlineFallback) {
+      finishLogin({ ...pendingUser, name: finalName });
+      return;
+    }
     setLoading(true);
     try {
       const { user } = await updateDisplayName({
@@ -118,7 +125,7 @@ export default function AuthScreen() {
             <AudioWaveform size={30} color="#FFFFFF" />
           </LinearGradient>
         </View>
-        <Text style={styles.brand}>VibeCast</Text>
+        <Text style={styles.brand}>Indigo</Text>
         <Text style={styles.tagline}>Live Voices. Real Rewards.</Text>
       </View>
 

@@ -15,6 +15,9 @@ export interface Room {
   host: string;
   listeners: number;
   category: 'Party' | 'PK' | 'Game';
+  coverImage?: string;
+  hostAvatar?: string;
+  speakerAvatars?: string[];
 }
 
 export type GiftTab = 'Popular' | 'Lucky 2x-50x' | 'Luxury' | 'VIP';

@@ -44,7 +44,7 @@ const pkSessions = new Map<string, PKSession>();
 const usersByIdentifier = new Map<string, AuthUserRecord>();
 
 app.get('/health', (_req, res) => {
-  res.json({ ok: true, service: 'lush-voice-party-backend', supabaseConfigured: Boolean(supabase) });
+  res.json({ ok: true, service: 'indigo-backend', supabaseConfigured: Boolean(supabase) });
 });
 
 app.post('/api/auth/continue', (req, res) => {

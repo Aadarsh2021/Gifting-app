@@ -46,25 +46,25 @@ export default function BootSplash({ onFinish }: Props) {
         }),
         Animated.timing(logoOpacity, {
           toValue: 1,
-          duration: 450,
+          duration: 280,
           useNativeDriver: true,
         }),
         Animated.timing(textTranslate, {
           toValue: 0,
-          duration: 500,
+          duration: 300,
           easing: Easing.out(Easing.cubic),
           useNativeDriver: true,
         }),
       ]),
       Animated.timing(progress, {
         toValue: 1,
-        duration: 1050,
+        duration: 420,
         easing: Easing.inOut(Easing.ease),
         useNativeDriver: false,
       }),
       Animated.timing(overlayOpacity, {
         toValue: 0,
-        duration: 320,
+        duration: 200,
         useNativeDriver: true,
       }),
     ]).start(() => {
@@ -116,7 +116,7 @@ export default function BootSplash({ onFinish }: Props) {
             <Sparkles size={11} color="#2A1700" />
             <Text style={styles.badgeText}>LIVE AUDIO</Text>
           </View>
-          <Text style={styles.brand}>VibeCast</Text>
+          <Text style={styles.brand}>Indigo</Text>
           <Text style={styles.tagline}>LIVE VOICES. REAL REWARDS.</Text>
         </Animated.View>
       </View>
