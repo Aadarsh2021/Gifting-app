@@ -24,7 +24,8 @@
     },
     "plugins": [
       "@livekit/react-native-expo-plugin",
-      "expo-asset"
+      "expo-asset",
+      "@react-native-google-signin/google-signin"
     ],
     "extra": {
       "eas": {

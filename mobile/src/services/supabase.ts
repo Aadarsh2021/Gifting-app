@@ -1,3 +1,4 @@
+import { NativeModules, TurboModuleRegistry } from 'react-native';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { ENV } from '../config/env';
 
@@ -25,6 +26,43 @@ export const supabase: SupabaseClient | null = isSupabaseReady
       },
     })
   : null;
+
+export const hasNativeGoogleSignin = Boolean(
+  (TurboModuleRegistry && TurboModuleRegistry.get('RNGoogleSignin')) ||
+    NativeModules.RNGoogleSignin,
+);
+
+let googleConfigured = false;
+
+export async function signInWithGoogleNative() {
+  if (!supabase) throw new Error('Supabase is not configured');
+  if (!hasNativeGoogleSignin || !ENV.GOOGLE_WEB_CLIENT_ID) {
+    throw new Error('NATIVE_GOOGLE_UNAVAILABLE');
+  }
+
+  const { GoogleSignin } = require('@react-native-google-signin/google-signin') as typeof import('@react-native-google-signin/google-signin');
+  if (!googleConfigured) {
+    GoogleSignin.configure({
+      webClientId: ENV.GOOGLE_WEB_CLIENT_ID,
+      offlineAccess: false,
+    });
+    googleConfigured = true;
+  }
+
+  await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
+  const response = await GoogleSignin.signIn();
+  const idToken = response?.data?.idToken;
+  if (!idToken) {
+    throw new Error('Google sign-in cancelled or no ID token returned');
+  }
+
+  const { data, error } = await supabase.auth.signInWithIdToken({
+    provider: 'google',
+    token: idToken,
+  });
+  if (error) throw error;
+  return data;
+}
 
 export async function sendSupabasePhoneOtp(phoneE164: string) {
   if (!supabase) throw new Error('Supabase is not configured');

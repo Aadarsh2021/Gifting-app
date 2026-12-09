@@ -37,8 +37,10 @@ import { authenticateUnified, updateDisplayName } from '../services/api';
 import {
   completeOAuthFromUrl,
   getGoogleOAuthUrl,
+  hasNativeGoogleSignin,
   isSupabaseReady,
   sendSupabasePhoneOtp,
+  signInWithGoogleNative,
   verifySupabasePhoneOtp,
 } from '../services/supabase';
 
@@ -249,11 +251,40 @@ export default function AuthScreen() {
     if (method === 'Google' && isSupabaseReady) {
       setLoading(true);
       try {
+        if (hasNativeGoogleSignin) {
+          const data = await signInWithGoogleNative();
+          const supaUser = data?.user;
+          const emailName = supaUser?.email?.split('@')[0] || 'Google_Host';
+          const metaName =
+            (supaUser?.user_metadata?.full_name as string | undefined) ||
+            (supaUser?.user_metadata?.name as string | undefined) ||
+            emailName;
+          const uid = Math.floor(100000 + Math.random() * 899999);
+          const profile: UserProfile = {
+            id: supaUser?.id ?? `user-${uid}`,
+            uid,
+            name: metaName,
+            language: 'Hindi',
+            avatar: (supaUser?.user_metadata?.avatar_url as string | undefined) || AVATAR_PRESETS[0],
+            coins: 5000,
+            points: 12500,
+            wealthLevel: 1,
+            charmLevel: 1,
+            vipDaysLeft: 3,
+            isVanityId: false,
+          };
+          setPendingIdentifier(`google:${supaUser?.id ?? uid}`);
+          setPendingUser(profile);
+          setDisplayName(metaName);
+          setStep('profile');
+          return;
+        }
         const oauthUrl = await getGoogleOAuthUrl('indigo://auth/callback');
         await Linking.openURL(oauthUrl);
         return;
       } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : 'Could not open Google login.');
+        setErrorMsg(err instanceof Error ? err.message : 'Google sign-in failed.');
+        return;
       } finally {
         setLoading(false);
       }
