@@ -412,13 +412,22 @@ export default function WalletScreen() {
         <View style={[styles.bodyWrap, { paddingHorizontal: horizontalPad }]}>
           {activeTab === 'Wallet' ? (
             <>
-              {/* Coins Balance */}
-              <View style={styles.coinsCard}>
+              {/* Premium Credit-Card Style Coins Balance */}
+              <LinearGradient
+                colors={['#1F130B', '#11131D']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.coinsCard}
+              >
+                <View style={StyleSheet.absoluteFillObject} pointerEvents="none">
+                   {/* Fake card chip / texture glow */}
+                   <View style={styles.cardChipGlow} />
+                </View>
                 <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={styles.coinsLabel}>Coins balance</Text>
+                  <Text style={styles.coinsLabel}>INDIGO WALLET</Text>
                   <View style={styles.coinsRow}>
-                    <Coins size={22} color="#F5D08A" />
-                    <Text style={[styles.coinsValue, isCompact && { fontSize: 22 }]}>
+                    <Coins size={26} color="#F5D08A" />
+                    <Text style={[styles.coinsValue, isCompact && { fontSize: 24 }]}>
                       {(user?.coins ?? 14850).toLocaleString()}
                     </Text>
                   </View>
@@ -430,12 +439,12 @@ export default function WalletScreen() {
                     end={{ x: 1, y: 0 }}
                     style={styles.rechargeBtn}
                   >
-                    <Text style={styles.rechargeText}>Top Up</Text>
+                    <Text style={styles.rechargeText}>+ Top Up</Text>
                   </LinearGradient>
                 </TouchableOpacity>
-              </View>
+              </LinearGradient>
 
-              {/* Daily Check-in + Refer */}
+              {/* Daily Check-in + Refer (Treasure Chest Vibe) */}
               <View style={styles.quickActionGrid}>
                 <TouchableOpacity
                   activeOpacity={0.86}
@@ -1359,32 +1368,46 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 12,
-    backgroundColor: '#11131D',
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.07)',
-    padding: 18,
+    borderRadius: 20,
+    borderWidth: 1.5,
+    borderColor: 'rgba(245, 208, 138, 0.2)',
+    padding: 22,
+    shadowColor: '#F5D08A',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.15,
+    shadowRadius: 12,
+    elevation: 8,
+    overflow: 'hidden',
   },
-  coinsLabel: { color: '#94A3B8', fontSize: 12, fontWeight: '600' },
-  coinsRow: { flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 4 },
-  coinsValue: { color: '#F8FAFC', fontSize: 25, fontWeight: '800', letterSpacing: -0.4 },
-  rechargeBtn: { paddingHorizontal: 18, paddingVertical: 11, borderRadius: RADIUS.full },
-  rechargeText: { color: '#05060A', fontSize: 13, fontWeight: '800' },
-  quickActionGrid: { flexDirection: 'row', gap: 10 },
+  cardChipGlow: {
+    position: 'absolute',
+    top: -30,
+    right: -20,
+    width: 100,
+    height: 100,
+    borderRadius: 50,
+    backgroundColor: 'rgba(245, 208, 138, 0.1)',
+  },
+  coinsLabel: { color: '#F5D08A', fontSize: 11.5, fontWeight: '800', letterSpacing: 1 },
+  coinsRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },
+  coinsValue: { color: '#F8FAFC', fontSize: 28, fontWeight: '900', letterSpacing: -0.5 },
+  rechargeBtn: { paddingHorizontal: 20, paddingVertical: 12, borderRadius: RADIUS.full, shadowColor: '#F5D08A', shadowOpacity: 0.3, shadowRadius: 6, elevation: 4 },
+  rechargeText: { color: '#05060A', fontSize: 13.5, fontWeight: '900' },
+  quickActionGrid: { flexDirection: 'row', gap: 12 },
   quickActionCard: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
     backgroundColor: '#11131D',
-    borderRadius: 16,
+    padding: 16,
+    borderRadius: 18,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.06)',
-    padding: 13,
+    borderColor: 'rgba(255,255,255,0.08)',
   },
-  quickActionDone: { borderColor: 'rgba(52,211,153,0.35)' },
-  quickActionTitle: { color: '#F8FAFC', fontSize: 13, fontWeight: '700' },
-  quickActionSub: { color: '#64748B', fontSize: 11, marginTop: 1 },
+  quickActionDone: { backgroundColor: 'rgba(52, 211, 153, 0.05)', borderColor: 'rgba(52, 211, 153, 0.2)' },
+  quickActionTitle: { color: '#F8FAFC', fontSize: 13.5, fontWeight: '800' },
+  quickActionSub: { color: '#94A3B8', fontSize: 11.5, fontWeight: '600', marginTop: 2 },
   earningsCard: {
     backgroundColor: '#11131D',
     borderRadius: 18,

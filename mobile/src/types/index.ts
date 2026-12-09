@@ -9,7 +9,7 @@ export type AppLanguage =
   | 'Kannada';
 
 export type RoomCategory = 'Video' | 'Party' | 'PK' | 'Game';
-export type VideoLayoutMode = 'solo' | 'grid';
+export type VideoLayoutMode = 'solo' | 'grid' | 'panel';
 
 export interface Room {
   id: string;

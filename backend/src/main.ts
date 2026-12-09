@@ -40,8 +40,20 @@ interface AuthUserRecord {
   isVanityId: boolean;
 }
 
+interface RoomSeat {
+  seatNo: number;
+  userId: string;
+  userName: string;
+  avatar: string;
+  locked: boolean;
+  muted: boolean;
+  speaking: boolean;
+  coinsEarned: number;
+}
+
 const pkSessions = new Map<string, PKSession>();
 const usersByIdentifier = new Map<string, AuthUserRecord>();
+const roomSeats = new Map<string, RoomSeat[]>();
 
 app.get('/health', (_req, res) => {
   res.json({ ok: true, service: 'indigo-backend', supabaseConfigured: Boolean(supabase) });
@@ -124,9 +136,58 @@ app.post('/api/livekit/token', async (req, res) => {
 });
 
 io.on('connection', (socket) => {
-  socket.on('room:join', ({ roomId }: { roomId: string }) => {
+  socket.on('room:join', ({ roomId, seatCount = 12 }: { roomId: string, seatCount?: number }) => {
     socket.join(roomId);
-    socket.emit('room:joined', { roomId });
+
+    if (!roomSeats.has(roomId)) {
+      const initialSeats: RoomSeat[] = Array.from({ length: seatCount }, (_, i) => ({
+        seatNo: i + 1,
+        userId: '',
+        userName: 'Open',
+        avatar: '',
+        locked: i === seatCount - 1,
+        muted: true,
+        speaking: false,
+        coinsEarned: 0
+      }));
+      roomSeats.set(roomId, initialSeats);
+    }
+
+    socket.emit('room:joined', { roomId, seats: roomSeats.get(roomId) });
+  });
+
+  socket.on('seat:action', ({ roomId, action, seatNo, user }: { roomId: string, action: 'take'|'leave'|'lock'|'unlock'|'mute'|'unmute', seatNo: number, user?: { id: string, name: string, avatar: string } }) => {
+    const seats = roomSeats.get(roomId);
+    if (!seats) return;
+
+    const seat = seats.find(s => s.seatNo === seatNo);
+    if (!seat) return;
+
+    if (action === 'take' && user) {
+      seat.userId = user.id;
+      seat.userName = user.name;
+      seat.avatar = user.avatar;
+      seat.muted = false;
+      seat.speaking = true;
+    } else if (action === 'leave') {
+      seat.userId = '';
+      seat.userName = 'Open';
+      seat.avatar = '';
+      seat.muted = true;
+      seat.speaking = false;
+    } else if (action === 'lock') {
+      seat.locked = true;
+    } else if (action === 'unlock') {
+      seat.locked = false;
+    } else if (action === 'mute') {
+      seat.muted = true;
+      seat.speaking = false;
+    } else if (action === 'unmute') {
+      seat.muted = false;
+      seat.speaking = true;
+    }
+
+    io.to(roomId).emit('seat:update', seats);
   });
 
   socket.on('chat:message', (payload: { roomId: string; user: string; text: string }) => {
