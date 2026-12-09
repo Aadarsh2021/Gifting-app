@@ -12,6 +12,7 @@ import {
   Platform,
   ActivityIndicator,
   Animated,
+  Linking,
   StyleSheet,
   useWindowDimensions,
 } from 'react-native';
@@ -33,6 +34,13 @@ import { useAppStore, UserProfile } from '../store/useAppStore';
 import { INDIAN_LANGUAGES } from '../data/catalog';
 import { RootStackParamList } from '../navigation/RootNavigator';
 import { authenticateUnified, updateDisplayName } from '../services/api';
+import {
+  completeOAuthFromUrl,
+  getGoogleOAuthUrl,
+  isSupabaseReady,
+  sendSupabasePhoneOtp,
+  verifySupabasePhoneOtp,
+} from '../services/supabase';
 
 const COUNTRY_CODES = [
   { code: '+91', label: 'India', flag: '🇮🇳' },
@@ -141,6 +149,51 @@ export default function AuthScreen() {
     return () => loop.stop();
   }, [glowAnim]);
 
+  useEffect(() => {
+    const handleDeepLink = async (url: string | null) => {
+      if (!url || !url.includes('auth/callback')) return;
+      setLoading(true);
+      setErrorMsg('');
+      try {
+        const data = await completeOAuthFromUrl(url);
+        const supaUser = data?.user;
+        const emailName = supaUser?.email?.split('@')[0] || 'Google_Host';
+        const metaName =
+          (supaUser?.user_metadata?.full_name as string | undefined) ||
+          (supaUser?.user_metadata?.name as string | undefined) ||
+          emailName;
+        const uid = Math.floor(100000 + Math.random() * 899999);
+        const profile: UserProfile = {
+          id: supaUser?.id ?? `user-${uid}`,
+          uid,
+          name: metaName,
+          language: 'Hindi',
+          avatar: (supaUser?.user_metadata?.avatar_url as string | undefined) || AVATAR_PRESETS[0],
+          coins: 5000,
+          points: 12500,
+          wealthLevel: 1,
+          charmLevel: 1,
+          vipDaysLeft: 3,
+          isVanityId: false,
+        };
+        setPendingIdentifier(`google:${supaUser?.id ?? uid}`);
+        setPendingUser(profile);
+        setDisplayName(metaName);
+        setStep('profile');
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : 'Google sign-in failed.');
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    void Linking.getInitialURL().then(handleDeepLink);
+    const sub = Linking.addEventListener('url', (event) => {
+      void handleDeepLink(event.url);
+    });
+    return () => sub.remove();
+  }, []);
+
   const finishLogin = (profile: UserProfile, langOverride?: string) => {
     Keyboard.dismiss();
     setActiveLanguage(langOverride || 'All');
@@ -148,7 +201,7 @@ export default function AuthScreen() {
     navigation.replace('MainTabs');
   };
 
-  const handleRequestOtp = () => {
+  const handleRequestOtp = async () => {
     if (!acceptedTerms) {
       setErrorMsg('Please confirm 18+ Terms & Privacy to continue.');
       return;
@@ -160,6 +213,20 @@ export default function AuthScreen() {
     }
     Keyboard.dismiss();
     setErrorMsg('');
+    const dial = COUNTRY_CODES[countryIdx].code;
+    const e164 = `${dial}${digits || '9820477190'}`;
+    if (isSupabaseReady) {
+      setLoading(true);
+      try {
+        await sendSupabasePhoneOtp(e164);
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : 'Could not send OTP.');
+        setLoading(false);
+        return;
+      } finally {
+        setLoading(false);
+      }
+    }
     setOtpSent(true);
   };
 
@@ -177,9 +244,59 @@ export default function AuthScreen() {
     setErrorMsg('');
 
     const dial = COUNTRY_CODES[countryIdx].code;
+    const e164 = `${dial}${digits || '9820477190'}`;
+
+    if (method === 'Google' && isSupabaseReady) {
+      setLoading(true);
+      try {
+        const oauthUrl = await getGoogleOAuthUrl('indigo://auth/callback');
+        await Linking.openURL(oauthUrl);
+        return;
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : 'Could not open Google login.');
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    if (method === 'OTP' && isSupabaseReady) {
+      setLoading(true);
+      try {
+        const verified = await verifySupabasePhoneOtp(e164, otp || '123456');
+        const supaId = verified.user?.id;
+        if (supaId) {
+          const uid = Math.floor(100000 + Math.random() * 899999);
+          const profile: UserProfile = {
+            id: supaId,
+            uid,
+            name: `User_${(digits || '7190').slice(-4)}`,
+            language: 'Hindi',
+            avatar: AVATAR_PRESETS[0],
+            coins: 5000,
+            points: 12500,
+            wealthLevel: 1,
+            charmLevel: 1,
+            vipDaysLeft: 3,
+            isVanityId: false,
+          };
+          setPendingIdentifier(`phone:${e164}`);
+          setPendingUser(profile);
+          setDisplayName(profile.name);
+          setStep('profile');
+          return;
+        }
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : 'Invalid or expired OTP.');
+        setLoading(false);
+        return;
+      } finally {
+        setLoading(false);
+      }
+    }
+
     const identifier =
       method === 'OTP'
-        ? `phone:${dial}${digits || '9820477190'}`
+        ? `phone:${e164}`
         : `${method.toLowerCase()}:demo`;
 
     setLoading(true);

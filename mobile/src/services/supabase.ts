@@ -1,0 +1,85 @@
+import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { ENV } from '../config/env';
+
+const memoryStorage = new Map<string, string>();
+
+const safeStorage = {
+  getItem: (key: string) => memoryStorage.get(key) ?? null,
+  setItem: (key: string, value: string) => {
+    memoryStorage.set(key, value);
+  },
+  removeItem: (key: string) => {
+    memoryStorage.delete(key);
+  },
+};
+
+export const isSupabaseReady = Boolean(ENV.SUPABASE_URL && ENV.SUPABASE_ANON_KEY);
+
+export const supabase: SupabaseClient | null = isSupabaseReady
+  ? createClient(ENV.SUPABASE_URL, ENV.SUPABASE_ANON_KEY, {
+      auth: {
+        storage: safeStorage,
+        autoRefreshToken: true,
+        persistSession: true,
+        detectSessionInUrl: false,
+      },
+    })
+  : null;
+
+export async function sendSupabasePhoneOtp(phoneE164: string) {
+  if (!supabase) throw new Error('Supabase is not configured');
+  const { error } = await supabase.auth.signInWithOtp({ phone: phoneE164 });
+  if (error) throw error;
+}
+
+export async function verifySupabasePhoneOtp(phoneE164: string, token: string) {
+  if (!supabase) throw new Error('Supabase is not configured');
+  const { data, error } = await supabase.auth.verifyOtp({
+    phone: phoneE164,
+    token,
+    type: 'sms',
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function getGoogleOAuthUrl(redirectTo: string): Promise<string> {
+  if (!supabase) throw new Error('Supabase is not configured');
+  const { data, error } = await supabase.auth.signInWithOAuth({
+    provider: 'google',
+    options: {
+      redirectTo,
+      skipBrowserRedirect: true,
+    },
+  });
+  if (error || !data?.url) throw error ?? new Error('Could not start Google sign-in');
+  return data.url;
+}
+
+export async function completeOAuthFromUrl(url: string) {
+  if (!supabase) throw new Error('Supabase is not configured');
+  const hashPart = url.split('#')[1] ?? '';
+  const queryPart = url.split('?')[1]?.split('#')[0] ?? '';
+  const params = new URLSearchParams(hashPart || queryPart);
+
+  const accessToken = params.get('access_token');
+  const refreshToken = params.get('refresh_token');
+  const code = params.get('code');
+
+  if (accessToken && refreshToken) {
+    const { data, error } = await supabase.auth.setSession({
+      access_token: accessToken,
+      refresh_token: refreshToken,
+    });
+    if (error) throw error;
+    return data;
+  }
+
+  if (code) {
+    const { data, error } = await supabase.auth.exchangeCodeForSession(code);
+    if (error) throw error;
+    return data;
+  }
+
+  throw new Error('Missing auth tokens in Google callback URL');
+}

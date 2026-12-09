@@ -1,7 +1,8 @@
 {
   "expo": {
     "name": "Indigo",
-    "slug": "indigo",
+    "slug": "lush-voice-party",
+    "scheme": "indigo",
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
