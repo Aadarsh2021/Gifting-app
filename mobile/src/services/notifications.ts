@@ -1,12 +1,28 @@
 import { Platform } from 'react-native';
-import * as Notifications from 'expo-notifications';
+import { requireOptionalNativeModule } from 'expo-modules-core';
+import type * as NotificationsTypes from 'expo-notifications';
 import Constants from 'expo-constants';
 import { isUuid, supabase } from './supabase';
 
 let handlerConfigured = false;
 
+function getNotificationsModule(): typeof NotificationsTypes | null {
+  if (Platform.OS === 'web') return null;
+  try {
+    if (!requireOptionalNativeModule('ExpoPushTokenManager')) {
+      return null;
+    }
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require('expo-notifications') as typeof NotificationsTypes;
+  } catch {
+    return null;
+  }
+}
+
 export function configureForegroundNotifications() {
   if (handlerConfigured) return;
+  const Notifications = getNotificationsModule();
+  if (!Notifications) return;
   handlerConfigured = true;
   try {
     Notifications.setNotificationHandler({
@@ -22,7 +38,8 @@ export function configureForegroundNotifications() {
 }
 
 export async function registerAndSavePushToken(userId?: string): Promise<string | null> {
-  if (Platform.OS === 'web') return null;
+  const Notifications = getNotificationsModule();
+  if (!Notifications) return null;
   try {
     configureForegroundNotifications();
 

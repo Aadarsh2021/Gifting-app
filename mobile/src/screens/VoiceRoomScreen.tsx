@@ -525,8 +525,11 @@ export default function VoiceRoomScreen() {
       });
 
     const socket = getSocket();
-    void connectSocketWithAuth();
-    socket.emit('room:join', { roomId: route.params.roomId, seatCount: totalSeats });
+    void connectSocketWithAuth().then((authedSocket) => {
+      if (active) {
+        authedSocket.emit('room:join', { roomId: route.params.roomId, seatCount: totalSeats });
+      }
+    });
 
     const applySeats = (seatList: SeatInfo[]) => {
       setSeats(seatList);
