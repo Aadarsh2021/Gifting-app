@@ -209,11 +209,7 @@ export default function ChatScreen() {
           .or(`sender_id.eq.${user.id},receiver_id.eq.${user.id}`)
           .order('created_at', { ascending: true })
           .limit(120),
-        supabase
-          .from('users')
-          .select('id, name, avatar_url, language')
-          .neq('id', user.id)
-          .limit(20),
+        supabase.rpc('list_public_profiles', { p_limit: 20 }),
       ]);
 
       const directory = new Map<string, { name: string; avatar: string; badge: string }>();

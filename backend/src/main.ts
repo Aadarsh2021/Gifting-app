@@ -6,6 +6,8 @@ dotenv.config();
 import express, { Request, Response } from 'express';
 import http from 'http';
 import cors from 'cors';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
 import { Server } from 'socket.io';
 import { AccessToken } from 'livekit-server-sdk';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
@@ -61,12 +63,37 @@ interface CheckoutOrderMeta {
   userEmail?: string;
 }
 
+const allowedOrigins = process.env.CORS_ORIGIN
+  ? process.env.CORS_ORIGIN.split(',').map((o) => o.trim()).filter(Boolean)
+  : '*';
+
 const app = express();
-app.use(cors());
-app.use(express.json());
+app.use(helmet({ contentSecurityPolicy: false }));
+app.use(cors({ origin: allowedOrigins }));
+app.use(express.json({ limit: '100kb' }));
+
+const generalLimiter = rateLimit({
+  windowMs: 60_000,
+  max: 120,
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+const strictLimiter = rateLimit({
+  windowMs: 60_000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+app.use('/api/', generalLimiter);
+app.use(
+  ['/api/payments', '/api/payouts', '/api/kyc', '/api/account', '/api/notifications', '/api/games'],
+  strictLimiter,
+);
 
 const server = http.createServer(app);
-const io = new Server(server, { cors: { origin: '*' } });
+const io = new Server(server, { cors: { origin: allowedOrigins } });
 
 const supabaseUrl = process.env.SUPABASE_URL;
 const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -301,6 +328,10 @@ app.get('/health', (_req, res) => {
 });
 
 app.post('/api/auth/continue', (req, res) => {
+  if (supabase && process.env.ALLOW_LEGACY_AUTH !== 'true') {
+    res.status(410).json({ error: 'Legacy auth disabled; use Supabase Phone OTP or Google Sign-In' });
+    return;
+  }
   const { identifier, method = 'OTP' } = req.body as {
     identifier?: string;
     method?: 'OTP' | 'Google' | 'Apple';
@@ -336,6 +367,10 @@ app.post('/api/auth/continue', (req, res) => {
 });
 
 app.post('/api/auth/name', (req, res) => {
+  if (supabase && process.env.ALLOW_LEGACY_AUTH !== 'true') {
+    res.status(410).json({ error: 'Legacy auth disabled; use Supabase profile update' });
+    return;
+  }
   const { identifier, name } = req.body as { identifier?: string; name?: string };
   const normalized = (identifier || '').trim().toLowerCase();
   const cleanName = (name || '').trim();
@@ -367,8 +402,13 @@ app.post('/api/livekit/token', async (req, res) => {
     return;
   }
 
-  const apiKey = process.env.LIVEKIT_API_KEY || 'devkey';
-  const apiSecret = process.env.LIVEKIT_API_SECRET || 'secret';
+  const apiKey = process.env.LIVEKIT_API_KEY || (process.env.NODE_ENV === 'production' ? '' : 'devkey');
+  const apiSecret =
+    process.env.LIVEKIT_API_SECRET || (process.env.NODE_ENV === 'production' ? '' : 'secret');
+  if (!apiKey || !apiSecret) {
+    res.status(503).json({ error: 'LiveKit credentials are not configured' });
+    return;
+  }
 
   const token = new AccessToken(apiKey, apiSecret, {
     identity: authUser.id,

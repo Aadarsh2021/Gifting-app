@@ -4,13 +4,50 @@ import { ENV } from '../config/env';
 
 const memoryStorage = new Map<string, string>();
 
+const hasNativeAsyncStorage = Boolean(
+  (TurboModuleRegistry && TurboModuleRegistry.get('RNCAsyncStorage')) ||
+    NativeModules.RNCAsyncStorage ||
+    NativeModules.PlatformLocalStorage,
+);
+
+const asyncStorageModule = hasNativeAsyncStorage
+  ? (require('@react-native-async-storage/async-storage').default as {
+      getItem: (key: string) => Promise<string | null>;
+      setItem: (key: string, value: string) => Promise<void>;
+      removeItem: (key: string) => Promise<void>;
+    })
+  : null;
+
 const safeStorage = {
-  getItem: (key: string) => memoryStorage.get(key) ?? null,
-  setItem: (key: string, value: string) => {
-    memoryStorage.set(key, value);
+  getItem: async (key: string) => {
+    if (asyncStorageModule) {
+      try {
+        return await asyncStorageModule.getItem(key);
+      } catch {
+        // Fallback to in-memory map
+      }
+    }
+    return memoryStorage.get(key) ?? null;
   },
-  removeItem: (key: string) => {
+  setItem: async (key: string, value: string) => {
+    memoryStorage.set(key, value);
+    if (asyncStorageModule) {
+      try {
+        await asyncStorageModule.setItem(key, value);
+      } catch {
+        // Ignore storage write failure in fallback mode
+      }
+    }
+  },
+  removeItem: async (key: string) => {
     memoryStorage.delete(key);
+    if (asyncStorageModule) {
+      try {
+        await asyncStorageModule.removeItem(key);
+      } catch {
+        // Ignore storage remove failure in fallback mode
+      }
+    }
   },
 };
 
