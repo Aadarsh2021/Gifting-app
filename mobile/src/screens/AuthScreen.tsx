@@ -348,7 +348,11 @@ export default function AuthScreen() {
           setStep('profile');
           return;
         }
-        const oauthUrl = await getGoogleOAuthUrl('indigo://auth/callback');
+        const redirectUrl =
+          Platform.OS === 'android'
+            ? 'com.lushsoftware.indigo://auth/callback'
+            : 'indigo://auth/callback';
+        const oauthUrl = await getGoogleOAuthUrl(redirectUrl);
         await Linking.openURL(oauthUrl);
         return;
       } catch (err) {

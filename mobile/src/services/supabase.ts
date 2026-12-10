@@ -153,6 +153,11 @@ export async function completeOAuthFromUrl(url: string) {
   const queryPart = url.split('?')[1]?.split('#')[0] ?? '';
   const params = new URLSearchParams(hashPart || queryPart);
 
+  const oauthError = params.get('error_description') || params.get('error');
+  if (oauthError) {
+    throw new Error(oauthError);
+  }
+
   const accessToken = params.get('access_token');
   const refreshToken = params.get('refresh_token');
   const code = params.get('code');

@@ -59,16 +59,19 @@ export type RootStackParamList = {
   NotFound: undefined;
 };
 
+const isCallbackDeepLink = (url: string | null | undefined) =>
+  Boolean(url && (url.includes('payment/callback') || url.includes('auth/callback')));
+
 const linking: LinkingOptions<RootStackParamList> = {
-  prefixes: ['indigo://', 'https://indigo.live'],
+  prefixes: ['indigo://', 'com.lushsoftware.indigo://', 'https://indigo.live'],
   async getInitialURL() {
     const url = await Linking.getInitialURL();
-    if (url && url.startsWith('indigo://payment/callback')) return null;
+    if (isCallbackDeepLink(url)) return null;
     return url;
   },
   subscribe(listener) {
     const sub = Linking.addEventListener('url', ({ url }) => {
-      if (url.startsWith('indigo://payment/callback')) return;
+      if (isCallbackDeepLink(url)) return;
       listener(url);
     });
     return () => sub.remove();
