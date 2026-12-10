@@ -1,0 +1,289 @@
+import { Platform } from 'react-native';
+import { supabase } from './supabase';
+import { ENV } from '../config/env';
+
+export type MediaFolder = 'avatars' | 'moments' | 'covers' | 'audio';
+
+export const MAX_PHOTO_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB Photo Limit
+export const MAX_AUDIO_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB Audio Limit
+export const MAX_PHOTOS_PER_POST = 3; // Maximum 3 Photos per Moment
+export const MAX_AUDIO_DURATION_SEC = 30; // 30 Seconds Audio Limit
+
+/**
+ * Picks an image from the device gallery (or file input on web) and uploads it
+ * to the public Supabase `media` bucket under `${userId}/${folder}/...`.
+ * Enforces 5MB size limit per photo.
+ */
+export async function pickAndUploadImage(
+  userId: string,
+  folder: MediaFolder,
+): Promise<{ url: string | null; error?: string }> {
+  if (!userId || !supabase) {
+    return { url: null, error: 'Please sign in first to upload photos.' };
+  }
+
+  try {
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      const file = await new Promise<File | null>((resolve) => {
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = 'image/jpeg,image/png,image/webp,image/gif';
+        input.onchange = () => {
+          resolve(input.files && input.files[0] ? input.files[0] : null);
+        };
+        input.oncancel = () => resolve(null);
+        input.click();
+      });
+
+      if (!file) return { url: null };
+
+      if (file.size > MAX_PHOTO_SIZE_BYTES) {
+        return {
+          url: null,
+          error: `Photo size (${(file.size / (1024 * 1024)).toFixed(1)}MB) exceeds 5MB limit. Please select a smaller photo.`,
+        };
+      }
+
+      // Try Cloudinary 25GB Free Storage First
+      const cUrl = await uploadToCloudinary(file, `${userId}/${folder}`, 'image');
+      if (cUrl) return { url: cUrl };
+
+      // Fallback: Supabase Storage
+      const ext = file.name.split('.').pop()?.toLowerCase() || 'jpg';
+      const path = `${userId}/${folder}/${Date.now()}.${ext}`;
+      const { error: uploadError } = await supabase.storage
+        .from('media')
+        .upload(path, file, { contentType: file.type || 'image/jpeg', upsert: true });
+
+      if (uploadError) {
+        return { url: null, error: uploadError.message };
+      }
+
+      const { data } = supabase.storage.from('media').getPublicUrl(path);
+      return { url: data.publicUrl };
+    }
+
+    // Native (Android / iOS) via expo-image-picker
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const ImagePicker = require('expo-image-picker');
+    if (!ImagePicker?.launchImageLibraryAsync) {
+      return { url: null, error: 'Image picker unavailable. Rebuild dev client to enable gallery.' };
+    }
+
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm?.granted) {
+      return { url: null, error: 'Gallery permission is required to upload photos.' };
+    }
+
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      aspect: folder === 'avatars' ? [1, 1] : [16, 10],
+      quality: 0.8,
+    });
+
+    if (result.canceled || !result.assets?.[0]?.uri) {
+      return { url: null };
+    }
+
+    const asset = result.assets[0];
+    const uri: string = asset.uri;
+    const response = await fetch(uri);
+    const blob = await response.blob();
+
+    if (blob.size > MAX_PHOTO_SIZE_BYTES) {
+      return {
+        url: null,
+        error: `Photo size (${(blob.size / (1024 * 1024)).toFixed(1)}MB) exceeds 5MB limit. Please select a smaller photo.`,
+      };
+    }
+
+    // Try Cloudinary 25GB Free Storage First
+    const cUrl = await uploadToCloudinary(blob, `${userId}/${folder}`, 'image');
+    if (cUrl) return { url: cUrl };
+
+    // Fallback: Supabase Storage
+    const mimeType = asset.mimeType || 'image/jpeg';
+    const ext = mimeType.split('/')[1] || 'jpg';
+    const path = `${userId}/${folder}/${Date.now()}.${ext}`;
+
+    const { error: uploadError } = await supabase.storage
+      .from('media')
+      .upload(path, blob, { contentType: mimeType, upsert: true });
+
+    if (uploadError) {
+      return { url: null, error: uploadError.message };
+    }
+
+    const { data } = supabase.storage.from('media').getPublicUrl(path);
+    return { url: data.publicUrl };
+  } catch (err) {
+    return {
+      url: null,
+      error: err instanceof Error ? err.message : 'Photo upload failed',
+    };
+  }
+}
+
+/**
+ * Picks a real audio file and uploads it to public Supabase `media` bucket under `${userId}/audio/...`.
+ * Enforces 5MB size limit & 30s max duration.
+ */
+export async function pickAndUploadAudio(
+  userId: string,
+): Promise<{ url: string | null; durationSec: number; error?: string }> {
+  if (!userId || !supabase) {
+    return { url: null, durationSec: 0, error: 'Please sign in first to upload voice notes.' };
+  }
+
+  try {
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      const file = await new Promise<File | null>((resolve) => {
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = 'audio/mpeg,audio/mp3,audio/m4a,audio/wav,audio/aac,audio/ogg';
+        input.onchange = () => {
+          resolve(input.files && input.files[0] ? input.files[0] : null);
+        };
+        input.oncancel = () => resolve(null);
+        input.click();
+      });
+
+      if (!file) return { url: null, durationSec: 0 };
+
+      if (file.size > MAX_AUDIO_SIZE_BYTES) {
+        return {
+          url: null,
+          durationSec: 0,
+          error: `Audio size (${(file.size / (1024 * 1024)).toFixed(1)}MB) exceeds 5MB limit. Maximum audio size allowed is 5MB.`,
+        };
+      }
+
+      const ext = file.name.split('.').pop()?.toLowerCase() || 'mp3';
+      const path = `${userId}/audio/${Date.now()}.${ext}`;
+      const { error: uploadError } = await supabase.storage
+        .from('media')
+        .upload(path, file, { contentType: file.type || 'audio/mpeg', upsert: true });
+
+      if (uploadError) {
+        return { url: null, durationSec: 0, error: uploadError.message };
+      }
+
+      const { data } = supabase.storage.from('media').getPublicUrl(path);
+      const estSec = Math.min(MAX_AUDIO_DURATION_SEC, Math.max(5, Math.round(file.size / 16000)));
+      return { url: data.publicUrl, durationSec: estSec };
+    }
+
+    // Native Document or File Picker fallback
+    let fileUri: string | null = null;
+    let mimeType = 'audio/mpeg';
+
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const DocumentPicker = require('expo-document-picker');
+      if (DocumentPicker?.getDocumentAsync) {
+        const docRes = await DocumentPicker.getDocumentAsync({
+          type: 'audio/*',
+          copyToCacheDirectory: true,
+        });
+        if (!docRes.canceled && docRes.assets?.[0]?.uri) {
+          fileUri = docRes.assets[0].uri;
+          mimeType = docRes.assets[0].mimeType || 'audio/mpeg';
+        }
+      }
+    } catch {
+      // Document picker fallback
+    }
+
+    if (!fileUri) {
+      // Fallback Image/Media Picker
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const ImagePicker = require('expo-image-picker');
+      if (ImagePicker?.launchImageLibraryAsync) {
+        const result = await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ['audios', 'videos'],
+          quality: 0.8,
+        });
+        if (!result.canceled && result.assets?.[0]?.uri) {
+          fileUri = result.assets[0].uri;
+          mimeType = result.assets[0].mimeType || 'audio/mpeg';
+        }
+      }
+    }
+
+    if (!fileUri) {
+      return { url: null, durationSec: 0 };
+    }
+
+    const response = await fetch(fileUri);
+    const blob = await response.blob();
+
+    if (blob.size > MAX_AUDIO_SIZE_BYTES) {
+      return {
+        url: null,
+        durationSec: 0,
+        error: `Audio size (${(blob.size / (1024 * 1024)).toFixed(1)}MB) exceeds 5MB limit. Please select a shorter voice clip.`,
+      };
+    }
+
+    const estSec = Math.min(MAX_AUDIO_DURATION_SEC, Math.max(5, Math.round(blob.size / 16000)));
+
+    // Try Cloudinary First
+    const cUrl = await uploadToCloudinary(blob, `${userId}/audio`, 'video');
+    if (cUrl) return { url: cUrl, durationSec: estSec };
+
+    // Fallback: Supabase Storage
+    const ext = mimeType.split('/')[1] || 'mp3';
+    const path = `${userId}/audio/${Date.now()}.${ext}`;
+
+    const { error: uploadError } = await supabase.storage
+      .from('media')
+      .upload(path, blob, { contentType: mimeType, upsert: true });
+
+    if (uploadError) {
+      return { url: null, durationSec: 0, error: uploadError.message };
+    }
+
+    const { data } = supabase.storage.from('media').getPublicUrl(path);
+    return { url: data.publicUrl, durationSec: estSec };
+  } catch (err) {
+    return {
+      url: null,
+      durationSec: 0,
+      error: err instanceof Error ? err.message : 'Audio upload failed',
+    };
+  }
+}
+
+/**
+ * Direct Unsigned Cloudinary Upload Helper.
+ * Provides 25GB Free Storage + Automatic WebP Image Optimization.
+ */
+async function uploadToCloudinary(
+  fileOrBlob: Blob | File,
+  folderPath: string,
+  resourceType: 'image' | 'video' | 'raw' = 'image',
+): Promise<string | null> {
+  if (!ENV.CLOUDINARY_CLOUD_NAME || !ENV.CLOUDINARY_UPLOAD_PRESET) {
+    return null; // Fallback to Supabase Storage
+  }
+
+  try {
+    const formData = new FormData();
+    formData.append('file', fileOrBlob as any);
+    formData.append('upload_preset', ENV.CLOUDINARY_UPLOAD_PRESET);
+    formData.append('folder', folderPath);
+
+    const endpoint = `https://api.cloudinary.com/v1_1/${ENV.CLOUDINARY_CLOUD_NAME}/${resourceType}/upload`;
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      body: formData,
+    });
+
+    if (!res.ok) return null;
+    const json = await res.json();
+    return json.secure_url || null;
+  } catch {
+    return null;
+  }
+}

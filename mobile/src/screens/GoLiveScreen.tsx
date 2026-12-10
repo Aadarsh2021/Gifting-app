@@ -5,14 +5,30 @@ import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Radio } from 'lucide-react-native';
 import { COLORS, RADIUS, SPACING } from '../theme/tokens';
 import { RootStackParamList } from '../navigation/RootNavigator';
+import { useAppStore } from '../store/useAppStore';
+import { AppLanguage } from '../types';
 
 export default function GoLiveScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const { user, createRoom } = useAppStore();
   const [title, setTitle] = useState('My Voice Party Room');
 
   const launchRoom = () => {
     const roomId = `room-${Math.floor(1000 + Math.random() * 9000)}`;
-    navigation.navigate('VoiceRoom', { roomId, title: title.trim() || 'Voice Party Room' });
+    const roomTitle = title.trim() || 'Voice Party Room';
+    const hostName = user?.name || 'Host';
+    void createRoom({
+      id: roomId,
+      title: roomTitle,
+      lang: (user?.language as AppLanguage) || 'Hindi',
+      host: hostName,
+      listeners: 1,
+      category: 'Party',
+      maxSeats: 12,
+      seatCount: 12,
+      hostAvatar: user?.avatar,
+    });
+    navigation.navigate('VoiceRoom', { roomId, title: roomTitle, hostName, category: 'Party' });
   };
 
   return (

@@ -1,4 +1,4 @@
-# Lush Voice Party MVP (Android + iOS)
+# Indigo (Android + iOS)
 
 Clean monorepo setup for our next-gen social voice party, live PK, and casual gaming MVP.
 

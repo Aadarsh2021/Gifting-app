@@ -1,35 +1,70 @@
 {
   "expo": {
-    "name": "LushVoiceParty",
+    "name": "Indigo",
     "slug": "lush-voice-party",
+    "scheme": "indigo",
     "version": "1.0.0",
     "orientation": "portrait",
+    "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0B0F19"
+    },
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.lushsoftware.voiceparty",
+      "bundleIdentifier": "com.lushsoftware.indigo",
       "infoPlist": {
         "NSMicrophoneUsageDescription": "Voice party rooms mein baat karne ke liye microphone permission zaroori hai.",
         "ITSAppUsesNonExemptEncryption": false
       }
     },
     "android": {
-      "package": "com.lushsoftware.voiceparty",
+      "package": "com.lushsoftware.indigo",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "backgroundColor": "#0B0F19"
+      },
       "permissions": [
         "android.permission.RECORD_AUDIO",
         "android.permission.MODIFY_AUDIO_SETTINGS",
-        "android.permission.INTERNET"
+        "android.permission.CAMERA",
+        "android.permission.INTERNET",
+        "android.permission.POST_NOTIFICATIONS"
       ]
     },
     "plugins": [
       "@livekit/react-native-expo-plugin",
-      "expo-asset"
+      "expo-asset",
+      "@react-native-google-signin/google-signin",
+      [
+        "expo-notifications",
+        {
+          "color": "#F5D08A"
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "enableProguardInReleaseBuilds": true,
+            "enableShrinkResourcesInReleaseBuilds": true,
+            "useLegacyPackaging": true,
+            "buildArchs": ["arm64-v8a"]
+          }
+        }
+      ]
     ],
     "extra": {
       "eas": {
         "projectId": "e1c67ce3-08b5-420d-bb63-46b07e38e3b7"
       }
     },
-    "owner": "aadarsh-93105"
+    "owner": "aadarsh-93105",
+    "web": {
+      "bundler": "metro"
+    }
   }
 }
