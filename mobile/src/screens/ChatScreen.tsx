@@ -37,8 +37,101 @@ import { useAppStore } from '../store/useAppStore';
 import UserProfileModal, { PublicProfileData } from '../components/UserProfileModal';
 import ReportModal, { ReportTarget } from '../components/ReportModal';
 import AppDialog, { AppDialogConfig } from '../components/AppDialog';
-import { isUuid, supabase } from '../services/supabase';
-import { notifyDmApi } from '../services/api';
+import { isUuid, sendCallBroadcast, supabase } from '../services/supabase';
+import { fetchLiveKitToken, notifyDmApi } from '../services/api';
+import { AudioSession, LiveKitRoom, VideoTrack, useLocalParticipant, useRoomContext, useTracks } from '../services/livekit';
+import { connectSocketWithAuth, getSocket } from '../services/socket';
+import { ENV } from '../config/env';
+import { Track } from 'livekit-client';
+import type { TrackReference } from '@livekit/components-react';
+
+function CallMediaBridge({
+  muted,
+  speakerOn,
+  videoEnabled,
+  frontCamera,
+  onTracks,
+}: {
+  muted: boolean;
+  speakerOn: boolean;
+  videoEnabled: boolean;
+  frontCamera: boolean;
+  onTracks: (tracks: TrackReference[]) => void;
+}) {
+  const { localParticipant } = useLocalParticipant();
+  const room = useRoomContext();
+  const tracks = useTracks([Track.Source.Camera]) as TrackReference[];
+  const prevFrontRef = useRef(frontCamera);
+
+  useEffect(() => {
+    void AudioSession.startAudioSession();
+    return () => {
+      void AudioSession.stopAudioSession();
+    };
+  }, []);
+
+  useEffect(() => {
+    const outDevice = speakerOn
+      ? Platform.OS === 'ios'
+        ? 'force_speaker'
+        : 'speaker'
+      : Platform.OS === 'ios'
+        ? 'default'
+        : 'earpiece';
+    void AudioSession.selectAudioOutput(outDevice).catch(() => undefined);
+    void AudioSession.setDefaultRemoteAudioTrackVolume(speakerOn ? 1 : 0).catch(() => undefined);
+
+    if (room?.remoteParticipants) {
+      room.remoteParticipants.forEach((participant) => {
+        participant.audioTrackPublications.forEach((pub) => {
+          const track = pub.track as unknown as {
+            setVolume?: (v: number) => void;
+            mediaStreamTrack?: { enabled: boolean };
+          } | undefined;
+          if (track?.setVolume) track.setVolume(speakerOn ? 1 : 0);
+          if (track?.mediaStreamTrack) track.mediaStreamTrack.enabled = speakerOn;
+        });
+      });
+    }
+  }, [room, speakerOn]);
+
+  useEffect(() => {
+    if (!localParticipant) return;
+    void localParticipant.setMicrophoneEnabled(!muted, {
+      noiseSuppression: true,
+      echoCancellation: true,
+      autoGainControl: true,
+    });
+    const facingMode = frontCamera ? 'user' : 'environment';
+    const camPub = localParticipant.getTrackPublication(Track.Source.Camera);
+    if (videoEnabled && camPub?.track && prevFrontRef.current !== frontCamera) {
+      const localTrack = camPub.track as unknown as {
+        restartTrack?: (opts: { facingMode: 'user' | 'environment' }) => Promise<void>;
+      };
+      if (typeof localTrack.restartTrack === 'function') {
+        void localTrack.restartTrack({ facingMode }).catch(() => {
+          void localParticipant.setCameraEnabled(false).then(() =>
+            localParticipant.setCameraEnabled(true, { facingMode }),
+          );
+        });
+      } else {
+        void localParticipant.setCameraEnabled(false).then(() =>
+          localParticipant.setCameraEnabled(true, { facingMode }),
+        );
+      }
+    } else {
+      void localParticipant.setCameraEnabled(videoEnabled, { facingMode });
+    }
+    prevFrontRef.current = frontCamera;
+  }, [localParticipant, muted, videoEnabled, frontCamera]);
+
+  useEffect(() => {
+    const published = tracks.filter((t) => Boolean(t?.publication?.track));
+    onTracks(published);
+  }, [tracks, onTracks]);
+
+  return null;
+}
 
 interface DmMessage {
   id: string;
@@ -137,10 +230,20 @@ function formatDmTime(iso?: string | null): string {
 export default function ChatScreen() {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
-  const { user, blockedUsers, blockedUserIds } = useAppStore();
+  const {
+    user,
+    blockedUsers,
+    blockedUserIds,
+    activeCallSession,
+    setActiveCallSession,
+    callStatusEvent,
+    setCallStatusEvent,
+    setUnreadDmCount,
+    setDmBanner,
+  } = useAppStore();
 
   const [inboxTab, setInboxTab] = useState<'Chats' | 'System'>('Chats');
-  const [threads, setThreads] = useState<ChatThread[]>(INITIAL_THREADS);
+  const [threads, setThreads] = useState<ChatThread[]>([]);
   const [remoteContacts, setRemoteContacts] = useState<
     { partnerId?: string; name: string; badge: string; avatar: string }[]
   >([]);
@@ -161,18 +264,162 @@ export default function ChatScreen() {
   const [callSeconds, setCallSeconds] = useState(0);
   const [callMuted, setCallMuted] = useState(false);
   const [callSpeaker, setCallSpeaker] = useState(true);
+  const [callRoomId, setCallRoomId] = useState<string | null>(null);
+  const [callLkToken, setCallLkToken] = useState<string | null>(null);
+  const [callTracks, setCallTracks] = useState<TrackReference[]>([]);
+  const [swapCallViews, setSwapCallViews] = useState(false);
   const replyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dmScrollRef = useRef<ScrollView>(null);
 
+  const endCurrentCall = React.useCallback(
+    (notifyPeer = true) => {
+      if (notifyPeer && callRoomId && callTarget?.partnerId) {
+        getSocket().emit('call:end', {
+          callRoomId,
+          targetUserId: callTarget.partnerId,
+        });
+        void sendCallBroadcast(callTarget.partnerId, 'call:ended', {
+          callRoomId,
+        });
+
+        // Persist call log entry into DM chat
+        const label =
+          callState === 'connected' && callSeconds > 0
+            ? `[CALL_LOG]:${callMode}:ended:${Math.floor(callSeconds / 60)}m ${callSeconds % 60}s`
+            : `[CALL_LOG]:${callMode}:missed:0s`;
+        const targetId = callTarget.partnerId;
+        if (supabase && user && isUuid(user.id) && isUuid(targetId)) {
+          void supabase.from('dm_messages').insert({
+            sender_id: user.id,
+            receiver_id: targetId,
+            text: label,
+          });
+        }
+        setThreads((prev) =>
+          prev.map((t) =>
+            t.partnerId === targetId
+              ? {
+                  ...t,
+                  time: 'Now',
+                  messages: [
+                    ...t.messages,
+                    { id: `call-${Date.now()}`, fromMe: true, text: label, time: 'Now' },
+                  ],
+                }
+              : t,
+          ),
+        );
+      }
+      setCallTarget(null);
+      setCallRoomId(null);
+      setCallLkToken(null);
+      setCallTracks([]);
+      setSwapCallViews(false);
+      setActiveCallSession(null);
+      setCallStatusEvent(null);
+    },
+    [callRoomId, callTarget, callState, callSeconds, callMode, user, setActiveCallSession, setCallStatusEvent],
+  );
+
   const startCall = (target: ChatThread, mode: 'voice' | 'video') => {
+    if (!target.partnerId || !isUuid(target.partnerId)) {
+      setDialog({
+        title: 'Call Unavailable',
+        message: 'Live voice/video call sirf real Indigo users ke saath available hai.',
+        tone: 'info',
+        confirmLabel: 'OK',
+      });
+      return;
+    }
+    const partnerId = target.partnerId;
+    const myId = user?.id || 'guest';
+    const roomId = `call-${[myId, partnerId].sort().join('-')}`;
     setActiveId(null);
     setCallMode(mode);
     setCallCameraOn(mode === 'video');
     setCallFrontCamera(true);
     setCallMuted(false);
     setCallSpeaker(true);
+    setCallSeconds(0);
+    setCallState('ringing');
+    setSwapCallViews(false);
+    setCallRoomId(roomId);
     setCallTarget(target);
+
+    const invitePayload = {
+      callRoomId: roomId,
+      callerUserId: myId,
+      targetUserId: partnerId,
+      callerName: user?.name || 'Indigo User',
+      callerAvatar: user?.avatar || '',
+      mode,
+    };
+
+    void connectSocketWithAuth().then((authedSocket) => {
+      authedSocket.emit('call:invite', invitePayload);
+    });
+    void sendCallBroadcast(partnerId, 'call:incoming', invitePayload);
+
+    void fetchLiveKitToken({
+      roomId,
+      userId: myId,
+      userName: user?.name || 'Indigo User',
+      canPublish: true,
+    })
+      .then((token) => setCallLkToken(token))
+      .catch(() => {});
   };
+
+  useEffect(() => {
+    if (!activeCallSession || !user) return;
+    setActiveId(null);
+    setCallMode(activeCallSession.mode);
+    setCallCameraOn(activeCallSession.mode === 'video');
+    setCallFrontCamera(true);
+    setCallMuted(false);
+    setCallSpeaker(true);
+    setCallSeconds(0);
+    setCallState('connected');
+    setCallRoomId(activeCallSession.callRoomId);
+    setCallTarget({
+      id: `dm-${activeCallSession.partnerId}`,
+      partnerId: activeCallSession.partnerId,
+      name: activeCallSession.partnerName,
+      badge: 'Live',
+      avatar: activeCallSession.partnerAvatar || `https://i.pravatar.cc/120?u=${activeCallSession.partnerId}`,
+      online: true,
+      unread: 0,
+      time: 'Now',
+      messages: [],
+    });
+
+    void fetchLiveKitToken({
+      roomId: activeCallSession.callRoomId,
+      userId: user.id,
+      userName: user.name,
+      canPublish: true,
+    })
+      .then((token) => setCallLkToken(token))
+      .catch(() => {});
+  }, [activeCallSession, user]);
+
+  useEffect(() => {
+    if (!callStatusEvent || !callRoomId || callStatusEvent.callRoomId !== callRoomId) return;
+    if (callStatusEvent.status === 'accepted') {
+      setCallState('connected');
+      setCallStatusEvent(null);
+    } else if (callStatusEvent.status === 'rejected') {
+      endCurrentCall(false);
+      setDialog({
+        title: 'Call Declined',
+        message: 'User is busy or declined the call.',
+        tone: 'info',
+        confirmLabel: 'OK',
+      });
+    } else if (callStatusEvent.status === 'ended') {
+      endCurrentCall(false);
+    }
+  }, [callStatusEvent, callRoomId, endCurrentCall, setCallStatusEvent]);
 
   const isCompact = width < 360;
   const isTablet = width >= 600;
@@ -186,12 +433,10 @@ export default function ChatScreen() {
   }, []);
 
   useEffect(() => {
-    if (!callTarget) return;
-    setCallState('ringing');
-    setCallSeconds(0);
-    const ringTimer = setTimeout(() => setCallState('connected'), 1100);
-    return () => clearTimeout(ringTimer);
-  }, [callTarget]);
+    if (callMode === 'voice' && callTracks.some((t) => !t.participant.isLocal)) {
+      setCallMode('video');
+    }
+  }, [callMode, callTracks]);
 
   useEffect(() => {
     if (!callTarget || callState !== 'connected') return;
@@ -220,7 +465,9 @@ export default function ChatScreen() {
         const avatar = String(u.avatar_url || `https://i.pravatar.cc/120?u=${uid}`);
         const badge = String(u.language || 'Hindi');
         directory.set(uid, { name, avatar, badge });
-        contactsList.push({ partnerId: uid, name, badge, avatar });
+        if (uid !== user.id) {
+          contactsList.push({ partnerId: uid, name, badge, avatar });
+        }
       }
       if (contactsList.length > 0) {
         setRemoteContacts(contactsList);
@@ -258,10 +505,8 @@ export default function ChatScreen() {
         grouped.set(partnerId, existing);
       }
 
-      if (grouped.size > 0) {
-        const remoteThreads = Array.from(grouped.values()).reverse();
-        setThreads([...remoteThreads, ...INITIAL_THREADS]);
-      }
+      const remoteThreads = Array.from(grouped.values()).reverse();
+      setThreads(remoteThreads);
     } catch {
       // Graceful offline fallback
     }
@@ -269,9 +514,31 @@ export default function ChatScreen() {
 
   useFocusEffect(
     React.useCallback(() => {
+      setUnreadDmCount(0);
+      setDmBanner(null);
       void loadDmsFromSupabase();
-    }, [loadDmsFromSupabase]),
+    }, [loadDmsFromSupabase, setUnreadDmCount, setDmBanner]),
   );
+
+  useEffect(() => {
+    if (!supabase || !user || !isUuid(user.id)) return;
+    const channel = supabase
+      .channel(`realtime-dms-${user.id}`)
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'dm_messages' },
+        (payload) => {
+          const row = payload.new as { sender_id?: string; receiver_id?: string } | null;
+          if (row?.sender_id === user.id || row?.receiver_id === user.id) {
+            void loadDmsFromSupabase();
+          }
+        },
+      )
+      .subscribe();
+    return () => {
+      void supabase?.removeChannel(channel);
+    };
+  }, [user, loadDmsFromSupabase]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -630,19 +897,50 @@ export default function ChatScreen() {
                   contentContainerStyle={{ gap: 8, paddingVertical: 6 }}
                   onContentSizeChange={() => dmScrollRef.current?.scrollToEnd({ animated: true })}
                 >
-                  {activeThread.messages.map((m) => (
-                    <View
-                      key={m.id}
-                      style={[styles.bubble, m.fromMe ? styles.bubbleMe : styles.bubbleThem]}
-                    >
-                      <Text style={[styles.bubbleText, m.fromMe && { color: '#05060A' }]}>
-                        {m.text}
-                      </Text>
-                      <Text style={[styles.bubbleTime, m.fromMe && { color: 'rgba(5,6,10,0.55)' }]}>
-                        {m.time}
-                      </Text>
-                    </View>
-                  ))}
+                  {activeThread.messages.map((m) => {
+                    if (m.text.startsWith('[CALL_LOG]:')) {
+                      const [, modePart, statusPart, durPart] = m.text.split(':');
+                      const isMissed = statusPart === 'missed';
+                      const label =
+                        modePart === 'video'
+                          ? isMissed
+                            ? 'Missed Video Call'
+                            : `Video Call • ${durPart}`
+                          : isMissed
+                            ? 'Missed Voice Call'
+                            : `Voice Call • ${durPart}`;
+                      return (
+                        <View key={m.id} style={styles.callLogPill}>
+                          {modePart === 'video' ? (
+                            <Video size={13} color={isMissed ? '#FB7185' : '#34D399'} />
+                          ) : (
+                            <Phone size={13} color={isMissed ? '#FB7185' : '#34D399'} />
+                          )}
+                          <Text
+                            style={[
+                              styles.callLogText,
+                              isMissed && { color: '#FDA4AF' },
+                            ]}
+                          >
+                            {label} · {m.time}
+                          </Text>
+                        </View>
+                      );
+                    }
+                    return (
+                      <View
+                        key={m.id}
+                        style={[styles.bubble, m.fromMe ? styles.bubbleMe : styles.bubbleThem]}
+                      >
+                        <Text style={[styles.bubbleText, m.fromMe && { color: '#05060A' }]}>
+                          {m.text}
+                        </Text>
+                        <Text style={[styles.bubbleTime, m.fromMe && { color: 'rgba(5,6,10,0.55)' }]}>
+                          {m.time}
+                        </Text>
+                      </View>
+                    );
+                  })}
                 </ScrollView>
 
                 <ScrollView
@@ -747,26 +1045,69 @@ export default function ChatScreen() {
         visible={!!callTarget}
         transparent
         animationType="fade"
-        onRequestClose={() => setCallTarget(null)}
+        onRequestClose={() => endCurrentCall(true)}
       >
         <View style={styles.callOverlay}>
+          {callLkToken && callState === 'connected' ? (
+            <LiveKitRoom
+              serverUrl={ENV.LIVEKIT_URL}
+              token={callLkToken}
+              connect
+              audioVolume={callSpeaker ? 1 : 0}
+              audio={{
+                noiseSuppression: true,
+                echoCancellation: true,
+                autoGainControl: true,
+              }}
+              video={callMode === 'video' && callCameraOn}
+            >
+              <CallMediaBridge
+                muted={callMuted}
+                speakerOn={callSpeaker}
+                videoEnabled={callMode === 'video' && callCameraOn}
+                frontCamera={callFrontCamera}
+                onTracks={setCallTracks}
+              />
+            </LiveKitRoom>
+          ) : null}
           {callTarget ? (
             callMode === 'video' ? (
+              (() => {
+                const remoteTrack = callTracks.find((t) => !t.participant.isLocal);
+                const localTrack = callTracks.find((t) => t.participant.isLocal);
+                const mainTrack = swapCallViews ? (callCameraOn ? localTrack : undefined) : remoteTrack;
+                const pipTrack = swapCallViews ? remoteTrack : (callCameraOn ? localTrack : undefined);
+                const mainFallbackUri = swapCallViews
+                  ? user?.avatar || 'https://i.pravatar.cc/200?u=indigo-you'
+                  : callTarget.avatar;
+                const pipFallbackUri = swapCallViews
+                  ? callTarget.avatar
+                  : user?.avatar || 'https://i.pravatar.cc/200?u=indigo-you';
+
+                return (
               <View style={styles.videoStage}>
-                {/* Remote Video Feed */}
-                <Image
-                  source={{ uri: callTarget.avatar }}
-                  style={styles.remoteVideoBg}
-                  resizeMode="cover"
-                  blurRadius={callState === 'ringing' ? 8 : 0}
-                />
+                {/* Main Video Feed (Remote by default, Local when swapped) */}
+                {callState === 'connected' && mainTrack ? (
+                  <VideoTrack
+                    trackRef={mainTrack}
+                    style={styles.remoteVideoBg}
+                    objectFit="cover"
+                  />
+                ) : (
+                  <Image
+                    source={{ uri: mainFallbackUri }}
+                    style={styles.remoteVideoBg}
+                    resizeMode="cover"
+                    blurRadius={callState === 'ringing' ? 8 : 0}
+                  />
+                )}
                 <LinearGradient
                   colors={['rgba(5,6,10,0.75)', 'rgba(5,6,10,0.12)', 'rgba(5,6,10,0.88)']}
                   locations={[0, 0.45, 1]}
                   style={StyleSheet.absoluteFillObject}
                 />
 
-                {/* Top Info + Floating Self Preview */}
+                {/* Top Info + Floating Tap-to-Swap PiP Preview */}
                 <View
                   style={[
                     styles.videoTopBar,
@@ -778,7 +1119,7 @@ export default function ChatScreen() {
                 >
                   <View style={styles.videoMeta}>
                     <Text style={styles.videoName} numberOfLines={1}>
-                      {callTarget.name}
+                      {swapCallViews ? `${user?.name || 'You'} (You)` : callTarget.name}
                     </Text>
                     <Text style={styles.videoTimer}>
                       {callState === 'ringing'
@@ -787,24 +1128,32 @@ export default function ChatScreen() {
                     </Text>
                   </View>
 
-                  <View
+                  <TouchableOpacity
+                    activeOpacity={0.9}
+                    onPress={() => setSwapCallViews((v) => !v)}
                     style={[
                       styles.selfPip,
                       isCompact && { width: 80, height: 112 },
                     ]}
                   >
-                    {callCameraOn ? (
+                    {swapCallViews || callCameraOn ? (
                       <>
-                        <Image
-                          source={{
-                            uri: user?.avatar || 'https://i.pravatar.cc/200?u=indigo-you',
-                          }}
-                          style={styles.selfPipImg}
-                          resizeMode="cover"
-                        />
+                        {callState === 'connected' && pipTrack ? (
+                          <VideoTrack
+                            trackRef={pipTrack}
+                            style={styles.selfPipImg}
+                            objectFit="cover"
+                          />
+                        ) : (
+                          <Image
+                            source={{ uri: pipFallbackUri }}
+                            style={styles.selfPipImg}
+                            resizeMode="cover"
+                          />
+                        )}
                         <View style={styles.selfPipTag}>
-                          <Text style={styles.selfPipTagText}>
-                            {callFrontCamera ? 'Front' : 'Rear'}
+                          <Text style={styles.selfPipTagText} numberOfLines={1}>
+                            {swapCallViews ? callTarget.name : callFrontCamera ? 'Front' : 'Rear'}
                           </Text>
                         </View>
                       </>
@@ -814,7 +1163,7 @@ export default function ChatScreen() {
                         <Text style={styles.selfPipOffText}>Cam off</Text>
                       </View>
                     )}
-                  </View>
+                  </TouchableOpacity>
                 </View>
 
                 {/* Bottom Video Controls */}
@@ -874,7 +1223,7 @@ export default function ChatScreen() {
 
                     <TouchableOpacity
                       style={[styles.callCtrlBtn, styles.hangupBtn]}
-                      onPress={() => setCallTarget(null)}
+                      onPress={() => endCurrentCall(true)}
                     >
                       <PhoneOff size={20} color="#FFFFFF" />
                       <Text style={styles.callCtrlLabel}>End</Text>
@@ -882,6 +1231,8 @@ export default function ChatScreen() {
                   </View>
                 </View>
               </View>
+                );
+              })()
             ) : (
               <ScrollView
                 showsVerticalScrollIndicator={false}
@@ -939,7 +1290,7 @@ export default function ChatScreen() {
 
                     <TouchableOpacity
                       style={[styles.callCtrlBtn, styles.hangupBtn]}
-                      onPress={() => setCallTarget(null)}
+                      onPress={() => endCurrentCall(true)}
                     >
                       <PhoneOff size={20} color="#FFFFFF" />
                       <Text style={styles.callCtrlLabel}>End</Text>
@@ -1275,4 +1626,22 @@ const styles = StyleSheet.create({
   selfPipOff: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 5 },
   selfPipOffText: { color: '#94A3B8', fontSize: 11, fontWeight: '600' },
   videoDock: { width: '100%', alignItems: 'center' },
+  callLogPill: {
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#131622',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: RADIUS.full,
+    marginVertical: 4,
+  },
+  callLogText: {
+    color: '#CBD5E1',
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
 });

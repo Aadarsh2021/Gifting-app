@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Modal,
   View,
@@ -10,19 +10,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from './LinearGradient';
-import {
-  Coins,
-  X,
-  Heart,
-  Coffee,
-  Mic,
-  Crown,
-  Sparkles,
-  Car,
-  Shield,
-  Zap,
-  type LucideIcon,
-} from 'lucide-react-native';
+import { Coins, X } from 'lucide-react-native';
 import { RADIUS } from '../theme/tokens';
 import { GIFTS_CATALOG } from '../data/catalog';
 import { GiftDef, GiftTab } from '../types';
@@ -30,6 +18,7 @@ import { useAppStore } from '../store/useAppStore';
 import { getSocket } from '../services/socket';
 import CoinRechargeModal from './CoinRechargeModal';
 import { AppDialogCard, AppDialogConfig } from './AppDialog';
+import Gift3DArtwork from './Gift3DArtwork';
 
 const TABS: { key: GiftTab; label: string }[] = [
   { key: 'Popular', label: 'Popular' },
@@ -40,25 +29,24 @@ const TABS: { key: GiftTab; label: string }[] = [
 
 const COMBOS = [1, 10, 66, 99] as const;
 
-const GIFT_ARTWORK: Record<number, { icon: LucideIcon; bg: string; color: string }> = {
-  1: { icon: Heart, bg: 'rgba(244, 114, 182, 0.14)', color: '#F472B6' },
-  2: { icon: Coffee, bg: 'rgba(245, 208, 138, 0.14)', color: '#F5D08A' },
-  3: { icon: Mic, bg: 'rgba(129, 140, 248, 0.16)', color: '#818CF8' },
-  4: { icon: Crown, bg: 'rgba(245, 208, 138, 0.16)', color: '#FDE68A' },
-  5: { icon: Sparkles, bg: 'rgba(244, 114, 182, 0.16)', color: '#F472B6' },
-  6: { icon: Car, bg: 'rgba(52, 211, 153, 0.14)', color: '#34D399' },
-  7: { icon: Shield, bg: 'rgba(167, 139, 250, 0.16)', color: '#A78BFA' },
-  8: { icon: Zap, bg: 'rgba(245, 208, 138, 0.18)', color: '#F5D08A' },
-};
-
 function displayGiftName(name: string): string {
   return name.replace(/\bRoyal\b/g, 'Velvet');
+}
+
+export interface GiftRecipientOption {
+  id: string;
+  name: string;
+  badge?: string;
+  accentColor?: string;
+  pkSide?: 'red' | 'blue';
+  fourWayIdx?: number;
 }
 
 interface Props {
   visible: boolean;
   roomId: string;
   targetRecipient?: string;
+  recipientOptions?: GiftRecipientOption[];
   onClose: () => void;
   onGiftSent?: (
     gift: GiftDef,
@@ -67,6 +55,7 @@ interface Props {
     multiplier: number,
     recipient: string,
     actualCost: number,
+    selectedOption?: GiftRecipientOption,
   ) => void;
 }
 
@@ -74,6 +63,7 @@ export default function GiftTrayModal({
   visible,
   roomId,
   targetRecipient,
+  recipientOptions,
   onClose,
   onGiftSent,
 }: Props) {
@@ -85,10 +75,31 @@ export default function GiftTrayModal({
   const [combo, setCombo] = useState<number>(10);
   const [selectedGift, setSelectedGift] = useState<GiftDef>(GIFTS_CATALOG[0]);
   const [allSeats, setAllSeats] = useState(false);
+  const [selectedRecipientId, setSelectedRecipientId] = useState<string>('');
   const [rechargeOpen, setRechargeOpen] = useState(false);
   const [dialog, setDialog] = useState<AppDialogConfig | null>(null);
 
-  const recipientName = allSeats ? 'All Seats' : targetRecipient || 'Host';
+  const normalizedOptions = useMemo<GiftRecipientOption[]>(() => {
+    if (recipientOptions && recipientOptions.length > 0) return recipientOptions;
+    const fallbackName = targetRecipient || 'Host';
+    return [{ id: `default-${fallbackName}`, name: fallbackName, badge: 'HOST', accentColor: '#F5D08A' }];
+  }, [recipientOptions, targetRecipient]);
+
+  useEffect(() => {
+    if (!visible) return;
+    setAllSeats(false);
+    const match = targetRecipient
+      ? normalizedOptions.find((o) => o.name === targetRecipient || o.id === targetRecipient)
+      : undefined;
+    setSelectedRecipientId((match ?? normalizedOptions[0])?.id ?? '');
+  }, [visible, targetRecipient, normalizedOptions]);
+
+  const activeOption = useMemo(
+    () => normalizedOptions.find((o) => o.id === selectedRecipientId) ?? normalizedOptions[0],
+    [normalizedOptions, selectedRecipientId],
+  );
+
+  const recipientName = allSeats ? 'All Seats' : activeOption?.name || targetRecipient || 'Host';
   const gifts = GIFTS_CATALOG.filter((g) => g.tab === activeTab);
   const totalCost = selectedGift.coinCost * combo * (allSeats ? 2 : 1);
 
@@ -144,7 +155,15 @@ export default function GiftTrayModal({
       amount: `-${totalCost.toLocaleString()} Coins${luckyBonus > 0 ? ` (+${luckyBonus} Lucky)` : ''}`,
       kind: 'debit',
     });
-    onGiftSent?.(selectedGift, combo, luckyBonus, multiplier, recipientName, totalCost);
+    onGiftSent?.(
+      selectedGift,
+      combo,
+      luckyBonus,
+      multiplier,
+      recipientName,
+      totalCost,
+      allSeats ? undefined : activeOption,
+    );
     onClose();
   };
 
@@ -171,18 +190,51 @@ export default function GiftTrayModal({
 
             {/* Receiver Header */}
             <View style={styles.receiverRow}>
-              <View style={styles.receiverLeft}>
-                <Text style={styles.toLabel}>To</Text>
-                <View style={styles.hostPill}>
-                  <View style={styles.miniAv}>
-                    <Text style={styles.miniAvText}>
-                      {(targetRecipient || 'H').charAt(0).toUpperCase()}
-                    </Text>
-                  </View>
-                  <Text style={styles.hostPillText} numberOfLines={1}>
-                    {targetRecipient || 'Host'}
-                  </Text>
-                </View>
+              <Text style={styles.toLabel}>To</Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.receiverScroll}
+                style={{ flex: 1 }}
+              >
+                {normalizedOptions.map((opt) => {
+                  const isSelected = !allSeats && activeOption?.id === opt.id;
+                  const accent = opt.accentColor || '#F5D08A';
+                  return (
+                    <TouchableOpacity
+                      key={opt.id}
+                      onPress={() => {
+                        setAllSeats(false);
+                        setSelectedRecipientId(opt.id);
+                      }}
+                      activeOpacity={0.85}
+                      style={[
+                        styles.hostPill,
+                        isSelected && {
+                          borderColor: accent,
+                          backgroundColor: `${accent}22`,
+                        },
+                      ]}
+                    >
+                      <View style={[styles.miniAv, { backgroundColor: `${accent}30` }]}>
+                        <Text style={[styles.miniAvText, { color: accent }]}>
+                          {opt.name.charAt(0).toUpperCase()}
+                        </Text>
+                      </View>
+                      {opt.badge ? (
+                        <Text style={[styles.recipientBadge, { color: accent }]}>
+                          {opt.badge}
+                        </Text>
+                      ) : null}
+                      <Text
+                        style={[styles.hostPillText, isSelected && { color: '#FFFFFF' }]}
+                        numberOfLines={1}
+                      >
+                        {opt.name}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
                 <TouchableOpacity
                   onPress={() => setAllSeats((v) => !v)}
                   style={[styles.allSeatsPill, allSeats && styles.allSeatsActive]}
@@ -191,7 +243,7 @@ export default function GiftTrayModal({
                     All Seats (2x)
                   </Text>
                 </TouchableOpacity>
-              </View>
+              </ScrollView>
 
               <TouchableOpacity
                 onPress={onClose}
@@ -238,12 +290,6 @@ export default function GiftTrayModal({
             >
               {gifts.map((g) => {
                 const selected = selectedGift.id === g.id;
-                const art = GIFT_ARTWORK[g.id] ?? {
-                  icon: Sparkles,
-                  bg: 'rgba(245,208,138,0.14)',
-                  color: '#F5D08A',
-                };
-                const IconComp = art.icon;
                 return (
                   <TouchableOpacity
                     key={g.id}
@@ -259,9 +305,13 @@ export default function GiftTrayModal({
                       <View style={styles.luckyBadge}>
                         <Text style={styles.luckyBadgeText}>2x-50x</Text>
                       </View>
+                    ) : g.id >= 6 ? (
+                      <View style={styles.badge3d}>
+                        <Text style={styles.badge3dText}>3D</Text>
+                      </View>
                     ) : null}
-                    <View style={[styles.giftIconCircle, { backgroundColor: art.bg }]}>
-                      <IconComp size={20} color={art.color} />
+                    <View style={styles.giftIconCircle}>
+                      <Gift3DArtwork giftId={g.id} size={42} />
                     </View>
                     <Text style={styles.giftName} numberOfLines={1}>
                       {displayGiftName(g.name)}
@@ -368,12 +418,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
-  receiverLeft: {
+  receiverScroll: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    flexWrap: 'wrap',
-    flex: 1,
+    paddingRight: 8,
   },
   toLabel: { color: '#94A3B8', fontSize: 12, fontWeight: '600' },
   hostPill: {
@@ -381,10 +430,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     backgroundColor: '#171A26',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: RADIUS.full,
-    maxWidth: 150,
+    maxWidth: 170,
+  },
+  recipientBadge: {
+    fontSize: 9.5,
+    fontWeight: '900',
+    letterSpacing: 0.4,
   },
   miniAv: {
     width: 18,
@@ -448,10 +504,19 @@ const styles = StyleSheet.create({
     borderRadius: 5,
   },
   luckyBadgeText: { color: '#F472B6', fontSize: 8.5, fontWeight: '800' },
+  badge3d: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    backgroundColor: 'rgba(245,208,138,0.18)',
+    paddingHorizontal: 5,
+    paddingVertical: 1.5,
+    borderRadius: 5,
+  },
+  badge3dText: { color: '#F5D08A', fontSize: 8, fontWeight: '900' },
   giftIconCircle: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },

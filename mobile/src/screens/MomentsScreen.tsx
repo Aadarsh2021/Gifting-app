@@ -37,6 +37,7 @@ import UserProfileModal, { PublicProfileData } from '../components/UserProfileMo
 import ReportModal, { ReportTarget } from '../components/ReportModal';
 import AppDialog, { AppDialogConfig } from '../components/AppDialog';
 import { isUuid, supabase } from '../services/supabase';
+import { pickAndUploadImage } from '../services/mediaUpload';
 
 interface PostComment {
   id: string;
@@ -192,13 +193,14 @@ export default function MomentsScreen() {
   const { user, followingIds, blockedUsers, blockedUserIds, toggleFollow, updateBalances } = useAppStore();
 
   const [feedTab, setFeedTab] = useState<'For you' | 'Following'>('For you');
-  const [posts, setPosts] = useState<MomentPost[]>(INITIAL_POSTS);
+  const [posts, setPosts] = useState<MomentPost[]>([]);
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [playElapsed, setPlayElapsed] = useState(0);
   const [composeOpen, setComposeOpen] = useState(false);
   const [draftText, setDraftText] = useState('');
   const [draftVoice, setDraftVoice] = useState(false);
-  const [draftPhotoIdx, setDraftPhotoIdx] = useState<number | null>(null);
+  const [draftPhotoUrl, setDraftPhotoUrl] = useState<string | null>(null);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [activeCommentPostId, setActiveCommentPostId] = useState<string | null>(null);
   const [commentDraft, setCommentDraft] = useState('');
   const [viewedProfile, setViewedProfile] = useState<PublicProfileData | null>(null);
@@ -218,7 +220,7 @@ export default function MomentsScreen() {
         .select('*')
         .order('created_at', { ascending: false })
         .limit(35);
-      if (error || !data || data.length === 0) return;
+      if (error || !data) return;
 
       const remotePosts: MomentPost[] = data.map((row) => {
         const name = String(row.author_name || 'Host');
@@ -242,7 +244,7 @@ export default function MomentsScreen() {
           isMine: Boolean(user?.id && row.user_id === user.id),
         };
       });
-      setPosts([...remotePosts, ...INITIAL_POSTS]);
+      setPosts(remotePosts);
     } catch {
       // Offline fallback preserves INITIAL_POSTS
     }
@@ -253,6 +255,23 @@ export default function MomentsScreen() {
       void loadMomentsFromSupabase();
     }, [loadMomentsFromSupabase]),
   );
+
+  useEffect(() => {
+    if (!supabase) return;
+    const channel = supabase
+      .channel('realtime-moments')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'moments' },
+        () => {
+          void loadMomentsFromSupabase();
+        },
+      )
+      .subscribe();
+    return () => {
+      void supabase?.removeChannel(channel);
+    };
+  }, [loadMomentsFromSupabase]);
 
   useEffect(() => {
     if (!playingId) {
@@ -329,7 +348,7 @@ export default function MomentsScreen() {
     const clean = draftText.trim();
     if (!clean) return;
     const name = user?.name || 'You';
-    const mediaUrl = draftPhotoIdx !== null ? PHOTO_PRESETS[draftPhotoIdx] : undefined;
+    const mediaUrl = draftPhotoUrl || undefined;
     const audioUrl = draftVoice ? 'voice://clip-15s' : undefined;
     const tempId = `m-${Date.now()}`;
     const newPost: MomentPost = {
@@ -353,7 +372,7 @@ export default function MomentsScreen() {
     setPosts((prev) => [newPost, ...prev]);
     setDraftText('');
     setDraftVoice(false);
-    setDraftPhotoIdx(null);
+    setDraftPhotoUrl(null);
     setComposeOpen(false);
 
     if (supabase && user && isUuid(user.id)) {
@@ -693,16 +712,16 @@ export default function MomentsScreen() {
                 style={styles.draftInput}
               />
 
-              {draftPhotoIdx !== null ? (
+              {draftPhotoUrl ? (
                 <View style={styles.previewPhotoWrap}>
                   <Image
-                    source={{ uri: PHOTO_PRESETS[draftPhotoIdx] }}
+                    source={{ uri: draftPhotoUrl }}
                     style={styles.previewPhoto}
                     resizeMode="cover"
                   />
                   <TouchableOpacity
                     style={styles.removePhotoBtn}
-                    onPress={() => setDraftPhotoIdx(null)}
+                    onPress={() => setDraftPhotoUrl(null)}
                   >
                     <X size={13} color="#F8FAFC" />
                   </TouchableOpacity>
@@ -711,21 +730,36 @@ export default function MomentsScreen() {
 
               <View style={styles.attachRow}>
                 <TouchableOpacity
-                  onPress={() =>
-                    setDraftPhotoIdx((prev) =>
-                      prev === null ? 0 : prev + 1 < PHOTO_PRESETS.length ? prev + 1 : null,
-                    )
-                  }
-                  style={[styles.attachChip, draftPhotoIdx !== null && styles.attachChipActive]}
+                  onPress={async () => {
+                    if (!user?.id || uploadingPhoto) return;
+                    setUploadingPhoto(true);
+                    const res = await pickAndUploadImage(user.id, 'moments');
+                    setUploadingPhoto(false);
+                    if (res.url) {
+                      setDraftPhotoUrl(res.url);
+                    } else if (res.error) {
+                      setDialog({
+                        title: 'Photo Upload',
+                        message: res.error,
+                        tone: 'info',
+                        confirmLabel: 'OK',
+                      });
+                    }
+                  }}
+                  style={[styles.attachChip, !!draftPhotoUrl && styles.attachChipActive]}
                 >
-                  <ImageIcon size={14} color={draftPhotoIdx !== null ? '#05060A' : '#CBD5E1'} />
+                  <ImageIcon size={14} color={draftPhotoUrl ? '#05060A' : '#CBD5E1'} />
                   <Text
                     style={[
                       styles.attachChipText,
-                      draftPhotoIdx !== null && { color: '#05060A' },
+                      !!draftPhotoUrl && { color: '#05060A' },
                     ]}
                   >
-                    {draftPhotoIdx !== null ? `Photo #${draftPhotoIdx + 1}` : 'Add photo'}
+                    {uploadingPhoto
+                      ? 'Uploading...'
+                      : draftPhotoUrl
+                        ? 'Photo ready ✓'
+                        : 'Add photo'}
                   </Text>
                 </TouchableOpacity>
 

@@ -17,7 +17,14 @@ export function getSocket(): Socket {
 export async function connectSocketWithAuth(): Promise<Socket> {
   const socket = getSocket();
   const token = await getSupabaseAccessToken();
+  const prevToken =
+    typeof (socket.auth as { token?: string } | undefined)?.token === 'string'
+      ? (socket.auth as { token?: string }).token
+      : undefined;
   socket.auth = token ? { token } : {};
+  if (socket.connected && prevToken !== token) {
+    socket.disconnect();
+  }
   if (!socket.connected) {
     socket.connect();
   }

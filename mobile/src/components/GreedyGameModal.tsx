@@ -19,6 +19,8 @@ import { useAppStore } from '../store/useAppStore';
 import { AppDialogCard, AppDialogConfig } from './AppDialog';
 import { playRoomGame } from '../services/api';
 import { isUuid } from '../services/supabase';
+import { getSocket } from '../services/socket';
+import { ENV } from '../config/env';
 
 interface WheelSlice {
   id: number;
@@ -46,11 +48,13 @@ const GREEDY_TIERS = [
   { label: '10x Crown', sliceIndices: [2], multiplier: 10, winChance: 9.5, odds: '9.5%' },
 ];
 
-const LIVE_TICKER = [
-  'Aarav bet 100c -> 5x',
-  'Simran won +500c',
-  'Kabir bet 50c -> 10x',
-];
+interface GameTickerItem {
+  id: string;
+  text: string;
+  won?: boolean;
+  multiplier?: number;
+  game?: string;
+}
 
 const BET_AMOUNTS = [10, 50, 100, 500];
 
@@ -108,10 +112,11 @@ function DiceFace({ value, size = 64 }: { value: number; size?: number }) {
 
 interface Props {
   visible: boolean;
+  roomId?: string;
   onClose: () => void;
 }
 
-export default function GreedyGameModal({ visible, onClose }: Props) {
+export default function GreedyGameModal({ visible, roomId, onClose }: Props) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const { user, updateProfile, updateBalances, addTransaction } = useAppStore();
@@ -127,6 +132,14 @@ export default function GreedyGameModal({ visible, onClose }: Props) {
   const [ludoActive, setLudoActive] = useState(false);
   const [ludoPos, setLudoPos] = useState<number[]>([0, 0, 0, 0]);
   const [lastRoll, setLastRoll] = useState<number | null>(null);
+  const [liveTicker, setLiveTicker] = useState<GameTickerItem[]>([]);
+  const [roomRound, setRoomRound] = useState<{
+    roundId: string;
+    gameType: string;
+    secondsLeft: number;
+    betsCount: number;
+    totalPool: number;
+  } | null>(null);
   const ludoMatchIdRef = useRef<string>('');
 
   const wheelDegRef = useRef(0);
@@ -138,6 +151,77 @@ export default function GreedyGameModal({ visible, onClose }: Props) {
   const isShort = height < 660;
   const wheelSize = isCompact || isShort ? 156 : 184;
   const ludoCellSize = isCompact ? 24 : 28;
+
+  useEffect(() => {
+    if (!visible) return;
+    let active = true;
+    fetch(`${ENV.API_URL}/api/games/ticker`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { items?: GameTickerItem[] } | null) => {
+        if (active && Array.isArray(data?.items)) {
+          setLiveTicker(data.items);
+        }
+      })
+      .catch(() => {});
+
+    const socket = getSocket();
+    const onTicker = (entry: GameTickerItem) => {
+      if (!active || !entry?.id) return;
+      setLiveTicker((prev) => [entry, ...prev.filter((i) => i.id !== entry.id)].slice(0, 15));
+    };
+    const onRoomGameState = (state: {
+      roundId: string;
+      gameType: string;
+      secondsLeft: number;
+      betsCount: number;
+      totalPool: number;
+    }) => {
+      if (!active) return;
+      setRoomRound(state);
+    };
+    const onRoomGameResult = (payload: {
+      winningOption: { id: number; label: string; mult: number };
+      winners: { userId: string; userName: string; payout: number }[];
+    }) => {
+      if (!active) return;
+      setRoomRound(null);
+      const myWin = payload.winners?.find((w) => w.userId === user?.id);
+      if (myWin) {
+        updateBalances(myWin.payout, 0);
+        setResult({
+          won: true,
+          text: `Room Round Winner: ${payload.winningOption.label} (${payload.winningOption.mult}x)! You won +${myWin.payout} Coins!`,
+        });
+      } else {
+        const names = (payload.winners || []).map((w) => w.userName).slice(0, 3).join(', ');
+        setResult({
+          won: false,
+          text: `Room Round: ${payload.winningOption.label} (${payload.winningOption.mult}x)${names ? ` • Winners: ${names}` : ''}`,
+        });
+      }
+    };
+    const onRoomGameError = (payload: { message?: string }) => {
+      if (active && payload?.message) {
+        setDialog({
+          title: 'Room Bet',
+          message: payload.message,
+          tone: 'danger',
+          confirmLabel: 'OK',
+        });
+      }
+    };
+    socket.on('game:ticker', onTicker);
+    socket.on('room:game:state', onRoomGameState);
+    socket.on('room:game:result', onRoomGameResult);
+    socket.on('room:game:error', onRoomGameError);
+    return () => {
+      active = false;
+      socket.off('game:ticker', onTicker);
+      socket.off('room:game:state', onRoomGameState);
+      socket.off('room:game:result', onRoomGameResult);
+      socket.off('room:game:error', onRoomGameError);
+    };
+  }, [visible, user?.id, updateBalances]);
 
   useEffect(() => {
     if (!visible && spinTimerRef.current) {
@@ -328,7 +412,7 @@ export default function GreedyGameModal({ visible, onClose }: Props) {
           });
           updateProfile({ coins: res.coins });
           addTransaction({
-            title: `Ludo Match Entry (${bet}c)`,
+            title: `Ludo Match Entry (🪙 ${bet})`,
             amount: `-${bet.toLocaleString()} Coins`,
             kind: 'debit',
           });
@@ -409,7 +493,7 @@ export default function GreedyGameModal({ visible, onClose }: Props) {
       }
       updateBalances(-bet, 0);
       addTransaction({
-        title: `Ludo Match Entry (${bet}c)`,
+        title: `Ludo Match Entry (🪙 ${bet})`,
         amount: `-${bet.toLocaleString()} Coins`,
         kind: 'debit',
       });
@@ -524,6 +608,47 @@ export default function GreedyGameModal({ visible, onClose }: Props) {
             })}
           </View>
 
+          {roomId && game !== 'Ludo' ? (
+            <View style={styles.roomRoundBanner}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.roomRoundTitle}>
+                  {roomRound
+                    ? `Live Room Round • ${roomRound.secondsLeft}s left`
+                    : 'Shared Room Round (20s)'}
+                </Text>
+                <Text style={styles.roomRoundSub}>
+                  {roomRound
+                    ? `${roomRound.betsCount} players • Pool 🪙 ${roomRound.totalPool.toLocaleString()}`
+                    : 'Everyone in this room bets together!'}
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={styles.roomRoundBtn}
+                onPress={() => {
+                  if (!user || user.coins < bet) {
+                    setDialog({
+                      title: 'Insufficient Coins',
+                      message: `Need ${bet} coins to join the room round.`,
+                      tone: 'gold',
+                      confirmLabel: 'OK',
+                    });
+                    return;
+                  }
+                  updateBalances(-bet, 0);
+                  getSocket().emit('room:game:bet', {
+                    roomId,
+                    gameType: game === 'Dice' ? 'dice' : 'greedy',
+                    optionId: game === 'Dice' ? (dicePick === 'Even' ? 1 : 2) : greedyPick,
+                    amount: bet,
+                    userName: user.name,
+                  });
+                }}
+              >
+                <Text style={styles.roomRoundBtnText}>Bet 🪙 {bet}</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+
           <ScrollView
             showsVerticalScrollIndicator={false}
             style={{ maxHeight: Math.min(height * 0.48, 370) }}
@@ -536,11 +661,35 @@ export default function GreedyGameModal({ visible, onClose }: Props) {
                   showsHorizontalScrollIndicator={false}
                   contentContainerStyle={styles.tickerRow}
                 >
-                  {LIVE_TICKER.map((item) => (
-                    <View key={item} style={styles.tickerPill}>
-                      <Text style={styles.tickerText}>{item}</Text>
+                  {liveTicker.length > 0 ? (
+                    liveTicker.map((item) => (
+                      <View
+                        key={item.id}
+                        style={[
+                          styles.tickerPill,
+                          item.won && {
+                            borderColor: 'rgba(52,211,153,0.4)',
+                            backgroundColor: 'rgba(52,211,153,0.1)',
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.tickerText,
+                            item.won && { color: '#34D399' },
+                          ]}
+                        >
+                          {item.text}
+                        </Text>
+                      </View>
+                    ))
+                  ) : (
+                    <View style={styles.tickerPill}>
+                      <Text style={styles.tickerText}>
+                        Live Bets: Place a bet to start the round
+                      </Text>
                     </View>
-                  ))}
+                  )}
                 </ScrollView>
 
                 <View style={styles.wheelStage}>
@@ -1029,4 +1178,26 @@ const styles = StyleSheet.create({
   resultLose: { backgroundColor: '#171A26', borderColor: 'rgba(255,255,255,0.06)' },
   resultText: { fontSize: 12.5, fontWeight: '700', textAlign: 'center' },
   note: { color: '#64748B', fontSize: 11, textAlign: 'center' },
+  roomRoundBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    backgroundColor: 'rgba(245,208,138,0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(245,208,138,0.3)',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginBottom: 4,
+  },
+  roomRoundTitle: { color: '#FDE68A', fontSize: 12, fontWeight: '800' },
+  roomRoundSub: { color: '#CBD5E1', fontSize: 10.5, fontWeight: '600', marginTop: 1 },
+  roomRoundBtn: {
+    backgroundColor: '#F5D08A',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: RADIUS.full,
+  },
+  roomRoundBtnText: { color: '#05060A', fontSize: 11.5, fontWeight: '800' },
 });

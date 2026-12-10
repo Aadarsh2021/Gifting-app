@@ -28,11 +28,14 @@ import {
   ShieldCheck,
   Flag,
   ShieldBan,
+  MessageCircle,
 } from 'lucide-react-native';
+import { useNavigation } from '@react-navigation/native';
 import { RADIUS } from '../theme/tokens';
 import { useAppStore } from '../store/useAppStore';
 import { AppDialogCard, AppDialogConfig } from './AppDialog';
 import ReportModal from './ReportModal';
+import { isUuid, supabase } from '../services/supabase';
 
 export interface PublicProfileData {
   name: string;
@@ -48,6 +51,9 @@ export interface PublicProfileData {
   bio?: string;
   followers?: string;
   giftsReceived?: string;
+  vibeTags?: string[];
+  giftWall?: { emoji: string; name: string; count: string }[];
+  photos?: string[];
 }
 
 const PRESET_PROFILES: Record<string, Omit<PublicProfileData, 'name'>> = {
@@ -120,7 +126,12 @@ const PRESET_PROFILES: Record<string, Omit<PublicProfileData, 'name'>> = {
 
 function buildProfile(
   input: PublicProfileData,
-): Omit<Required<PublicProfileData>, 'userId'> & { userId?: string } {
+): Omit<Required<PublicProfileData>, 'userId' | 'vibeTags' | 'giftWall' | 'photos'> & {
+  userId?: string;
+  vibeTags?: string[];
+  giftWall?: { emoji: string; name: string; count: string }[];
+  photos?: string[];
+} {
   const cleanName = input.name.replace(/\s*\[.*?\]\s*/g, '').trim() || input.name;
   const preset = PRESET_PROFILES[cleanName] ?? {};
   const hash = cleanName.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
@@ -139,6 +150,9 @@ function buildProfile(
     bio: input.bio ?? preset.bio ?? 'Active Indigo voice host & party squad member.',
     followers: input.followers ?? preset.followers ?? `${(2 + (hash % 15)).toFixed(1)}k`,
     giftsReceived: input.giftsReceived ?? preset.giftsReceived ?? `${40 + (hash % 180)}k`,
+    vibeTags: input.vibeTags,
+    giftWall: input.giftWall,
+    photos: input.photos,
   };
 }
 
@@ -164,13 +178,36 @@ const USER_MEDALS = [
 
 export default function UserProfileModal({ visible, profile, onClose, onSendGift }: Props) {
   const insets = useSafeAreaInsets();
+  const navigation = useNavigation<any>();
   const { width, height } = useWindowDimensions();
-  const { followingIds, toggleFollow, blockedUsers, blockUser, unblockUser, cpPartner, sendCpProposal } = useAppStore();
+  const {
+    user: currentUser,
+    followingIds,
+    toggleFollow,
+    blockedUsers,
+    blockUser,
+    unblockUser,
+    cpPartner,
+    sendCpProposal,
+  } = useAppStore();
   const [imgFailed, setImgFailed] = useState(false);
   const [ringMenuOpen, setRingMenuOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<'Profile' | 'Gallery' | 'Badges'>('Profile');
   const [dialog, setDialog] = useState<AppDialogConfig | null>(null);
   const [reportOpen, setReportOpen] = useState(false);
+  const [liveUserMeta, setLiveUserMeta] = useState<{
+    uid?: number;
+    avatar?: string;
+    city?: string;
+    language?: string;
+    gender?: string;
+    wealthLevel?: number;
+    charmLevel?: number;
+    vipLevel?: number;
+    followersCount?: number;
+    photos?: string[];
+    giftWall?: { emoji: string; name: string; count: string }[];
+  } | null>(null);
 
   // For premium modal enter animation
   const slideAnim = React.useRef(new Animated.Value(300)).current;
@@ -187,11 +224,75 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
         Animated.spring(slideAnim, { toValue: 0, friction: 8, tension: 50, useNativeDriver: true }),
         Animated.timing(fadeAnim, { toValue: 1, duration: 250, useNativeDriver: true })
       ]).start();
+
+      if (supabase && profile?.userId && isUuid(profile.userId)) {
+        const uid = profile.userId;
+        Promise.all([
+          supabase
+            .from('users')
+            .select('uid, avatar_url, city, language, gender, wealth_xp, charm_xp, vip_expires_at')
+            .eq('id', uid)
+            .maybeSingle(),
+          supabase
+            .from('follows')
+            .select('follower_id', { count: 'exact', head: true })
+            .eq('target_user_id', uid),
+          supabase
+            .from('moments')
+            .select('media_url')
+            .eq('user_id', uid)
+            .not('media_url', 'is', null)
+            .order('created_at', { ascending: false })
+            .limit(9),
+          supabase
+            .from('gift_transactions')
+            .select('gift_id')
+            .eq('receiver_id', uid)
+            .limit(300),
+        ])
+          .then(([uRes, fRes, mRes, gRes]) => {
+            const u = uRes.data;
+            const vipActive = u?.vip_expires_at
+              ? new Date(String(u.vip_expires_at)).getTime() > Date.now()
+              : false;
+            const gCounts = { rose: 0, crown: 0, castle: 0, car: 0 };
+            for (const row of gRes.data || []) {
+              const gid = Number(row.gift_id);
+              if (gid === 1) gCounts.rose += 1;
+              else if (gid === 4) gCounts.crown += 1;
+              else if (gid === 7) gCounts.castle += 1;
+              else if (gid === 6) gCounts.car += 1;
+            }
+            setLiveUserMeta({
+              uid: u?.uid ? Number(u.uid) : undefined,
+              avatar: u?.avatar_url ? String(u.avatar_url) : undefined,
+              city: u?.city ? String(u.city) : undefined,
+              language: u?.language ? String(u.language) : undefined,
+              gender: u?.gender ? String(u.gender) : undefined,
+              wealthLevel: u?.wealth_xp != null ? Math.max(1, Math.floor(Number(u.wealth_xp) / 1000) + 1) : undefined,
+              charmLevel: u?.charm_xp != null ? Math.max(1, Math.floor(Number(u.charm_xp) / 1000) + 1) : undefined,
+              vipLevel: vipActive ? 6 : undefined,
+              followersCount: typeof fRes.count === 'number' ? fRes.count : undefined,
+              photos: (mRes.data || [])
+                .map((row) => String(row.media_url || ''))
+                .filter(Boolean),
+              giftWall: [
+                { emoji: '🌹', name: 'Rose', count: String(gCounts.rose) },
+                { emoji: '👑', name: 'Crown', count: String(gCounts.crown) },
+                { emoji: '🏰', name: 'Castle', count: String(gCounts.castle) },
+                { emoji: '🏎️', name: 'Sports Car', count: String(gCounts.car) },
+              ],
+            });
+          })
+          .catch(() => undefined);
+      } else {
+        setLiveUserMeta(null);
+      }
     } else {
       slideAnim.setValue(300);
       fadeAnim.setValue(0);
     }
-  }, [visible, profile?.name, profile?.avatar]);
+  }, [visible, profile?.name, profile?.avatar, profile?.userId]);
 
   if (!visible || !profile) return null;
 
@@ -203,13 +304,49 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
   const galleryTileSize = Math.floor((contentWidth - 16) / 3);
   const badgeCardWidth = Math.floor((contentWidth - 10) / 2);
 
-  const data = buildProfile(profile);
+  const built = buildProfile(profile);
+  const data = {
+    ...built,
+    uid: liveUserMeta?.uid ?? built.uid,
+    avatar: liveUserMeta?.avatar || built.avatar,
+    city: liveUserMeta?.city || built.city,
+    language: liveUserMeta?.language || built.language,
+    wealthLevel: liveUserMeta?.wealthLevel ?? built.wealthLevel,
+    charmLevel: liveUserMeta?.charmLevel ?? built.charmLevel,
+    vipLevel: liveUserMeta?.vipLevel ?? built.vipLevel,
+    followers:
+      typeof liveUserMeta?.followersCount === 'number'
+        ? String(liveUserMeta.followersCount)
+        : built.followers,
+  };
+  const isSelf = Boolean(currentUser?.id && profile.userId && currentUser.id === profile.userId);
   const isFollowing = followingIds.includes(data.name);
   const isBlocked = blockedUsers.includes(data.name);
   const isCp = cpPartner?.name === data.name;
-  const galleryPhotos = [1, 2, 3, 4, 5, 6].map(
-    (idx) => `https://picsum.photos/seed/${encodeURIComponent(data.name)}-${idx}/300/300`,
-  );
+  const hasRealUserId = Boolean(profile.userId && isUuid(profile.userId));
+  const galleryPhotos =
+    profile.photos
+      ? profile.photos
+      : hasRealUserId
+        ? (liveUserMeta?.photos ?? [])
+        : [1, 2, 3, 4, 5, 6].map(
+            (idx) => `https://picsum.photos/seed/${encodeURIComponent(data.name)}-${idx}/300/300`,
+          );
+  const displayVibeTags =
+    data.vibeTags && data.vibeTags.length > 0
+      ? data.vibeTags
+      : ['Voice Host', data.language, 'PK Ready', 'Chill Squad'];
+  const displayGiftWall =
+    data.giftWall && data.giftWall.length > 0
+      ? data.giftWall
+      : liveUserMeta?.giftWall && liveUserMeta.giftWall.length > 0
+        ? liveUserMeta.giftWall
+        : [
+            { emoji: '🌹', name: 'Rose', count: '0' },
+            { emoji: '👑', name: 'Crown', count: '0' },
+            { emoji: '🏰', name: 'Castle', count: '0' },
+            { emoji: '🏎️', name: 'Sports Car', count: '0' },
+          ];
 
   const handleProposeCp = (ringName: string, cost: number) => {
     const ok = sendCpProposal({ name: data.name, avatar: data.avatar }, ringName, cost);
@@ -251,7 +388,7 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
             colors={['#241238', '#05060A']}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
-            style={[styles.coverBanner, { height: isShort ? 80 : 110, paddingHorizontal: horizontalPad }]}
+            style={[styles.coverBanner, { height: isShort ? 68 : 78, paddingHorizontal: horizontalPad }]}
           >
             <View style={styles.handle} />
             <View style={styles.coverTopRow}>
@@ -260,40 +397,44 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
                 <Text style={styles.vipPillText}>VIP {data.vipLevel}</Text>
               </View>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <TouchableOpacity
-                  onPress={() => setReportOpen(true)}
-                  style={styles.closeBtn}
-                  hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Report ${data.name}`}
-                >
-                  <Flag size={14} color="#F87171" />
-                </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={() => {
-                    if (isBlocked) {
-                      void unblockUser(data.name);
-                    } else {
-                      setDialog({
-                        title: `Block ${data.name}?`,
-                        message: 'Their rooms, posts, and DMs will be hidden immediately.',
-                        tone: 'danger',
-                        cancelLabel: 'Cancel',
-                        confirmLabel: 'Block',
-                        onConfirm: () => {
-                          void blockUser(data.name, profile.userId);
-                          onClose();
-                        },
-                      });
-                    }
-                  }}
-                  style={[styles.closeBtn, isBlocked && { backgroundColor: 'rgba(248,113,113,0.22)' }]}
-                  hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
-                  accessibilityRole="button"
-                  accessibilityLabel={isBlocked ? `Unblock ${data.name}` : `Block ${data.name}`}
-                >
-                  <ShieldBan size={14} color={isBlocked ? '#F87171' : '#CBD5E1'} />
-                </TouchableOpacity>
+                {!isSelf ? (
+                  <>
+                    <TouchableOpacity
+                      onPress={() => setReportOpen(true)}
+                      style={styles.closeBtn}
+                      hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Report ${data.name}`}
+                    >
+                      <Flag size={14} color="#F87171" />
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => {
+                        if (isBlocked) {
+                          void unblockUser(data.name);
+                        } else {
+                          setDialog({
+                            title: `Block ${data.name}?`,
+                            message: 'Their rooms, posts, and DMs will be hidden immediately.',
+                            tone: 'danger',
+                            cancelLabel: 'Cancel',
+                            confirmLabel: 'Block',
+                            onConfirm: () => {
+                              void blockUser(data.name, profile.userId);
+                              onClose();
+                            },
+                          });
+                        }
+                      }}
+                      style={[styles.closeBtn, isBlocked && { backgroundColor: 'rgba(248,113,113,0.22)' }]}
+                      hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
+                      accessibilityRole="button"
+                      accessibilityLabel={isBlocked ? `Unblock ${data.name}` : `Block ${data.name}`}
+                    >
+                      <ShieldBan size={14} color={isBlocked ? '#F87171' : '#CBD5E1'} />
+                    </TouchableOpacity>
+                  </>
+                ) : null}
                 <TouchableOpacity
                   onPress={onClose}
                   style={styles.closeBtn}
@@ -309,33 +450,57 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
             showsVerticalScrollIndicator={false}
             contentContainerStyle={[styles.body, { paddingHorizontal: horizontalPad }]}
           >
-            {/* Avatar + Level Tags */}
-            <View style={[styles.avatarRow, { marginTop: isShort ? -26 : -34 }]}>
-              <View
-                style={[
-                  styles.avatarRing,
-                  {
-                    width: isShort ? 68 : 78,
-                    height: isShort ? 68 : 78,
-                    borderRadius: isShort ? 34 : 39,
-                  },
-                ]}
-              >
-                <View style={styles.avatarInner}>
-                  {data.avatar && !imgFailed ? (
-                    <Image
-                      source={{ uri: data.avatar }}
-                      style={styles.avatarImg}
-                      resizeMode="cover"
-                      onError={() => setImgFailed(true)}
-                    />
-                  ) : (
-                    <Text style={styles.avatarInitial}>{data.name.charAt(0).toUpperCase()}</Text>
-                  )}
+            {/* Centered Competitor-Style Hero Profile */}
+            <View style={styles.heroCenterBlock}>
+              <View style={{ position: 'relative', alignItems: 'center' }}>
+                <View
+                  style={[
+                    styles.avatarRing,
+                    {
+                      width: isShort ? 78 : 88,
+                      height: isShort ? 78 : 88,
+                      borderRadius: isShort ? 39 : 44,
+                    },
+                  ]}
+                >
+                  <View style={styles.avatarInner}>
+                    {data.avatar && !imgFailed ? (
+                      <Image
+                        source={{ uri: data.avatar }}
+                        style={styles.avatarImg}
+                        resizeMode="cover"
+                        onError={() => setImgFailed(true)}
+                      />
+                    ) : (
+                      <Text style={styles.avatarInitial}>{data.name.charAt(0).toUpperCase()}</Text>
+                    )}
+                  </View>
+                </View>
+                <View style={styles.onlineBadgeDot} />
+              </View>
+
+              <Text style={[styles.userName, isCompact && { fontSize: 19 }, { textAlign: 'center', marginTop: 8 }]} numberOfLines={1}>
+                {data.name}
+              </Text>
+
+              <View style={[styles.metaRow, { justifyContent: 'center', flexWrap: 'wrap' }]}>
+                <View style={styles.idChip}>
+                  <Text style={styles.idChipText}>ID {data.uid}</Text>
+                </View>
+                {liveUserMeta?.gender ? (
+                  <View style={styles.genderChip}>
+                    <Text style={styles.genderChipText}>{liveUserMeta.gender}</Text>
+                  </View>
+                ) : null}
+                <View style={styles.locRow}>
+                  <MapPin size={12} color="#94A3B8" />
+                  <Text style={styles.locText} numberOfLines={1}>
+                    {data.city} · {data.language}
+                  </Text>
                 </View>
               </View>
 
-              <View style={styles.levelBadgeRow}>
+              <View style={[styles.levelBadgeRow, { justifyContent: 'center', marginTop: 4 }]}>
                 <View style={styles.levelTag}>
                   <Sparkles size={11} color="#F5D08A" />
                   <Text style={styles.levelTagText}>Wealth {data.wealthLevel}</Text>
@@ -343,24 +508,6 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
                 <View style={styles.levelTag}>
                   <Award size={11} color="#FB7185" />
                   <Text style={styles.levelTagText}>Charm {data.charmLevel}</Text>
-                </View>
-              </View>
-            </View>
-
-            {/* Identity */}
-            <View style={styles.identityBlock}>
-              <Text style={[styles.userName, isCompact && { fontSize: 19 }]} numberOfLines={1}>
-                {data.name}
-              </Text>
-              <View style={styles.metaRow}>
-                <View style={styles.idChip}>
-                  <Text style={styles.idChipText}>ID {data.uid}</Text>
-                </View>
-                <View style={styles.locRow}>
-                  <MapPin size={12} color="#64748B" />
-                  <Text style={styles.locText} numberOfLines={1}>
-                    {data.city} · {data.language}
-                  </Text>
                 </View>
               </View>
             </View>
@@ -403,8 +550,31 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
             </View>
 
             {activeTab === 'Profile' ? (
-              <View style={{ gap: 16 }}>
+              <View style={{ gap: 14 }}>
                 <Text style={styles.bioText}>{data.bio}</Text>
+
+                {/* Vibe Tags */}
+                <View style={styles.vibeTagRow}>
+                  {displayVibeTags.map((tag) => (
+                    <View key={tag} style={styles.vibeTag}>
+                      <Text style={styles.vibeTagText}>{tag}</Text>
+                    </View>
+                  ))}
+                </View>
+
+                {/* Gift Wall Preview */}
+                <View style={styles.giftWallCard}>
+                  <Text style={styles.giftWallTitle}>Gift Wall</Text>
+                  <View style={styles.giftWallRow}>
+                    {displayGiftWall.map((g) => (
+                      <View key={g.name} style={styles.giftWallItem}>
+                        <Text style={{ fontSize: 20 }}>{g.emoji}</Text>
+                        <Text style={styles.giftWallName} numberOfLines={1}>{g.name}</Text>
+                        <Text style={styles.giftWallCount}>x{g.count}</Text>
+                      </View>
+                    ))}
+                  </View>
+                </View>
 
                 <View style={styles.guildCard}>
                   <View style={styles.guildLeft}>
@@ -445,6 +615,11 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
                 ) : null}
               </View>
             ) : activeTab === 'Gallery' ? (
+              galleryPhotos.length === 0 ? (
+                <Text style={{ color: '#64748B', fontSize: 13, textAlign: 'center', paddingVertical: 24 }}>
+                  No highlight photos uploaded yet.
+                </Text>
+              ) : (
               <View style={styles.galleryGrid}>
                 {galleryPhotos.map((uri, idx) => {
                   const isFeatured = idx === 0;
@@ -467,6 +642,7 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
                   )
                 })}
               </View>
+              )
             ) : (
               <View style={styles.badgesGrid}>
                 {USER_MEDALS.map((medal) => {
@@ -508,7 +684,7 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
                       <Text style={styles.cpRingName} numberOfLines={1}>
                         {ring.name}
                       </Text>
-                      <Text style={styles.cpRingCost}>{ring.cost}c</Text>
+                      <Text style={styles.cpRingCost}>🪙 {ring.cost}</Text>
                     </TouchableOpacity>
                   ))}
                 </View>
@@ -517,6 +693,20 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
           </ScrollView>
 
           {/* Responsive Action Row */}
+          {isSelf ? (
+            <View style={[styles.actionRow, { paddingHorizontal: horizontalPad, alignItems: 'center' }]}>
+              <Text style={{ flex: 1, color: '#94A3B8', fontSize: 12, fontWeight: '600' }}>
+                Public profile preview
+              </Text>
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={onClose}
+                style={[styles.followBtn, { flex: 0, paddingHorizontal: 20 }]}
+              >
+                <Text style={styles.followBtnText}>Done</Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
           <View style={[styles.actionRow, { paddingHorizontal: horizontalPad }]}>
             <TouchableOpacity
               activeOpacity={0.85}
@@ -542,6 +732,23 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
 
             <TouchableOpacity
               activeOpacity={0.85}
+              onPress={() => {
+                onClose();
+                navigation.navigate('MainTabs', {
+                  screen: 'Chat',
+                  params: { partnerId: profile.userId, partnerName: data.name },
+                });
+              }}
+              style={styles.msgBtn}
+            >
+              <MessageCircle size={14} color="#F8FAFC" />
+              <Text style={[styles.msgBtnText, isCompact && { fontSize: 12 }]} numberOfLines={1}>
+                Chat
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              activeOpacity={0.85}
               onPress={() => setRingMenuOpen((o) => !o)}
               style={[styles.cpBtn, isCp && styles.cpBtnActive]}
             >
@@ -554,7 +761,7 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
                 ]}
                 numberOfLines={1}
               >
-                {isCp ? `CP Lv.${cpPartner?.level ?? 1}` : 'Propose CP'}
+                {isCp ? `CP` : 'CP'}
               </Text>
             </TouchableOpacity>
 
@@ -581,6 +788,7 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
               </TouchableOpacity>
             ) : null}
           </View>
+          )}
         </Animated.View>
         {dialog ? <AppDialogCard {...dialog} onClose={() => setDialog(null)} /> : null}
         <ReportModal
@@ -852,4 +1060,70 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.full,
   },
   giftBtnText: { color: '#05060A', fontSize: 14, fontWeight: '900' },
+  heroCenterBlock: { alignItems: 'center', marginTop: 8, gap: 6 },
+  onlineBadgeDot: {
+    position: 'absolute',
+    right: 4,
+    bottom: 4,
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    backgroundColor: '#34D399',
+    borderWidth: 2.5,
+    borderColor: '#05060A',
+  },
+  genderChip: {
+    backgroundColor: 'rgba(251,113,133,0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(251,113,133,0.35)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADIUS.full,
+  },
+  genderChipText: { color: '#FDA4AF', fontSize: 10.5, fontWeight: '800' },
+  vibeTagRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  vibeTag: {
+    backgroundColor: '#131622',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: RADIUS.full,
+  },
+  vibeTagText: { color: '#CBD5E1', fontSize: 11, fontWeight: '700' },
+  giftWallCard: {
+    backgroundColor: '#11131D',
+    borderRadius: 16,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.06)',
+    gap: 8,
+  },
+  giftWallTitle: { color: '#F5D08A', fontSize: 12, fontWeight: '800' },
+  giftWallRow: { flexDirection: 'row', gap: 8 },
+  giftWallItem: {
+    flex: 1,
+    backgroundColor: '#171A26',
+    borderRadius: 12,
+    paddingVertical: 8,
+    paddingHorizontal: 4,
+    alignItems: 'center',
+    gap: 2,
+  },
+  giftWallName: { color: '#CBD5E1', fontSize: 10, fontWeight: '600' },
+  giftWallCount: { color: '#F5D08A', fontSize: 10.5, fontWeight: '800' },
+  msgBtn: {
+    flex: 0.85,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    backgroundColor: '#171A26',
+    paddingVertical: 14,
+    paddingHorizontal: 8,
+    borderRadius: RADIUS.full,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
+  },
+  msgBtnText: { color: '#F8FAFC', fontSize: 13, fontWeight: '800' },
 });

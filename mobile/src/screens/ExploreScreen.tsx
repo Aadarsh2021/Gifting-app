@@ -26,12 +26,17 @@ import {
   Video,
   X,
   Crown,
+  Pencil,
+  Trash2,
 } from 'lucide-react-native';
 import { COLORS, RADIUS, SPACING } from '../theme/tokens';
 import { useAppStore } from '../store/useAppStore';
 import { INDIAN_LANGUAGES } from '../data/catalog';
 import { Room } from '../types';
 import { RootStackParamList } from '../navigation/RootNavigator';
+import { fetchLeaderboardApi, LeaderboardEntry } from '../services/api';
+import { supabase } from '../services/supabase';
+import UserProfileModal, { PublicProfileData } from '../components/UserProfileModal';
 
 const MODE_TABS = ['Hot', 'Video', 'Voice', 'PK', 'Games', 'Following'] as const;
 type ModeTab = (typeof MODE_TABS)[number];
@@ -48,14 +53,6 @@ const COVER_GRADIENTS: readonly [string, string][] = [
 ];
 
 const AVATAR_COLORS = ['#4F46E5', '#EC4899', '#D97706', '#059669', '#6366F1', '#DB2777'];
-
-const FAMILY_LEADERBOARD = [
-  { rank: 1, name: 'Mumbai Mavericks', pts: '2.40M pts', members: 68, avatar: 'https://i.pravatar.cc/100?u=fam-mumbai' },
-  { rank: 2, name: 'Neon Squad', pts: '2.12M pts', members: 54, avatar: 'https://i.pravatar.cc/100?u=fam-neon' },
-  { rank: 3, name: 'Velvet Club', pts: '1.84M pts', members: 42, avatar: 'https://i.pravatar.cc/100?u=fam-royal' },
-  { rank: 4, name: 'Desi Beats', pts: '1.51M pts', members: 39, avatar: 'https://i.pravatar.cc/100?u=fam-desi' },
-  { rank: 5, name: 'Midnight Kings', pts: '1.19M pts', members: 31, avatar: 'https://i.pravatar.cc/100?u=fam-kings' },
-];
 
 function IndigoMark() {
   return (
@@ -140,13 +137,19 @@ function RoomCard({
   index,
   cardGap,
   coverHeight,
+  isOwner,
   onPress,
+  onEdit,
+  onEnd,
 }: {
   item: Room;
   index: number;
   cardGap: number;
   coverHeight: number;
+  isOwner?: boolean;
   onPress: () => void;
+  onEdit?: () => void;
+  onEnd?: () => void;
 }) {
   const [coverFailed, setCoverFailed] = useState(false);
   const grad = COVER_GRADIENTS[index % COVER_GRADIENTS.length];
@@ -262,6 +265,32 @@ function RoomCard({
             </Text>
           </View>
         </View>
+        {isOwner ? (
+          <View style={styles.ownerActionsRow}>
+            <TouchableOpacity
+              onPress={(e) => {
+                e.stopPropagation?.();
+                onEdit?.();
+              }}
+              style={styles.ownerActionBtn}
+              hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+            >
+              <Pencil size={10} color="#F5D08A" />
+              <Text style={styles.ownerEditText}>Edit</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={(e) => {
+                e.stopPropagation?.();
+                onEnd?.();
+              }}
+              style={[styles.ownerActionBtn, styles.ownerEndBtn]}
+              hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+            >
+              <Trash2 size={10} color="#FB7185" />
+              <Text style={styles.ownerEndText}>End</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
       </View>
     </TouchableOpacity>
   );
@@ -280,6 +309,8 @@ export default function ExploreScreen() {
     familyName,
     setFamilyName,
     fetchRooms,
+    updateRoom,
+    endRoom,
   } = useAppStore();
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -288,6 +319,74 @@ export default function ExploreScreen() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [leaderboardVisible, setLeaderboardVisible] = useState(false);
+  const [leaderboardTab, setLeaderboardTab] = useState<'hosts' | 'gifters' | 'families'>('hosts');
+  const [leaderboardPeriod, setLeaderboardPeriod] = useState<'daily' | 'weekly'>('daily');
+  const [topHosts, setTopHosts] = useState<LeaderboardEntry[]>([]);
+  const [topGifters, setTopGifters] = useState<LeaderboardEntry[]>([]);
+  const [leaderboardLoading, setLeaderboardLoading] = useState(false);
+  const [matchedUsers, setMatchedUsers] = useState<
+    { id: string; uid: number; name: string; avatar: string; city: string; isVip: boolean }[]
+  >([]);
+  const [selectedUserProfile, setSelectedUserProfile] = useState<PublicProfileData | null>(null);
+  const [editingRoom, setEditingRoom] = useState<Room | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editCategory, setEditCategory] = useState<Room['category']>('Party');
+
+  useEffect(() => {
+    if (!leaderboardVisible) return;
+    let active = true;
+    setLeaderboardLoading(true);
+    fetchLeaderboardApi(leaderboardPeriod)
+      .then((res) => {
+        if (!active) return;
+        setTopHosts(res.topHosts || []);
+        setTopGifters(res.topGifters || []);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setLeaderboardLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [leaderboardVisible, leaderboardPeriod]);
+
+  useEffect(() => {
+    const q = searchQuery.trim();
+    const sb = supabase;
+    if (!searchOpen || q.length < 2 || !sb) {
+      setMatchedUsers([]);
+      return;
+    }
+    let active = true;
+    const timer = setTimeout(() => {
+      const isNum = /^\d+$/.test(q);
+      const queryBuilder = sb
+        .from('users')
+        .select('id, uid, name, avatar_url, city, vip_expires_at')
+        .limit(10);
+      const req = isNum
+        ? queryBuilder.or(`uid.eq.${Number(q)},name.ilike.%${q}%`)
+        : queryBuilder.ilike('name', `%${q}%`);
+      void req.then(({ data }) => {
+        if (!active || !data) return;
+        setMatchedUsers(
+          data.map((u) => ({
+            id: String(u.id),
+            uid: Number(u.uid ?? 100000),
+            name: String(u.name || 'User'),
+            avatar: String(u.avatar_url || ''),
+            city: String(u.city || 'India'),
+            isVip: u.vip_expires_at ? new Date(String(u.vip_expires_at)).getTime() > Date.now() : false,
+          })),
+        );
+      });
+    }, 250);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [searchOpen, searchQuery]);
 
   useFocusEffect(
     React.useCallback(() => {
@@ -463,26 +562,67 @@ export default function ExploreScreen() {
           </View>
         </View>
 
-        {/* Live Search Input */}
+        {/* Live Search Input + Matched Users */}
         {searchOpen ? (
-          <View style={[styles.searchBar, { marginHorizontal: horizontalPad }]}>
-            <Search size={14} color="#64748B" />
-            <TextInput
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-              placeholder="Search room, host, or language..."
-              placeholderTextColor="#5C6478"
-              autoFocus
-              returnKeyType="search"
-              style={styles.searchInput}
-            />
-            {searchQuery ? (
-              <TouchableOpacity
-                onPress={() => setSearchQuery('')}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          <View>
+            <View style={[styles.searchBar, { marginHorizontal: horizontalPad }]}>
+              <Search size={14} color="#64748B" />
+              <TextInput
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                placeholder="Search room, user name, or ID..."
+                placeholderTextColor="#5C6478"
+                autoFocus
+                returnKeyType="search"
+                style={styles.searchInput}
+              />
+              {searchQuery ? (
+                <TouchableOpacity
+                  onPress={() => setSearchQuery('')}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                >
+                  <X size={14} color="#64748B" />
+                </TouchableOpacity>
+              ) : null}
+            </View>
+            {matchedUsers.length > 0 ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={[styles.userSearchStrip, { paddingHorizontal: horizontalPad }]}
               >
-                <X size={14} color="#64748B" />
-              </TouchableOpacity>
+                {matchedUsers.map((u) => (
+                  <TouchableOpacity
+                    key={u.id}
+                    activeOpacity={0.85}
+                    style={styles.userSearchChip}
+                    onPress={() =>
+                      setSelectedUserProfile({
+                        userId: u.id,
+                        name: u.name,
+                        avatar: u.avatar,
+                        uid: u.uid,
+                        city: u.city,
+                      })
+                    }
+                  >
+                    <AvatarImage
+                      uri={u.avatar}
+                      fallback={u.name.charAt(0)}
+                      style={styles.userSearchAvatar}
+                      textStyle={styles.famAvatarText}
+                    />
+                    <View style={{ maxWidth: 110 }}>
+                      <Text style={styles.userSearchName} numberOfLines={1}>
+                        {u.name}
+                      </Text>
+                      <Text style={styles.userSearchUid} numberOfLines={1}>
+                        ID {u.uid}
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
             ) : null}
           </View>
         ) : null}
@@ -581,7 +721,16 @@ export default function ExploreScreen() {
                   index={index}
                   cardGap={cardGap}
                   coverHeight={coverHeight}
+                  isOwner={Boolean(user?.id && item.hostId === user.id)}
                   onPress={() => openRoom(item)}
+                  onEdit={() => {
+                    setEditingRoom(item);
+                    setEditTitle(item.title);
+                    setEditCategory(item.category);
+                  }}
+                  onEnd={() => {
+                    void endRoom(item.id);
+                  }}
                 />
               )}
             />
@@ -589,7 +738,81 @@ export default function ExploreScreen() {
         </View>
       </View>
 
-      {/* Top Families Modal */}
+      {/* Edit Live Room Modal */}
+      <Modal
+        visible={Boolean(editingRoom)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setEditingRoom(null)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View
+            style={[
+              styles.modalSheet,
+              {
+                maxWidth: 440,
+                paddingHorizontal: horizontalPad,
+                paddingBottom: Math.max(insets.bottom + 18, 24),
+              },
+            ]}
+          >
+            <View style={styles.modalHandle} />
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Edit Live Room</Text>
+              <TouchableOpacity
+                onPress={() => setEditingRoom(null)}
+                style={styles.modalCloseBtn}
+              >
+                <X size={15} color="#94A3B8" />
+              </TouchableOpacity>
+            </View>
+            <TextInput
+              value={editTitle}
+              onChangeText={setEditTitle}
+              placeholder="Room title"
+              placeholderTextColor="#64748B"
+              style={styles.editRoomInput}
+            />
+            <View style={styles.editCategoryRow}>
+              {(['Party', 'Video', 'PK', 'Game'] as Room['category'][]).map((cat) => (
+                <TouchableOpacity
+                  key={cat}
+                  onPress={() => setEditCategory(cat)}
+                  style={[
+                    styles.editCatPill,
+                    editCategory === cat && styles.editCatPillActive,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.editCatText,
+                      editCategory === cat && { color: '#05060A' },
+                    ]}
+                  >
+                    {cat}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+            <TouchableOpacity
+              style={styles.saveRoomBtn}
+              onPress={() => {
+                if (editingRoom && editTitle.trim()) {
+                  void updateRoom(editingRoom.id, {
+                    title: editTitle.trim(),
+                    category: editCategory,
+                  });
+                }
+                setEditingRoom(null);
+              }}
+            >
+              <Text style={styles.saveRoomBtnText}>Save Changes</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Dedicated Leaderboard Modal (Top Hosts, Top Gifters, Top Families) */}
       <Modal
         visible={leaderboardVisible}
         transparent
@@ -602,7 +825,7 @@ export default function ExploreScreen() {
               styles.modalSheet,
               {
                 maxWidth: isTablet ? 560 : 500,
-                maxHeight: Math.min(Math.round(height * 0.82), 560),
+                maxHeight: Math.min(Math.round(height * 0.86), 620),
                 paddingHorizontal: horizontalPad,
                 paddingBottom: Math.max(insets.bottom + 16, 24),
               },
@@ -611,11 +834,29 @@ export default function ExploreScreen() {
             <View style={styles.modalHandle} />
             <View style={styles.modalHeader}>
               <View style={styles.rowGap}>
-                <Crown size={17} color="#F5D08A" />
-                <Text style={styles.modalTitle}>Top Families</Text>
+                <Trophy size={17} color="#F5D08A" />
+                <Text style={styles.modalTitle}>Leaderboard</Text>
               </View>
               <View style={styles.rowGap}>
-                <Text style={styles.poolText}>₹50k pool</Text>
+                {(['daily', 'weekly'] as const).map((period) => (
+                  <TouchableOpacity
+                    key={period}
+                    onPress={() => setLeaderboardPeriod(period)}
+                    style={[
+                      styles.periodPill,
+                      leaderboardPeriod === period && styles.periodPillActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.periodPillText,
+                        leaderboardPeriod === period && { color: '#05060A' },
+                      ]}
+                    >
+                      {period === 'daily' ? 'Daily' : 'Weekly'}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
                 <TouchableOpacity
                   onPress={() => setLeaderboardVisible(false)}
                   style={styles.modalCloseBtn}
@@ -626,46 +867,117 @@ export default function ExploreScreen() {
               </View>
             </View>
 
+            <View style={styles.lbTabRow}>
+              {[
+                { key: 'hosts', label: 'Top Hosts' },
+                { key: 'gifters', label: 'Top Gifters' },
+                { key: 'families', label: 'Top Families' },
+              ].map((t) => {
+                const active = leaderboardTab === t.key;
+                return (
+                  <TouchableOpacity
+                    key={t.key}
+                    onPress={() => setLeaderboardTab(t.key as 'hosts' | 'gifters' | 'families')}
+                    style={[styles.lbTabBtn, active && styles.lbTabBtnActive]}
+                  >
+                    <Text style={[styles.lbTabText, active && styles.lbTabTextActive]}>
+                      {t.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
             <ScrollView showsVerticalScrollIndicator={false} style={styles.modalScroll}>
               <View style={styles.modalList}>
-                {FAMILY_LEADERBOARD.map((fam) => {
-                  const rankColor =
-                    fam.rank === 1
-                      ? '#F5D08A'
-                      : fam.rank === 2
-                        ? '#CBD5E1'
-                        : fam.rank === 3
-                          ? '#FDBA74'
-                          : '#64748B';
-                  const isJoined = familyName === fam.name;
-                  return (
-                    <TouchableOpacity
-                      key={fam.rank}
-                      activeOpacity={0.85}
-                      onPress={() => setFamilyName(fam.name)}
-                      style={[styles.famRow, isJoined && styles.famRowYou]}
-                    >
-                      <Text style={[styles.famRank, { color: rankColor }]}>{fam.rank}</Text>
-                      <View style={styles.famAvatarWrap}>
-                        <AvatarImage
-                          uri={fam.avatar}
-                          fallback={fam.name.charAt(0)}
-                          style={styles.famAvatarImg}
-                          textStyle={styles.famAvatarText}
-                        />
-                      </View>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.famName} numberOfLines={1}>{fam.name}</Text>
-                        <Text style={styles.famMembers}>{fam.members} members · {fam.pts}</Text>
-                      </View>
-                      <View style={[styles.famJoinPill, isJoined && styles.famJoinedPill]}>
-                        <Text style={[styles.famJoinText, isJoined && { color: '#05060A' }]}>
-                          {isJoined ? 'Joined' : 'Join'}
+                {leaderboardTab === 'families' ? (
+                  [...rooms]
+                    .sort((a, b) => b.listeners - a.listeners)
+                    .slice(0, 10)
+                    .map((room, idx) => {
+                      const rank = idx + 1;
+                      const name = room.host || room.title;
+                      const rankColor =
+                        rank === 1 ? '#F5D08A' : rank === 2 ? '#CBD5E1' : rank === 3 ? '#FDBA74' : '#64748B';
+                      const isJoined = familyName === name;
+                      return (
+                        <TouchableOpacity
+                          key={room.id}
+                          activeOpacity={0.85}
+                          onPress={() => setFamilyName(name)}
+                          style={[styles.famRow, isJoined && styles.famRowYou]}
+                        >
+                          <Text style={[styles.famRank, { color: rankColor }]}>{rank}</Text>
+                          <View style={styles.famAvatarWrap}>
+                            <AvatarImage
+                              uri={room.hostAvatar}
+                              fallback={name.charAt(0)}
+                              style={styles.famAvatarImg}
+                              textStyle={styles.famAvatarText}
+                            />
+                          </View>
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.famName} numberOfLines={1}>{name}</Text>
+                            <Text style={styles.famMembers}>{room.listeners} live · {room.lang}</Text>
+                          </View>
+                          <View style={[styles.famJoinPill, isJoined && styles.famJoinedPill]}>
+                            <Text style={[styles.famJoinText, isJoined && { color: '#05060A' }]}>
+                              {isJoined ? 'Joined' : 'Join'}
+                            </Text>
+                          </View>
+                        </TouchableOpacity>
+                      );
+                    })
+                ) : leaderboardLoading ? (
+                  <Text style={styles.lbEmptyText}>Loading rankings...</Text>
+                ) : (leaderboardTab === 'hosts' ? topHosts : topGifters).length === 0 ? (
+                  <Text style={styles.lbEmptyText}>No rankings data yet for this period.</Text>
+                ) : (
+                  (leaderboardTab === 'hosts' ? topHosts : topGifters).map((entry, idx) => {
+                    const rank = idx + 1;
+                    const rankColor =
+                      rank === 1 ? '#F5D08A' : rank === 2 ? '#CBD5E1' : rank === 3 ? '#FDBA74' : '#64748B';
+                    return (
+                      <TouchableOpacity
+                        key={entry.id}
+                        activeOpacity={0.85}
+                        onPress={() => {
+                          setLeaderboardVisible(false);
+                          setSelectedUserProfile({
+                            userId: entry.id,
+                            name: entry.name,
+                            avatar: entry.avatar,
+                            uid: entry.uid,
+                          });
+                        }}
+                        style={[styles.famRow, rank <= 3 && styles.famRowTop]}
+                      >
+                        <Text style={[styles.famRank, { color: rankColor }]}>
+                          {rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : rank}
                         </Text>
-                      </View>
-                    </TouchableOpacity>
-                  );
-                })}
+                        <View style={styles.famAvatarWrap}>
+                          <AvatarImage
+                            uri={entry.avatar}
+                            fallback={entry.name.charAt(0)}
+                            style={styles.famAvatarImg}
+                            textStyle={styles.famAvatarText}
+                          />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.famName} numberOfLines={1}>
+                            {entry.name} {entry.isVip ? '👑' : ''}
+                          </Text>
+                          <Text style={styles.famMembers}>ID {entry.uid}</Text>
+                        </View>
+                        <View style={styles.lbScorePill}>
+                          <Text style={styles.lbScoreText}>
+                            {entry.score.toLocaleString()} {leaderboardTab === 'hosts' ? '💎' : '🪙'}
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  })
+                )}
               </View>
             </ScrollView>
 
@@ -678,6 +990,12 @@ export default function ExploreScreen() {
           </View>
         </View>
       </Modal>
+
+      <UserProfileModal
+        visible={!!selectedUserProfile}
+        profile={selectedUserProfile}
+        onClose={() => setSelectedUserProfile(null)}
+      />
     </View>
   );
 }
@@ -970,4 +1288,120 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   closeModalText: { color: '#05060A', fontSize: 14, fontWeight: '800' },
+  ownerActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 6,
+    paddingTop: 6,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.06)',
+  },
+  ownerActionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingVertical: 5,
+    borderRadius: RADIUS.full,
+    backgroundColor: 'rgba(245,208,138,0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(245,208,138,0.28)',
+  },
+  ownerEditText: { color: '#F5D08A', fontSize: 10.5, fontWeight: '700' },
+  ownerEndBtn: {
+    backgroundColor: 'rgba(251,113,133,0.12)',
+    borderColor: 'rgba(251,113,133,0.32)',
+  },
+  ownerEndText: { color: '#FB7185', fontSize: 10.5, fontWeight: '700' },
+  editRoomInput: {
+    backgroundColor: '#171A26',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+    borderRadius: RADIUS.lg,
+    color: '#F8FAFC',
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  editCategoryRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  editCatPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: RADIUS.full,
+    backgroundColor: '#171A26',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+  },
+  editCatPillActive: {
+    backgroundColor: '#F5D08A',
+    borderColor: '#F5D08A',
+  },
+  editCatText: { color: '#CBD5E1', fontSize: 12, fontWeight: '700' },
+  saveRoomBtn: {
+    backgroundColor: '#F5D08A',
+    borderRadius: RADIUS.full,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  saveRoomBtnText: { color: '#05060A', fontSize: 14, fontWeight: '800' },
+  userSearchStrip: { gap: 8, paddingTop: 8, paddingBottom: 4 },
+  userSearchChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#131622',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+    borderRadius: RADIUS.full,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  userSearchAvatar: { width: 28, height: 28, borderRadius: 14 },
+  userSearchName: { color: '#F8FAFC', fontSize: 12, fontWeight: '700' },
+  userSearchUid: { color: '#94A3B8', fontSize: 10, fontWeight: '600' },
+  periodPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: RADIUS.full,
+    backgroundColor: '#171A26',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+  },
+  periodPillActive: { backgroundColor: '#F5D08A', borderColor: '#F5D08A' },
+  periodPillText: { color: '#CBD5E1', fontSize: 11, fontWeight: '700' },
+  lbTabRow: { flexDirection: 'row', gap: 8, marginBottom: 12 },
+  lbTabBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: RADIUS.lg,
+    backgroundColor: '#171A26',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.06)',
+  },
+  lbTabBtnActive: {
+    backgroundColor: 'rgba(245,208,138,0.16)',
+    borderColor: 'rgba(245,208,138,0.45)',
+  },
+  lbTabText: { color: '#94A3B8', fontSize: 12, fontWeight: '700' },
+  lbTabTextActive: { color: '#F5D08A' },
+  lbEmptyText: { color: '#94A3B8', textAlign: 'center', paddingVertical: 28, fontSize: 13 },
+  famRowTop: {
+    borderColor: 'rgba(245,208,138,0.28)',
+    backgroundColor: 'rgba(245,208,138,0.06)',
+  },
+  lbScorePill: {
+    backgroundColor: 'rgba(245,208,138,0.12)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: RADIUS.full,
+  },
+  lbScoreText: { color: '#F5D08A', fontSize: 11.5, fontWeight: '800' },
 });

@@ -180,3 +180,35 @@ export async function completeOAuthFromUrl(url: string) {
 
   throw new Error('Missing auth tokens in Google callback URL');
 }
+
+export async function sendCallBroadcast(
+  targetUserId: string,
+  event: 'call:incoming' | 'call:accepted' | 'call:rejected' | 'call:ended',
+  payload: Record<string, unknown>,
+) {
+  if (!supabase || !isUuid(targetUserId)) return;
+  try {
+    const channel = supabase.channel(`user-call-${targetUserId}`);
+    await new Promise<void>((resolve) => {
+      const timeout = setTimeout(() => {
+        void supabase?.removeChannel(channel);
+        resolve();
+      }, 3000);
+      channel.subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          clearTimeout(timeout);
+          void channel
+            .send({ type: 'broadcast', event, payload })
+            .finally(() => {
+              setTimeout(() => {
+                void supabase?.removeChannel(channel);
+                resolve();
+              }, 250);
+            });
+        }
+      });
+    });
+  } catch {
+    // Socket.io remains primary fallback
+  }
+}

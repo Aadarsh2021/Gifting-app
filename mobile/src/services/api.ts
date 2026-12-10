@@ -244,3 +244,121 @@ export async function notifyPkInviteApi(params: {
     body: JSON.stringify(params),
   }).catch(() => undefined);
 }
+
+export interface DailyTaskItem {
+  id: 'join_room' | 'send_gift' | 'post_moment';
+  title: string;
+  reward: number;
+  target: number;
+  claimedToday: boolean;
+}
+
+export async function fetchRewardsStatusApi(): Promise<{
+  checkInStreak: number;
+  checkedInToday: boolean;
+  tasks: DailyTaskItem[];
+}> {
+  const headers = await getAuthHeaders();
+  const res = await fetchWithTimeout(`${ENV.API_URL}/api/rewards/status`, { headers });
+  if (!res.ok) throw await parseError(res, 'Failed to fetch rewards status');
+  return (await res.json()) as {
+    checkInStreak: number;
+    checkedInToday: boolean;
+    tasks: DailyTaskItem[];
+  };
+}
+
+export async function claimDailyCheckInApi(): Promise<{
+  reward: number;
+  checkInStreak: number;
+  checkedInToday: boolean;
+  coins: number;
+}> {
+  const headers = await getAuthHeaders();
+  const res = await fetchWithTimeout(`${ENV.API_URL}/api/rewards/checkin`, {
+    method: 'POST',
+    headers,
+  });
+  if (!res.ok) throw await parseError(res, 'Check-in failed');
+  return (await res.json()) as {
+    reward: number;
+    checkInStreak: number;
+    checkedInToday: boolean;
+    coins: number;
+  };
+}
+
+export async function claimDailyTaskApi(taskId: string): Promise<{
+  taskId: string;
+  reward: number;
+  coins: number;
+}> {
+  const headers = await getAuthHeaders();
+  const res = await fetchWithTimeout(`${ENV.API_URL}/api/rewards/task`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ taskId }),
+  });
+  if (!res.ok) throw await parseError(res, 'Task reward claim failed');
+  return (await res.json()) as { taskId: string; reward: number; coins: number };
+}
+
+export interface LeaderboardEntry {
+  id: string;
+  uid: number;
+  name: string;
+  avatar: string;
+  wealthXp: number;
+  charmXp: number;
+  isVip: boolean;
+  score: number;
+}
+
+export async function fetchLeaderboardApi(period: 'daily' | 'weekly'): Promise<{
+  period: 'daily' | 'weekly';
+  topHosts: LeaderboardEntry[];
+  topGifters: LeaderboardEntry[];
+}> {
+  const res = await fetchWithTimeout(`${ENV.API_URL}/api/leaderboard?period=${period}`, {});
+  if (!res.ok) throw await parseError(res, 'Failed to load leaderboard');
+  return (await res.json()) as {
+    period: 'daily' | 'weekly';
+    topHosts: LeaderboardEntry[];
+    topGifters: LeaderboardEntry[];
+  };
+}
+
+export interface HostStatsSummary {
+  points: number;
+  estimatedInr: number;
+  charmXp: number;
+  totalLiveMinutes: number;
+  todayDiamonds: number;
+  totalDiamonds: number;
+  totalGiftsCount: number;
+  activeRoomsCount: number;
+  totalRoomsHosted: number;
+}
+
+export async function fetchHostStatsApi(): Promise<HostStatsSummary> {
+  const headers = await getAuthHeaders();
+  const res = await fetchWithTimeout(`${ENV.API_URL}/api/host/stats`, { headers });
+  if (!res.ok) throw await parseError(res, 'Failed to load host stats');
+  return (await res.json()) as HostStatsSummary;
+}
+
+export async function sendHostHeartbeatApi(): Promise<void> {
+  const headers = await getAuthHeaders();
+  await fetchWithTimeout(`${ENV.API_URL}/api/host/heartbeat`, {
+    method: 'POST',
+    headers,
+  }).catch(() => undefined);
+}
+
+export async function endMyLiveRoomsApi(): Promise<void> {
+  const headers = await getAuthHeaders();
+  await fetchWithTimeout(`${ENV.API_URL}/api/rooms/end-my-live`, {
+    method: 'POST',
+    headers,
+  }).catch(() => undefined);
+}

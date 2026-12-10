@@ -2,10 +2,8 @@ import React, { useEffect, useRef } from 'react';
 import {
   View,
   Text,
-  Modal,
   StyleSheet,
   Animated,
-  TouchableOpacity,
   Easing,
   UIManager,
   StyleProp,
@@ -14,19 +12,8 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from './LinearGradient';
-import {
-  Crown,
-  Sparkles,
-  X,
-  Car,
-  Zap,
-  Heart,
-  Coffee,
-  Mic,
-  Shield,
-  Plane,
-  type LucideIcon,
-} from 'lucide-react-native';
+import { Sparkles } from 'lucide-react-native';
+import Gift3DArtwork from './Gift3DArtwork';
 import { useGiftStore } from '../store/useGiftStore';
 import { RADIUS } from '../theme/tokens';
 
@@ -45,46 +32,86 @@ const NativeLottieView = hasNativeLottie
   ? (require('lottie-react-native').default as React.ComponentType<LottieProps>)
   : null;
 
-const GIFT_ICONS: Record<number, { icon: LucideIcon; grad: readonly [string, string] }> = {
-  1: { icon: Heart, grad: ['#F472B6', '#9D174D'] },
-  2: { icon: Coffee, grad: ['#F5D08A', '#B45309'] },
-  3: { icon: Mic, grad: ['#818CF8', '#3730A3'] },
-  4: { icon: Crown, grad: ['#FDE68A', '#D97706'] },
-  5: { icon: Sparkles, grad: ['#F472B6', '#6366F1'] },
-  6: { icon: Car, grad: ['#34D399', '#059669'] },
-  7: { icon: Shield, grad: ['#A78BFA', '#6D28D9'] },
-  8: { icon: Plane, grad: ['#FDE68A', '#E5A93C'] },
+const GIFT_GLOW: Record<number, string> = {
+  1: '#FB7185',
+  2: '#F59E0B',
+  3: '#818CF8',
+  4: '#FDE047',
+  5: '#F472B6',
+  6: '#34D399',
+  7: '#A78BFA',
+  8: '#FDE68A',
 };
 
-const SPARKLE_SEEDS = [
-  { x: -120, delay: 0, color: '#FDE68A' },
-  { x: -90, delay: 110, color: '#F472B6' },
-  { x: -55, delay: 220, color: '#34D399' },
-  { x: -20, delay: 70, color: '#818CF8' },
-  { x: 20, delay: 170, color: '#F5D08A' },
-  { x: 55, delay: 280, color: '#F472B6' },
-  { x: 90, delay: 90, color: '#FDE68A' },
-  { x: 120, delay: 240, color: '#E5A93C' },
-  { x: -75, delay: 330, color: '#A78BFA' },
-  { x: 75, delay: 310, color: '#34D399' },
-  { x: -35, delay: 150, color: '#FB7185' },
-  { x: 40, delay: 40, color: '#F5D08A' },
+const BURST_PARTICLES = [
+  { angle: 0, dist: 126, color: '#FDE68A', size: 8, emoji: '✨' },
+  { angle: 26, dist: 142, color: '#FB7185', size: 9 },
+  { angle: 52, dist: 118, color: '#34D399', size: 7, emoji: '⭐' },
+  { angle: 78, dist: 146, color: '#818CF8', size: 8 },
+  { angle: 106, dist: 124, color: '#F5D08A', size: 9, emoji: '💛' },
+  { angle: 134, dist: 138, color: '#F472B6', size: 7 },
+  { angle: 162, dist: 120, color: '#FDE68A', size: 8, emoji: '✨' },
+  { angle: 192, dist: 136, color: '#38BDF8', size: 8 },
+  { angle: 220, dist: 122, color: '#FB7185', size: 9, emoji: '🔥' },
+  { angle: 248, dist: 144, color: '#F5D08A', size: 7 },
+  { angle: 278, dist: 128, color: '#A78BFA', size: 9, emoji: '💎' },
+  { angle: 308, dist: 140, color: '#34D399', size: 8 },
+  { angle: 334, dist: 124, color: '#FDE68A', size: 7, emoji: '✨' },
+];
+
+const FOUNTAIN_ARCS = [
+  { dx: -118, peakY: -128, rot: '-24deg' },
+  { dx: -68, peakY: -158, rot: '-12deg' },
+  { dx: 68, peakY: -158, rot: '12deg' },
+  { dx: 118, peakY: -128, rot: '24deg' },
+  { dx: -95, peakY: -96, rot: '-18deg' },
+  { dx: 95, peakY: -96, rot: '18deg' },
 ];
 
 function cleanLabel(text: string): string {
   return text.replace(/\bRoyal\b/g, 'Velvet');
 }
 
+function getComboTierColors(count: number): {
+  grad: readonly [string, string];
+  border: string;
+  badgeBg: string;
+  badgeText: string;
+} {
+  if (count >= 66) {
+    return {
+      grad: ['rgba(127, 29, 29, 0.95)', 'rgba(153, 27, 27, 0.92)'],
+      border: 'rgba(253, 224, 71, 0.78)',
+      badgeBg: '#FDE047',
+      badgeText: '#450A0A',
+    };
+  }
+  if (count >= 10) {
+    return {
+      grad: ['rgba(69, 26, 3, 0.95)', 'rgba(120, 53, 15, 0.92)'],
+      border: 'rgba(245, 208, 138, 0.7)',
+      badgeBg: '#F5D08A',
+      badgeText: '#05060A',
+    };
+  }
+  return {
+    grad: ['rgba(18, 12, 36, 0.94)', 'rgba(38, 20, 64, 0.94)'],
+    border: 'rgba(167, 139, 250, 0.55)',
+    badgeBg: '#A78BFA',
+    badgeText: '#05060A',
+  };
+}
+
 function Marquee({ text }: { text: string }) {
-  const anim = useRef(new Animated.Value(220)).current;
+  const anim = useRef(new Animated.Value(240)).current;
   const label = cleanLabel(text);
 
   useEffect(() => {
-    anim.setValue(220);
+    anim.setValue(240);
     const animation = Animated.loop(
       Animated.timing(anim, {
-        toValue: -Math.max(240, label.length * 8),
-        duration: 6500,
+        toValue: -Math.max(260, label.length * 8.5),
+        duration: 6200,
         easing: Easing.linear,
         useNativeDriver: true,
       }),
@@ -95,53 +122,144 @@ function Marquee({ text }: { text: string }) {
 
   return (
     <LinearGradient
-      colors={['rgba(17,19,29,0.94)', 'rgba(28,22,12,0.94)']}
+      colors={['rgba(17,19,29,0.95)', 'rgba(38,24,10,0.95)']}
       start={{ x: 0, y: 0 }}
       end={{ x: 1, y: 0 }}
       style={styles.marqueeTrack}
     >
-      <Animated.Text style={[styles.marqueeText, { transform: [{ translateX: anim }] }]} numberOfLines={1}>
+      <Animated.Text
+        style={[styles.marqueeText, { transform: [{ translateX: anim }] }]}
+        numberOfLines={1}
+      >
         {label}
       </Animated.Text>
     </LinearGradient>
   );
 }
 
-function RisingSparkle({ x, delay, color }: { x: number; delay: number; color: string }) {
+function BurstParticle({
+  angle,
+  dist,
+  color,
+  size,
+  emoji,
+  triggerKey,
+  multiplier = 1,
+}: {
+  angle: number;
+  dist: number;
+  color: string;
+  size: number;
+  emoji?: string;
+  triggerKey: string;
+  multiplier?: number;
+}) {
   const prog = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     prog.setValue(0);
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.delay(delay),
-        Animated.timing(prog, {
-          toValue: 1,
-          duration: 1350,
-          easing: Easing.out(Easing.quad),
-          useNativeDriver: true,
-        }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [delay, prog]);
+    Animated.timing(prog, {
+      toValue: 1,
+      duration: 1350,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [triggerKey, prog]);
 
-  const translateY = prog.interpolate({ inputRange: [0, 1], outputRange: [70, -150] });
-  const opacity = prog.interpolate({ inputRange: [0, 0.2, 0.85, 1], outputRange: [0, 1, 0.9, 0] });
-  const scale = prog.interpolate({ inputRange: [0, 0.5, 1], outputRange: [0.4, 1.25, 0.6] });
+  const rad = (angle * Math.PI) / 180;
+  const targetX = Math.cos(rad) * dist * multiplier;
+  const targetY = Math.sin(rad) * dist * multiplier - 18;
+  const translateX = prog.interpolate({ inputRange: [0, 1], outputRange: [0, targetX] });
+  const translateY = prog.interpolate({ inputRange: [0, 1], outputRange: [0, targetY] });
+  const scale = prog.interpolate({ inputRange: [0, 0.25, 1], outputRange: [0.2, 1.35, 0.35] });
+  const opacity = prog.interpolate({ inputRange: [0, 0.15, 0.75, 1], outputRange: [0, 1, 0.9, 0] });
+
+  if (emoji) {
+    return (
+      <Animated.Text
+        style={[
+          styles.burstEmoji,
+          {
+            transform: [{ perspective: 600 }, { translateX }, { translateY }, { scale }],
+            opacity,
+          },
+        ]}
+      >
+        {emoji}
+      </Animated.Text>
+    );
+  }
 
   return (
     <Animated.View
       style={[
         styles.sparkleDot,
         {
+          width: size,
+          height: size,
+          borderRadius: size / 2,
           backgroundColor: color,
-          transform: [{ translateX: x }, { translateY }, { scale }],
+          transform: [{ perspective: 600 }, { translateX }, { translateY }, { scale }],
           opacity,
         },
       ]}
     />
+  );
+}
+
+function ComboFountainItem({
+  giftId,
+  dx,
+  peakY,
+  rot,
+  delayMs,
+  triggerKey,
+}: {
+  giftId: number;
+  dx: number;
+  peakY: number;
+  rot: string;
+  delayMs: number;
+  triggerKey: string;
+}) {
+  const prog = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    prog.setValue(0);
+    Animated.sequence([
+      Animated.delay(delayMs),
+      Animated.timing(prog, {
+        toValue: 1,
+        duration: 1200,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [triggerKey, delayMs, prog]);
+
+  const translateX = prog.interpolate({ inputRange: [0, 1], outputRange: [0, dx] });
+  const translateY = prog.interpolate({ inputRange: [0, 0.45, 1], outputRange: [12, peakY, 45] });
+  const scale = prog.interpolate({ inputRange: [0, 0.3, 1], outputRange: [0.25, 0.95, 0.4] });
+  const opacity = prog.interpolate({ inputRange: [0, 0.14, 0.78, 1], outputRange: [0, 1, 0.85, 0] });
+
+  return (
+    <Animated.View
+      style={[
+        styles.fountainItem,
+        {
+          opacity,
+          transform: [
+            { perspective: 700 },
+            { translateX },
+            { translateY },
+            { rotateY: rot },
+            { scale },
+          ],
+        },
+      ]}
+    >
+      <Gift3DArtwork giftId={giftId} size={34} />
+    </Animated.View>
   );
 }
 
@@ -157,35 +275,57 @@ export default function GiftAnimationOverlay() {
     queue,
     finishActiveGift,
     clearCombo,
+    clearMarquee,
     clearEntrance,
   } = useGiftStore();
 
-  const scaleAnim = useRef(new Animated.Value(0.5)).current;
+  const overlayOpacity = useRef(new Animated.Value(0)).current;
+  const scaleAnim = useRef(new Animated.Value(0.35)).current;
   const slideXAnim = useRef(new Animated.Value(0)).current;
   const riseYAnim = useRef(new Animated.Value(0)).current;
+  const rotYProg = useRef(new Animated.Value(0)).current;
+  const rotXProg = useRef(new Animated.Value(0)).current;
+  const rotZProg = useRef(new Animated.Value(0)).current;
   const spinAnim = useRef(new Animated.Value(0)).current;
-  const glowAnim = useRef(new Animated.Value(0.6)).current;
-  const comboSlide = useRef(new Animated.Value(-220)).current;
+  const shock1Anim = useRef(new Animated.Value(0)).current;
+  const shock2Anim = useRef(new Animated.Value(0)).current;
+  const shadowScale = useRef(new Animated.Value(0.7)).current;
+
+  const comboSlide = useRef(new Animated.Value(-280)).current;
   const comboPop = useRef(new Animated.Value(0.8)).current;
-  const entranceSlide = useRef(new Animated.Value(300)).current;
+  const comboBar = useRef(new Animated.Value(1)).current;
+  const entranceSlide = useRef(new Animated.Value(340)).current;
+
+  useEffect(() => {
+    if (!marqueeText) return;
+    const t = setTimeout(() => clearMarquee(), 6400);
+    return () => clearTimeout(t);
+  }, [marqueeText, clearMarquee]);
 
   useEffect(() => {
     if (!comboBanner) return;
-    comboSlide.setValue(-220);
-    comboPop.setValue(1.35);
+    comboSlide.setValue(-280);
+    comboPop.setValue(1.55);
+    comboBar.setValue(1);
 
     Animated.parallel([
-      Animated.spring(comboSlide, { toValue: 0, friction: 6, tension: 90, useNativeDriver: true }),
-      Animated.spring(comboPop, { toValue: 1, friction: 4, tension: 110, useNativeDriver: true }),
+      Animated.spring(comboSlide, { toValue: 0, friction: 6, tension: 95, useNativeDriver: true }),
+      Animated.spring(comboPop, { toValue: 1, friction: 4, tension: 135, useNativeDriver: true }),
+      Animated.timing(comboBar, {
+        toValue: 0,
+        duration: 3200,
+        easing: Easing.linear,
+        useNativeDriver: true,
+      }),
     ]).start();
 
-    const t = setTimeout(() => clearCombo(), 3000);
+    const t = setTimeout(() => clearCombo(), 3200);
     return () => clearTimeout(t);
-  }, [comboBanner, clearCombo, comboPop, comboSlide]);
+  }, [comboBanner, clearCombo, comboBar, comboPop, comboSlide]);
 
   useEffect(() => {
     if (!vipEntrance) return;
-    entranceSlide.setValue(320);
+    entranceSlide.setValue(340);
     Animated.spring(entranceSlide, {
       toValue: 0,
       friction: 6,
@@ -199,46 +339,183 @@ export default function GiftAnimationOverlay() {
 
   useEffect(() => {
     if (!activeFullGift) return;
-    scaleAnim.setValue(0.45);
+
+    const gid = activeFullGift.giftId;
+    const isMega = gid >= 6 || activeFullGift.coinsSpent >= 1000 || activeFullGift.multiplier > 1;
+    const isCar = gid === 6;
+    const isCastle = gid === 7;
+    const isJet = gid === 8;
+    const durationMs = isMega ? 3000 : 1950;
+
+    overlayOpacity.setValue(0);
+    scaleAnim.setValue(0.32);
     spinAnim.setValue(0);
-    glowAnim.setValue(0.6);
+    shock1Anim.setValue(0);
+    shock2Anim.setValue(0);
+    shadowScale.setValue(0.6);
+    rotYProg.setValue(0);
+    rotXProg.setValue(0);
+    rotZProg.setValue(0);
 
-    const isVehicle = activeFullGift.giftId === 6 || activeFullGift.giftId === 8;
-    const isCastle = activeFullGift.giftId === 7;
+    Animated.sequence([
+      Animated.timing(overlayOpacity, { toValue: 1, duration: 170, useNativeDriver: true }),
+      Animated.delay(durationMs - 430),
+      Animated.timing(overlayOpacity, { toValue: 0, duration: 260, useNativeDriver: true }),
+    ]).start();
 
-    if (isVehicle) {
-      slideXAnim.setValue(-240);
-      riseYAnim.setValue(0);
-      Animated.sequence([
-        Animated.spring(slideXAnim, { toValue: 0, friction: 6, tension: 70, useNativeDriver: true }),
-        Animated.delay(1450),
-        Animated.timing(slideXAnim, {
-          toValue: 260,
-          duration: 420,
-          easing: Easing.in(Easing.cubic),
+    if (isCar) {
+      // 3D Supercar drift from left -> center brake -> zoom right
+      const span = Math.min(width * 0.7, 340);
+      slideXAnim.setValue(-span);
+      riseYAnim.setValue(14);
+      rotYProg.setValue(-1);
+      rotXProg.setValue(0.35);
+      Animated.parallel([
+        Animated.sequence([
+          Animated.spring(slideXAnim, { toValue: 0, friction: 6, tension: 75, useNativeDriver: true }),
+          Animated.delay(1450),
+          Animated.timing(slideXAnim, {
+            toValue: span,
+            duration: 420,
+            easing: Easing.in(Easing.cubic),
+            useNativeDriver: true,
+          }),
+        ]),
+        Animated.sequence([
+          Animated.timing(rotYProg, { toValue: 0.25, duration: 700, useNativeDriver: true }),
+          Animated.timing(rotYProg, { toValue: -0.15, duration: 1200, useNativeDriver: true }),
+          Animated.timing(rotYProg, { toValue: 0.75, duration: 420, useNativeDriver: true }),
+        ]),
+        Animated.timing(riseYAnim, {
+          toValue: -6,
+          duration: 1800,
+          easing: Easing.out(Easing.quad),
           useNativeDriver: true,
         }),
       ]).start();
+    } else if (isJet) {
+      // 3D Golden Jet diagonal supersonic flyby
+      const span = Math.min(width * 0.68, 330);
+      slideXAnim.setValue(-span);
+      riseYAnim.setValue(96);
+      rotYProg.setValue(-0.9);
+      rotZProg.setValue(-0.7);
+      Animated.parallel([
+        Animated.sequence([
+          Animated.spring(slideXAnim, { toValue: 0, friction: 5.5, tension: 70, useNativeDriver: true }),
+          Animated.delay(1450),
+          Animated.timing(slideXAnim, {
+            toValue: span,
+            duration: 380,
+            easing: Easing.in(Easing.cubic),
+            useNativeDriver: true,
+          }),
+        ]),
+        Animated.sequence([
+          Animated.spring(riseYAnim, { toValue: -8, friction: 6, tension: 75, useNativeDriver: true }),
+          Animated.delay(1450),
+          Animated.timing(riseYAnim, {
+            toValue: -110,
+            duration: 380,
+            easing: Easing.in(Easing.cubic),
+            useNativeDriver: true,
+          }),
+        ]),
+        Animated.sequence([
+          Animated.timing(rotYProg, { toValue: 0.3, duration: 850, useNativeDriver: true }),
+          Animated.timing(rotYProg, { toValue: -0.35, duration: 1400, useNativeDriver: true }),
+        ]),
+        Animated.sequence([
+          Animated.timing(rotZProg, { toValue: 0.1, duration: 850, useNativeDriver: true }),
+          Animated.timing(rotZProg, { toValue: -0.55, duration: 1400, useNativeDriver: true }),
+        ]),
+      ]).start();
     } else if (isCastle) {
+      // 3D Castle rising out of glowing floor portal
       slideXAnim.setValue(0);
-      riseYAnim.setValue(120);
-      Animated.spring(riseYAnim, {
-        toValue: 0,
-        friction: 5,
-        tension: 65,
-        useNativeDriver: true,
-      }).start();
+      riseYAnim.setValue(165);
+      rotXProg.setValue(1);
+      rotYProg.setValue(-0.4);
+      Animated.parallel([
+        Animated.spring(riseYAnim, { toValue: 0, friction: 5, tension: 68, useNativeDriver: true }),
+        Animated.timing(rotXProg, {
+          toValue: 0,
+          duration: 1100,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+        Animated.sequence([
+          Animated.timing(rotYProg, { toValue: 0.4, duration: 1300, useNativeDriver: true }),
+          Animated.timing(rotYProg, { toValue: 0, duration: 900, useNativeDriver: true }),
+        ]),
+      ]).start();
     } else {
+      // Normal & Lucky gifts: 3D turntable swing + gentle levitation
       slideXAnim.setValue(0);
-      riseYAnim.setValue(0);
+      riseYAnim.setValue(28);
+      rotYProg.setValue(-1);
+      rotXProg.setValue(0.6);
+      Animated.parallel([
+        Animated.timing(riseYAnim, {
+          toValue: -14,
+          duration: durationMs - 200,
+          easing: Easing.out(Easing.quad),
+          useNativeDriver: true,
+        }),
+        Animated.sequence([
+          Animated.timing(rotYProg, {
+            toValue: 0.85,
+            duration: Math.floor(durationMs * 0.45),
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }),
+          Animated.timing(rotYProg, {
+            toValue: -0.25,
+            duration: Math.floor(durationMs * 0.3),
+            easing: Easing.inOut(Easing.sin),
+            useNativeDriver: true,
+          }),
+          Animated.timing(rotYProg, {
+            toValue: 0,
+            duration: Math.floor(durationMs * 0.2),
+            useNativeDriver: true,
+          }),
+        ]),
+        Animated.timing(rotXProg, {
+          toValue: -0.15,
+          duration: durationMs - 250,
+          easing: Easing.out(Easing.quad),
+          useNativeDriver: true,
+        }),
+      ]).start();
     }
 
     Animated.spring(scaleAnim, {
-      toValue: 1,
-      friction: 4,
-      tension: 85,
+      toValue: isMega ? 1.08 : 1,
+      friction: 4.5,
+      tension: 105,
       useNativeDriver: true,
     }).start();
+
+    Animated.sequence([
+      Animated.timing(shadowScale, { toValue: 1.15, duration: 420, useNativeDriver: true }),
+      Animated.timing(shadowScale, { toValue: 0.85, duration: durationMs - 500, useNativeDriver: true }),
+    ]).start();
+
+    Animated.stagger(220, [
+      Animated.timing(shock1Anim, {
+        toValue: 1,
+        duration: 1150,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(shock2Anim, {
+        toValue: 1,
+        duration: 1150,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]).start();
 
     const spinLoop = Animated.loop(
       Animated.timing(spinAnim, {
@@ -248,53 +525,74 @@ export default function GiftAnimationOverlay() {
         useNativeDriver: true,
       }),
     );
-
-    const pulseLoop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(glowAnim, { toValue: 1, duration: 420, useNativeDriver: true }),
-        Animated.timing(glowAnim, { toValue: 0.65, duration: 420, useNativeDriver: true }),
-      ]),
-    );
-
     spinLoop.start();
-    pulseLoop.start();
 
-    const safetyTimer = setTimeout(() => {
+    const finishTimer = setTimeout(() => {
       finishActiveGift();
-    }, 2800);
+    }, durationMs);
 
     return () => {
       spinLoop.stop();
-      pulseLoop.stop();
-      clearTimeout(safetyTimer);
+      clearTimeout(finishTimer);
     };
-  }, [activeFullGift, finishActiveGift, glowAnim, riseYAnim, scaleAnim, slideXAnim, spinAnim]);
+  }, [
+    activeFullGift,
+    finishActiveGift,
+    overlayOpacity,
+    riseYAnim,
+    rotXProg,
+    rotYProg,
+    rotZProg,
+    scaleAnim,
+    shadowScale,
+    shock1Anim,
+    shock2Anim,
+    slideXAnim,
+    spinAnim,
+    width,
+  ]);
 
-  const spinRotate = spinAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: ['0deg', '360deg'],
-  });
+  const spinRotate = spinAnim.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] });
+  const counterSpin = spinAnim.interpolate({ inputRange: [0, 1], outputRange: ['360deg', '0deg'] });
+  const rotYDeg = rotYProg.interpolate({ inputRange: [-1, 0, 1], outputRange: ['-28deg', '0deg', '28deg'] });
+  const rotXDeg = rotXProg.interpolate({ inputRange: [-1, 0, 1], outputRange: ['-20deg', '0deg', '20deg'] });
+  const rotZDeg = rotZProg.interpolate({ inputRange: [-1, 0, 1], outputRange: ['-18deg', '0deg', '18deg'] });
 
-  const giftArt = activeFullGift ? (GIFT_ICONS[activeFullGift.giftId] ?? GIFT_ICONS[4]) : GIFT_ICONS[4];
-  const GiftIcon = giftArt.icon;
-  const isVehicleGift = activeFullGift?.giftId === 6 || activeFullGift?.giftId === 8;
+  const gid = activeFullGift?.giftId ?? 1;
+  const glowColor = GIFT_GLOW[gid] ?? '#F5D08A';
+  const isMegaGift = Boolean(
+    activeFullGift &&
+      (activeFullGift.giftId >= 6 ||
+        activeFullGift.coinsSpent >= 1000 ||
+        activeFullGift.multiplier > 1),
+  );
+  const isVehicleGift = gid === 6 || gid === 8;
+  const isLuckyGift = gid === 4 || gid === 5 || (activeFullGift?.multiplier ?? 1) > 1;
+  const showComboFountain = Boolean(
+    activeFullGift && ((activeFullGift.comboCount ?? 1) >= 10 || isMegaGift),
+  );
 
-  const RideIcon =
+  const stageSize = isMegaGift ? (isCompact ? 236 : 278) : isCompact ? 176 : 206;
+  const artworkSize = isMegaGift ? (isCompact ? 158 : 190) : isCompact ? 112 : 134;
+
+  const shock1Scale = shock1Anim.interpolate({ inputRange: [0, 1], outputRange: [0.45, 2.2] });
+  const shock1Opacity = shock1Anim.interpolate({ inputRange: [0, 0.25, 1], outputRange: [0, 0.85, 0] });
+  const shock2Scale = shock2Anim.interpolate({ inputRange: [0, 1], outputRange: [0.45, 2.55] });
+  const shock2Opacity = shock2Anim.interpolate({ inputRange: [0, 0.25, 1], outputRange: [0, 0.72, 0] });
+
+  const comboTier = comboBanner ? getComboTierColors(comboBanner.comboCount) : null;
+  const rideGiftId =
     vipEntrance?.rideName === 'Golden Jet'
-      ? Plane
-      : vipEntrance?.rideName === 'Cyber Superbike'
-        ? Zap
-        : vipEntrance?.rideName === 'Royal Carriage'
-          ? Crown
-          : Car;
-
+      ? 8
+      : vipEntrance?.rideName === 'Royal Carriage'
+        ? 4
+        : 6;
   const rideDisplay = vipEntrance ? cleanLabel(vipEntrance.rideName) : '';
-  const stageSize = isCompact ? 220 : 260;
 
   return (
     <View style={styles.container} pointerEvents="none">
       {marqueeText ? (
-        <View style={[styles.marqueeWrap, { top: Math.max(insets.top + 4, 12) }]}>
+        <View style={[styles.marqueeWrap, { top: Math.max(insets.top + 6, 14) }]}>
           <Marquee text={marqueeText} />
         </View>
       ) : null}
@@ -303,7 +601,7 @@ export default function GiftAnimationOverlay() {
         <Animated.View
           style={[
             styles.entranceBannerWrap,
-            { top: Math.max(insets.top + 46, 56), transform: [{ translateX: entranceSlide }] },
+            { top: Math.max(insets.top + 48, 58), transform: [{ translateX: entranceSlide }] },
           ]}
         >
           <LinearGradient
@@ -313,7 +611,7 @@ export default function GiftAnimationOverlay() {
             style={styles.entranceBanner}
           >
             <View style={styles.entranceIconCircle}>
-              <RideIcon size={15} color="#F5D08A" />
+              <Gift3DArtwork giftId={rideGiftId} size={24} />
             </View>
             <View style={{ flexShrink: 1 }}>
               <Text style={styles.entranceTitle} numberOfLines={1}>
@@ -328,66 +626,81 @@ export default function GiftAnimationOverlay() {
         </Animated.View>
       ) : null}
 
-      {comboBanner ? (
+      {comboBanner && comboTier ? (
         <Animated.View
           style={[
             styles.comboToast,
-            { top: Math.max(insets.top + (vipEntrance ? 104 : 46), 56), transform: [{ translateX: comboSlide }] },
+            {
+              top: Math.max(insets.top + (vipEntrance ? 106 : 50), 60),
+              transform: [{ translateX: comboSlide }],
+            },
           ]}
         >
           <LinearGradient
-            colors={['rgba(17,19,29,0.96)', 'rgba(23,26,38,0.96)']}
+            colors={comboTier.grad}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 0 }}
-            style={styles.comboGrad}
+            style={[styles.comboGrad, { borderColor: comboTier.border }]}
           >
-            <Sparkles size={14} color="#F5D08A" />
-            <View>
-              <Text style={styles.comboSender}>{comboBanner.senderName}</Text>
-              <Text style={styles.comboGift}>
-                sent {cleanLabel(comboBanner.giftName)} (+{comboBanner.hostPoints.toLocaleString()} pts)
+            <View style={styles.comboAvatar}>
+              <Text style={styles.comboAvatarText}>
+                {comboBanner.senderName.charAt(0).toUpperCase()}
               </Text>
             </View>
-            <Animated.View style={[styles.comboBadge, { transform: [{ scale: comboPop }] }]}>
-              <Text style={styles.comboNum}>x{comboBanner.comboCount}</Text>
+            <View style={styles.comboTextCol}>
+              <Text style={styles.comboSender} numberOfLines={1}>
+                {comboBanner.senderName}
+                {comboBanner.recipientName ? ` → ${comboBanner.recipientName}` : ''}
+              </Text>
+              <Text style={styles.comboGift} numberOfLines={1}>
+                {cleanLabel(comboBanner.giftName)} · +{comboBanner.hostPoints.toLocaleString()} pts
+              </Text>
+              <View style={styles.comboProgressTrack}>
+                <Animated.View
+                  style={[
+                    styles.comboProgressFill,
+                    { backgroundColor: comboTier.badgeBg, transform: [{ scaleX: comboBar }] },
+                  ]}
+                />
+              </View>
+            </View>
+            <View style={styles.comboMini3D}>
+              <Gift3DArtwork giftId={comboBanner.giftId} size={32} />
+            </View>
+            <Animated.View
+              style={[
+                styles.comboBadge,
+                {
+                  backgroundColor: comboTier.badgeBg,
+                  transform: [{ perspective: 600 }, { scale: comboPop }],
+                },
+              ]}
+            >
+              <Text style={[styles.comboNum, { color: comboTier.badgeText }]}>
+                x{comboBanner.comboCount}
+              </Text>
             </Animated.View>
           </LinearGradient>
         </Animated.View>
       ) : null}
 
-      <Modal
-        visible={!!activeFullGift}
-        transparent
-        animationType="fade"
-        onRequestClose={() => finishActiveGift()}
-      >
-        <TouchableOpacity
-          activeOpacity={1}
-          onPress={() => finishActiveGift()}
-          style={styles.overlay}
+      {activeFullGift ? (
+        <Animated.View
+          style={[
+            styles.stageOverlay,
+            isMegaGift && styles.stageOverlayMega,
+            { opacity: overlayOpacity },
+          ]}
+          pointerEvents="none"
         >
-          <View style={[styles.overlayTopRow, { top: Math.max(insets.top + 12, 24) }]}>
-            {queue.length > 0 ? (
-              <View style={styles.queuePill}>
-                <Text style={styles.queueText}>+{queue.length} queued</Text>
-              </View>
-            ) : (
-              <View />
-            )}
-            <TouchableOpacity
-              onPress={() => finishActiveGift()}
-              style={styles.skipBtn}
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              accessibilityRole="button"
-              accessibilityLabel="Skip gift animation"
-            >
-              <X size={16} color="#F8FAFC" />
-              <Text style={styles.skipText}>Skip</Text>
-            </TouchableOpacity>
-          </View>
+          {queue.length > 0 ? (
+            <View style={[styles.queuePill, { top: Math.max(insets.top + 54, 62) }]}>
+              <Text style={styles.queueText}>+{queue.length} more incoming</Text>
+            </View>
+          ) : null}
 
           <View style={[styles.stageWrap, { width: stageSize, height: stageSize }]}>
-            {NativeLottieView ? (
+            {isMegaGift && NativeLottieView ? (
               <NativeLottieView
                 source={require('../../assets/lottie/gift.json')}
                 autoPlay
@@ -396,19 +709,121 @@ export default function GiftAnimationOverlay() {
               />
             ) : null}
 
-            {SPARKLE_SEEDS.map((s, idx) => (
-              <RisingSparkle key={idx} x={s.x} delay={s.delay} color={s.color} />
+            {/* 3D Tilted Floor Stage Ring + Shockwaves */}
+            <Animated.View
+              style={[
+                styles.floorPortal,
+                {
+                  borderColor: `${glowColor}88`,
+                  backgroundColor: `${glowColor}14`,
+                  transform: [
+                    { perspective: 700 },
+                    { translateY: isMegaGift ? 68 : 52 },
+                    { rotateX: '68deg' },
+                    { scale: shadowScale },
+                  ],
+                },
+              ]}
+            />
+
+            <Animated.View
+              style={[
+                styles.shockRing,
+                {
+                  borderColor: glowColor,
+                  transform: [{ perspective: 700 }, { rotateX: '58deg' }, { scale: shock1Scale }],
+                  opacity: shock1Opacity,
+                },
+              ]}
+            />
+
+            {isMegaGift || isLuckyGift ? (
+              <Animated.View
+                style={[
+                  styles.shockRing,
+                  {
+                    borderColor: '#FDE68A',
+                    transform: [{ perspective: 700 }, { rotateX: '58deg' }, { scale: shock2Scale }],
+                    opacity: shock2Opacity,
+                  },
+                ]}
+              />
+            ) : null}
+
+            {/* 3D Gyroscope Orbital Rings for Lucky / Mega Gifts */}
+            {isMegaGift || isLuckyGift ? (
+              <>
+                <Animated.View
+                  style={[
+                    styles.gyroRing,
+                    {
+                      borderColor: `${glowColor}99`,
+                      transform: [
+                        { perspective: 800 },
+                        { rotateX: '64deg' },
+                        { rotateZ: spinRotate },
+                      ],
+                    },
+                  ]}
+                />
+                <Animated.View
+                  style={[
+                    styles.gyroRingInner,
+                    {
+                      borderColor: 'rgba(253, 230, 138, 0.72)',
+                      transform: [
+                        { perspective: 800 },
+                        { rotateY: '24deg' },
+                        { rotateX: '72deg' },
+                        { rotateZ: counterSpin },
+                      ],
+                    },
+                  ]}
+                />
+              </>
+            ) : null}
+
+            {/* Combo / Mega 3D Gift Fountain */}
+            {showComboFountain
+              ? FOUNTAIN_ARCS.map((arc, idx) => (
+                  <ComboFountainItem
+                    key={`fountain-${activeFullGift.id}-${idx}`}
+                    giftId={activeFullGift.giftId}
+                    dx={arc.dx}
+                    peakY={arc.peakY}
+                    rot={arc.rot}
+                    delayMs={idx * 75}
+                    triggerKey={activeFullGift.id}
+                  />
+                ))
+              : null}
+
+            {/* Multi-Directional Sparkle Burst */}
+            {BURST_PARTICLES.slice(0, isMegaGift ? BURST_PARTICLES.length : 8).map((p, idx) => (
+              <BurstParticle
+                key={`${activeFullGift.id}-${idx}`}
+                angle={p.angle}
+                dist={p.dist}
+                color={p.color}
+                size={p.size}
+                emoji={p.emoji}
+                triggerKey={activeFullGift.id}
+                multiplier={isMegaGift ? 1.18 : 0.88}
+              />
             ))}
 
-            <Animated.View style={[styles.outerHalo, { transform: [{ rotate: spinRotate }] }]} />
-
+            {/* Main 3D Perspective Stage Object */}
             <Animated.View
               style={[
                 styles.giftShowcase,
                 {
                   transform: [
+                    { perspective: 900 },
                     { translateX: slideXAnim },
                     { translateY: riseYAnim },
+                    { rotateY: rotYDeg },
+                    { rotateX: rotXDeg },
+                    { rotateZ: rotZDeg },
                     { scale: scaleAnim },
                   ],
                 },
@@ -416,57 +831,63 @@ export default function GiftAnimationOverlay() {
             >
               {isVehicleGift ? (
                 <View style={styles.speedTrailWrap}>
-                  <View style={[styles.speedTrail, { width: 44, opacity: 0.7 }]} />
-                  <View style={[styles.speedTrail, { width: 28, opacity: 0.45 }]} />
+                  <View style={[styles.speedTrail, { width: 64, opacity: 0.85, backgroundColor: glowColor }]} />
+                  <View style={[styles.speedTrail, { width: 42, opacity: 0.58, backgroundColor: '#FDE68A' }]} />
+                  <View style={[styles.speedTrail, { width: 24, opacity: 0.38, backgroundColor: glowColor }]} />
                 </View>
               ) : null}
-              <Animated.View style={[styles.fallbackOrb, { opacity: glowAnim }]}>
-                <LinearGradient colors={giftArt.grad} style={styles.fallbackInner}>
-                  <GiftIcon size={54} color="#FFFFFF" />
-                </LinearGradient>
-              </Animated.View>
+
+              <Gift3DArtwork giftId={gid} size={artworkSize} />
             </Animated.View>
           </View>
 
-          {activeFullGift && activeFullGift.multiplier > 1 ? (
-            <View style={styles.luckyBurst}>
+          {activeFullGift.multiplier > 1 ? (
+            <LinearGradient
+              colors={['#FDE68A', '#F59E0B']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+              style={styles.luckyBurst}
+            >
               <Text style={styles.luckyBurstText}>
-                {activeFullGift.multiplier}x Lucky Win • +{activeFullGift.luckyBonus.toLocaleString()} Coins
+                🔥 {activeFullGift.multiplier}x LUCKY WIN · +{activeFullGift.luckyBonus.toLocaleString()} 🪙
               </Text>
-            </View>
+            </LinearGradient>
           ) : null}
 
-          <View style={styles.bannerCard}>
-            <Text style={styles.overlayTitle}>
-              {activeFullGift
-                ? `${activeFullGift.senderName} sent ${cleanLabel(activeFullGift.name)}`
-                : ''}
+          <View style={[styles.bannerCard, isMegaGift && styles.bannerCardMega]}>
+            <Text style={styles.overlayTitle} numberOfLines={1}>
+              {activeFullGift.senderName} sent {cleanLabel(activeFullGift.name)}
+              {(activeFullGift.comboCount ?? 1) > 1 ? ` x${activeFullGift.comboCount}` : ''}
+              {activeFullGift.recipientName ? ` → ${activeFullGift.recipientName}` : ''}
             </Text>
-            {activeFullGift ? (
-              <Text style={styles.overlaySub}>
-                Host earned +{activeFullGift.hostPoints.toLocaleString()} pts
-              </Text>
-            ) : null}
+            <Text style={styles.overlaySub}>
+              +{activeFullGift.hostPoints.toLocaleString()} Host Pts · 🪙 {activeFullGift.coinsSpent.toLocaleString()}
+            </Text>
           </View>
-        </TouchableOpacity>
-      </Modal>
+        </Animated.View>
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { ...StyleSheet.absoluteFillObject, justifyContent: 'flex-end' },
-  marqueeWrap: { position: 'absolute', left: 16, right: 16 },
+  container: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 9999,
+    elevation: 9999,
+    justifyContent: 'center',
+  },
+  marqueeWrap: { position: 'absolute', left: 16, right: 16, zIndex: 20 },
   marqueeTrack: {
     overflow: 'hidden',
     borderRadius: RADIUS.full,
     paddingVertical: 6,
     paddingHorizontal: 12,
     borderWidth: 1,
-    borderColor: 'rgba(245,208,138,0.28)',
+    borderColor: 'rgba(245,208,138,0.35)',
   },
   marqueeText: { color: '#F5D08A', fontSize: 12, fontWeight: '700' },
-  entranceBannerWrap: { position: 'absolute', right: 16, maxWidth: '86%' },
+  entranceBannerWrap: { position: 'absolute', right: 16, maxWidth: '86%', zIndex: 20 },
   entranceBanner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -476,119 +897,141 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.full,
   },
   entranceIconCircle: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
     backgroundColor: '#05060A',
     alignItems: 'center',
     justifyContent: 'center',
   },
   entranceTitle: { color: '#05060A', fontSize: 11.5, fontWeight: '800' },
   entranceSub: { color: 'rgba(5,6,10,0.78)', fontSize: 10, fontWeight: '700' },
-  comboToast: { position: 'absolute', left: 16 },
+  comboToast: { position: 'absolute', left: 12, maxWidth: '86%', zIndex: 25 },
   comboGrad: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    borderColor: 'rgba(245,208,138,0.35)',
-    borderWidth: 1,
+    borderWidth: 1.2,
     borderRadius: RADIUS.full,
-    paddingLeft: 12,
+    paddingLeft: 8,
     paddingRight: 8,
     paddingVertical: 6,
   },
-  comboSender: { color: '#F8FAFC', fontSize: 11.5, fontWeight: '800' },
-  comboGift: { color: '#94A3B8', fontSize: 10, fontWeight: '600' },
-  comboBadge: {
+  comboAvatar: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
     backgroundColor: '#F5D08A',
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: RADIUS.full,
-  },
-  comboNum: { color: '#05060A', fontSize: 13, fontWeight: '900' },
-  overlay: {
-    flex: 1,
-    backgroundColor: 'rgba(5, 6, 10, 0.92)',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 14,
-    padding: 24,
   },
-  overlayTopRow: {
-    position: 'absolute',
-    left: 20,
-    right: 20,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+  comboAvatarText: { color: '#05060A', fontSize: 13, fontWeight: '900' },
+  comboTextCol: { maxWidth: 165, gap: 2 },
+  comboSender: { color: '#F8FAFC', fontSize: 11.5, fontWeight: '800' },
+  comboGift: { color: '#CBD5E1', fontSize: 10, fontWeight: '600' },
+  comboProgressTrack: {
+    height: 2.5,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    overflow: 'hidden',
+    marginTop: 2,
+  },
+  comboProgressFill: {
+    width: '100%',
+    height: '100%',
+  },
+  comboMini3D: {
+    width: 34,
+    height: 34,
     alignItems: 'center',
+    justifyContent: 'center',
+  },
+  comboBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: RADIUS.full,
+  },
+  comboNum: { fontSize: 14.5, fontWeight: '900' },
+  stageOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    paddingHorizontal: 20,
+    zIndex: 15,
+  },
+  stageOverlayMega: {
+    backgroundColor: 'rgba(5, 6, 10, 0.62)',
   },
   queuePill: {
-    backgroundColor: 'rgba(245,208,138,0.16)',
+    position: 'absolute',
+    right: 16,
+    backgroundColor: 'rgba(245,208,138,0.18)',
     borderWidth: 1,
-    borderColor: 'rgba(245,208,138,0.35)',
+    borderColor: 'rgba(245,208,138,0.4)',
     paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingVertical: 4,
     borderRadius: RADIUS.full,
   },
   queueText: { color: '#F5D08A', fontSize: 11, fontWeight: '800' },
-  skipBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#171A26',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: RADIUS.full,
-  },
-  skipText: { color: '#F8FAFC', fontSize: 12, fontWeight: '700' },
   stageWrap: { alignItems: 'center', justifyContent: 'center' },
-  outerHalo: {
+  floorPortal: {
     position: 'absolute',
-    width: 204,
-    height: 204,
-    borderRadius: 102,
+    width: 146,
+    height: 146,
+    borderRadius: 73,
+    borderWidth: 2,
+  },
+  shockRing: {
+    position: 'absolute',
+    width: 120,
+    height: 120,
+    borderRadius: 60,
+    borderWidth: 2.5,
+  },
+  gyroRing: {
+    position: 'absolute',
+    width: 212,
+    height: 212,
+    borderRadius: 106,
     borderWidth: 2.5,
     borderStyle: 'dashed',
-    borderColor: 'rgba(245,208,138,0.55)',
   },
-  sparkleDot: { position: 'absolute', width: 7, height: 7, borderRadius: 3.5 },
+  gyroRingInner: {
+    position: 'absolute',
+    width: 174,
+    height: 174,
+    borderRadius: 87,
+    borderWidth: 1.8,
+  },
+  fountainItem: { position: 'absolute' },
+  sparkleDot: { position: 'absolute' },
+  burstEmoji: { position: 'absolute', fontSize: 16 },
   giftShowcase: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
-  speedTrailWrap: { position: 'absolute', left: -52, gap: 8, alignItems: 'flex-end' },
-  speedTrail: { height: 3.5, borderRadius: 2, backgroundColor: '#FDE68A' },
-  fallbackOrb: {
-    width: 162,
-    height: 162,
-    borderRadius: 81,
-    backgroundColor: 'rgba(245, 208, 138, 0.14)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1.5,
-    borderColor: 'rgba(245,208,138,0.55)',
-  },
-  fallbackInner: {
-    width: 126,
-    height: 126,
-    borderRadius: 63,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  speedTrailWrap: { position: 'absolute', left: -68, gap: 8, alignItems: 'flex-end' },
+  speedTrail: { height: 3.5, borderRadius: 2 },
   luckyBurst: {
-    backgroundColor: '#F5D08A',
     paddingHorizontal: 16,
-    paddingVertical: 6,
+    paddingVertical: 7,
     borderRadius: RADIUS.full,
   },
-  luckyBurstText: { color: '#05060A', fontSize: 12, fontWeight: '800' },
+  luckyBurstText: { color: '#05060A', fontSize: 12.5, fontWeight: '900' },
   bannerCard: {
-    backgroundColor: '#11131D',
+    backgroundColor: 'rgba(17, 19, 29, 0.92)',
     borderWidth: 1,
-    borderColor: 'rgba(245, 208, 138, 0.3)',
+    borderColor: 'rgba(245, 208, 138, 0.35)',
     borderRadius: 18,
-    paddingHorizontal: 22,
-    paddingVertical: 13,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
     alignItems: 'center',
-    gap: 4,
+    gap: 3,
+    maxWidth: '92%',
   },
-  overlayTitle: { color: '#F8FAFC', fontSize: 16, fontWeight: '800', textAlign: 'center' },
-  overlaySub: { color: '#34D399', fontSize: 12, fontWeight: '700' },
+  bannerCardMega: {
+    borderColor: 'rgba(245, 208, 138, 0.65)',
+    paddingHorizontal: 22,
+    paddingVertical: 12,
+  },
+  overlayTitle: { color: '#F8FAFC', fontSize: 14.5, fontWeight: '800', textAlign: 'center' },
+  overlaySub: { color: '#34D399', fontSize: 11.5, fontWeight: '700' },
 });

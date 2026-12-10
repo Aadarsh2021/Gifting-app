@@ -1,11 +1,18 @@
-import React, { useState } from 'react';
-import { LinkingOptions, NavigationContainer, useNavigation } from '@react-navigation/native';
+import React, { useEffect, useState } from 'react';
+import {
+  createNavigationContainerRef,
+  getStateFromPath,
+  LinkingOptions,
+  NavigationContainer,
+  useNavigation,
+} from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator, NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Text,
   View,
+  Modal,
   TouchableOpacity,
   TextInput,
   ScrollView,
@@ -31,6 +38,8 @@ import {
   Shield,
   ImageIcon,
   ArrowRight,
+  Phone,
+  PhoneOff,
 } from 'lucide-react-native';
 import { RADIUS } from '../theme/tokens';
 import AuthScreen from '../screens/AuthScreen';
@@ -44,6 +53,11 @@ import { GoLivePayload } from '../components/GoLiveModal';
 import { INDIAN_LANGUAGES } from '../data/catalog';
 import { useAppStore } from '../store/useAppStore';
 import { AppLanguage, RoomCategory, VideoLayoutMode } from '../types';
+import { isUuid, sendCallBroadcast, supabase } from '../services/supabase';
+import { connectSocketWithAuth, getSocket } from '../services/socket';
+import { startIncomingRingtone, stopIncomingRingtone } from '../services/ringtone';
+
+export const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
 export type RootStackParamList = {
   Auth: undefined;
@@ -83,6 +97,12 @@ const linking: LinkingOptions<RootStackParamList> = {
       VoiceRoom: 'room/:roomId',
       NotFound: '*',
     },
+  },
+  getStateFromPath(path, options) {
+    if (path.replace(/^\//, '').startsWith('auth/callback')) {
+      return getStateFromPath('auth', options);
+    }
+    return getStateFromPath(path, options);
   },
 };
 
@@ -371,6 +391,7 @@ function GoLiveLauncher() {
 
 function MainTabs() {
   const insets = useSafeAreaInsets();
+  const unreadDmCount = useAppStore((s) => s.unreadDmCount);
   const bottomPad = Math.max(insets.bottom, 8);
 
   return (
@@ -421,7 +442,10 @@ function MainTabs() {
       <Tab.Screen
         name="Chat"
         component={ChatScreen}
-        options={{ tabBarIcon: ({ color, size }) => <MessageCircle color={color} size={size - 1} /> }}
+        options={{
+          tabBarBadge: unreadDmCount > 0 ? unreadDmCount : undefined,
+          tabBarIcon: ({ color, size }) => <MessageCircle color={color} size={size - 1} />,
+        }}
       />
       <Tab.Screen
         name="Me"
@@ -433,15 +457,312 @@ function MainTabs() {
 }
 
 export default function RootNavigator() {
+  const userId = useAppStore((s) => s.user?.id);
+  const dmBanner = useAppStore((s) => s.dmBanner);
+  const incomingCall = useAppStore((s) => s.incomingCall);
+  const setDmBanner = useAppStore((s) => s.setDmBanner);
+  const setIncomingCall = useAppStore((s) => s.setIncomingCall);
+  const setActiveCallSession = useAppStore((s) => s.setActiveCallSession);
+
+  useEffect(() => {
+    if (!userId) return;
+    let active = true;
+    const socket = getSocket();
+
+    const onIncomingCall = (payload: {
+      callRoomId: string;
+      callerUserId: string;
+      callerName: string;
+      callerAvatar?: string;
+      mode: 'voice' | 'video';
+    }) => {
+      if (!active || !payload?.callRoomId) return;
+      startIncomingRingtone();
+      setIncomingCall({
+        callRoomId: payload.callRoomId,
+        callerUserId: payload.callerUserId,
+        callerName: payload.callerName || 'Indigo User',
+        callerAvatar: payload.callerAvatar || '',
+        mode: payload.mode === 'video' ? 'video' : 'voice',
+      });
+    };
+
+    const onCallCleared = (payload: { callRoomId?: string }) => {
+      stopIncomingRingtone();
+      const current = useAppStore.getState().incomingCall;
+      if (current && (!payload?.callRoomId || current.callRoomId === payload.callRoomId)) {
+        setIncomingCall(null);
+      }
+    };
+
+    const onCallAccepted = (payload: { callRoomId?: string }) => {
+      if (payload?.callRoomId) {
+        useAppStore.getState().setCallStatusEvent({
+          callRoomId: payload.callRoomId,
+          status: 'accepted',
+          at: Date.now(),
+        });
+      }
+    };
+
+    const onCallRejected = (payload: { callRoomId?: string }) => {
+      onCallCleared(payload);
+      if (payload?.callRoomId) {
+        useAppStore.getState().setCallStatusEvent({
+          callRoomId: payload.callRoomId,
+          status: 'rejected',
+          at: Date.now(),
+        });
+      }
+    };
+
+    const onCallEnded = (payload: { callRoomId?: string }) => {
+      onCallCleared(payload);
+      if (payload?.callRoomId) {
+        useAppStore.getState().setCallStatusEvent({
+          callRoomId: payload.callRoomId,
+          status: 'ended',
+          at: Date.now(),
+        });
+      }
+    };
+
+    socket.on('call:incoming', onIncomingCall);
+    socket.on('call:accepted', onCallAccepted);
+    socket.on('call:ended', onCallEnded);
+    socket.on('call:rejected', onCallRejected);
+    void connectSocketWithAuth();
+
+    const callChannel =
+      supabase && isUuid(userId)
+        ? supabase
+            .channel(`user-call-${userId}`)
+            .on('broadcast', { event: 'call:incoming' }, ({ payload }) => {
+              onIncomingCall(payload as Parameters<typeof onIncomingCall>[0]);
+            })
+            .on('broadcast', { event: 'call:accepted' }, ({ payload }) => {
+              onCallAccepted(payload as { callRoomId?: string });
+            })
+            .on('broadcast', { event: 'call:rejected' }, ({ payload }) => {
+              onCallRejected(payload as { callRoomId?: string });
+            })
+            .on('broadcast', { event: 'call:ended' }, ({ payload }) => {
+              onCallEnded(payload as { callRoomId?: string });
+            })
+            .subscribe()
+        : null;
+
+    return () => {
+      active = false;
+      stopIncomingRingtone();
+      socket.off('call:incoming', onIncomingCall);
+      socket.off('call:accepted', onCallAccepted);
+      socket.off('call:ended', onCallEnded);
+      socket.off('call:rejected', onCallRejected);
+      if (callChannel) void supabase?.removeChannel(callChannel);
+    };
+  }, [userId, setIncomingCall]);
+
+  useEffect(() => {
+    if (!supabase) return;
+    const roomsChannel = supabase
+      .channel('realtime-rooms')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'rooms' }, () => {
+        void useAppStore.getState().fetchRooms();
+      })
+      .subscribe();
+
+    const isUuidUser =
+      userId && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(userId);
+
+    const userChannel = isUuidUser
+      ? supabase
+          .channel(`realtime-user-${userId}`)
+          .on(
+            'postgres_changes',
+            { event: 'UPDATE', schema: 'public', table: 'users', filter: `id=eq.${userId}` },
+            (payload) => {
+              const row = payload.new as Record<string, unknown> | null;
+              const current = useAppStore.getState().user;
+              if (!row || !current) return;
+              useAppStore.getState().setUser({
+                ...current,
+                coins: Number(row.coins ?? current.coins),
+                points: Number(row.points ?? current.points),
+                wealthLevel: Math.max(1, Math.floor(Number(row.wealth_xp ?? 0) / 1000) + 1),
+                charmLevel: Math.max(1, Math.floor(Number(row.charm_xp ?? 0) / 1000) + 1),
+                isVanityId: Boolean(row.is_vanity_id ?? current.isVanityId),
+                kycStatus: row.kyc_status ? String(row.kyc_status) : current.kycStatus,
+              });
+            },
+          )
+          .subscribe()
+      : null;
+
+    let dmTimer: ReturnType<typeof setTimeout> | null = null;
+    const dmChannel = isUuidUser
+      ? supabase
+          .channel(`realtime-global-dm-${userId}`)
+          .on(
+            'postgres_changes',
+            { event: 'INSERT', schema: 'public', table: 'dm_messages' },
+            (payload) => {
+              const row = payload.new as {
+                sender_id?: string;
+                receiver_id?: string;
+                text?: string;
+              } | null;
+              if (!row || row.receiver_id !== userId) return;
+              const state = useAppStore.getState();
+              state.setUnreadDmCount(state.unreadDmCount + 1);
+              state.setDmBanner({
+                senderId: row.sender_id || '',
+                senderName: 'New Message',
+                text: String(row.text || 'Sent you a message'),
+              });
+              if (dmTimer) clearTimeout(dmTimer);
+              dmTimer = setTimeout(() => {
+                useAppStore.getState().setDmBanner(null);
+              }, 4200);
+            },
+          )
+          .subscribe()
+      : null;
+
+    return () => {
+      if (dmTimer) clearTimeout(dmTimer);
+      void supabase?.removeChannel(roomsChannel);
+      if (userChannel) void supabase?.removeChannel(userChannel);
+      if (dmChannel) void supabase?.removeChannel(dmChannel);
+    };
+  }, [userId]);
+
+  const openChatFromBanner = () => {
+    setDmBanner(null);
+    if (navigationRef.isReady()) {
+      (navigationRef as unknown as { navigate: (name: string, params?: object) => void }).navigate(
+        'MainTabs',
+        { screen: 'Chat' },
+      );
+    }
+  };
+
+  const acceptIncomingCall = () => {
+    stopIncomingRingtone();
+    if (!incomingCall) return;
+    getSocket().emit('call:accept', {
+      callRoomId: incomingCall.callRoomId,
+      callerUserId: incomingCall.callerUserId,
+    });
+    void sendCallBroadcast(incomingCall.callerUserId, 'call:accepted', {
+      callRoomId: incomingCall.callRoomId,
+    });
+    setActiveCallSession({
+      callRoomId: incomingCall.callRoomId,
+      partnerId: incomingCall.callerUserId,
+      partnerName: incomingCall.callerName,
+      partnerAvatar: incomingCall.callerAvatar,
+      mode: incomingCall.mode,
+    });
+    setIncomingCall(null);
+    if (navigationRef.isReady()) {
+      (navigationRef as unknown as { navigate: (name: string, params?: object) => void }).navigate(
+        'MainTabs',
+        { screen: 'Chat' },
+      );
+    }
+  };
+
+  const declineIncomingCall = () => {
+    stopIncomingRingtone();
+    if (!incomingCall) return;
+    getSocket().emit('call:reject', {
+      callRoomId: incomingCall.callRoomId,
+      targetUserId: incomingCall.callerUserId,
+    });
+    void sendCallBroadcast(incomingCall.callerUserId, 'call:rejected', {
+      callRoomId: incomingCall.callRoomId,
+    });
+    setIncomingCall(null);
+  };
+
   return (
-    <NavigationContainer linking={linking}>
-      <Stack.Navigator initialRouteName="Auth" screenOptions={{ headerShown: false }}>
-        <Stack.Screen name="Auth" component={AuthScreen} />
-        <Stack.Screen name="MainTabs" component={MainTabs} />
-        <Stack.Screen name="VoiceRoom" component={VoiceRoomScreen} />
-        <Stack.Screen name="NotFound" component={NotFoundScreen} />
-      </Stack.Navigator>
-    </NavigationContainer>
+    <View style={{ flex: 1 }}>
+      <NavigationContainer ref={navigationRef} linking={linking}>
+        <Stack.Navigator initialRouteName="Auth" screenOptions={{ headerShown: false }}>
+          <Stack.Screen name="Auth" component={AuthScreen} />
+          <Stack.Screen name="MainTabs" component={MainTabs} />
+          <Stack.Screen name="VoiceRoom" component={VoiceRoomScreen} />
+          <Stack.Screen name="NotFound" component={NotFoundScreen} />
+        </Stack.Navigator>
+      </NavigationContainer>
+
+      {dmBanner ? (
+        <TouchableOpacity
+          activeOpacity={0.92}
+          onPress={openChatFromBanner}
+          style={styles.dmToastBanner}
+        >
+          <View style={styles.dmToastIcon}>
+            <MessageCircle size={16} color="#05060A" />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.dmToastTitle} numberOfLines={1}>
+              {dmBanner.senderName}
+            </Text>
+            <Text style={styles.dmToastBody} numberOfLines={1}>
+              {dmBanner.text}
+            </Text>
+          </View>
+          <Text style={styles.dmToastAction}>View</Text>
+        </TouchableOpacity>
+      ) : null}
+
+      <Modal
+        visible={Boolean(incomingCall)}
+        transparent
+        animationType="fade"
+        onRequestClose={declineIncomingCall}
+      >
+        <View style={styles.incomingCallBackdrop}>
+          <View style={styles.incomingCallCard}>
+            <View style={styles.incomingCallIconWrap}>
+              {incomingCall?.mode === 'video' ? (
+                <Video size={26} color="#F5D08A" />
+              ) : (
+                <Phone size={26} color="#34D399" />
+              )}
+            </View>
+            <Text style={styles.incomingCallType}>
+              {incomingCall?.mode === 'video' ? 'Incoming Video Call' : 'Incoming Voice Call'}
+            </Text>
+            <Text style={styles.incomingCallName} numberOfLines={1}>
+              {incomingCall?.callerName || 'Indigo User'}
+            </Text>
+            <View style={styles.incomingCallActions}>
+              <TouchableOpacity
+                onPress={declineIncomingCall}
+                style={[styles.incomingCallBtn, styles.incomingDeclineBtn]}
+              >
+                <PhoneOff size={18} color="#FFFFFF" />
+                <Text style={styles.incomingCallBtnText}>Decline</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={acceptIncomingCall}
+                style={[styles.incomingCallBtn, styles.incomingAcceptBtn]}
+              >
+                {incomingCall?.mode === 'video' ? (
+                  <Video size={18} color="#05060A" />
+                ) : (
+                  <Phone size={18} color="#05060A" />
+                )}
+                <Text style={[styles.incomingCallBtnText, { color: '#05060A' }]}>Accept</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </View>
   );
 }
 
@@ -572,4 +893,80 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.full,
   },
   goLiveBtnText: { color: '#05060A', fontSize: 15, fontWeight: '800' },
+  dmToastBanner: {
+    position: 'absolute',
+    top: 48,
+    left: 16,
+    right: 16,
+    maxWidth: 460,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#131622',
+    borderWidth: 1,
+    borderColor: 'rgba(245,208,138,0.45)',
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    zIndex: 9999,
+    elevation: 10,
+  },
+  dmToastIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#F5D08A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dmToastTitle: { color: '#F8FAFC', fontSize: 13, fontWeight: '800' },
+  dmToastBody: { color: '#CBD5E1', fontSize: 12, marginTop: 1 },
+  dmToastAction: { color: '#F5D08A', fontSize: 12, fontWeight: '800' },
+  incomingCallBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(5,6,10,0.82)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  incomingCallCard: {
+    width: '100%',
+    maxWidth: 340,
+    backgroundColor: '#11131D',
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: 'rgba(245,208,138,0.32)',
+    padding: 24,
+    alignItems: 'center',
+    gap: 10,
+  },
+  incomingCallIconWrap: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: 'rgba(245,208,138,0.14)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  incomingCallType: { color: '#94A3B8', fontSize: 12, fontWeight: '700', letterSpacing: 0.4 },
+  incomingCallName: { color: '#F8FAFC', fontSize: 20, fontWeight: '800' },
+  incomingCallActions: {
+    flexDirection: 'row',
+    gap: 12,
+    width: '100%',
+    marginTop: 12,
+  },
+  incomingCallBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 13,
+    borderRadius: RADIUS.full,
+  },
+  incomingDeclineBtn: { backgroundColor: '#EF4444' },
+  incomingAcceptBtn: { backgroundColor: '#34D399' },
+  incomingCallBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
 });

@@ -13,10 +13,12 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from './LinearGradient';
-import { Radio, Swords, Gamepad2, Mic, Shield, Video, X } from 'lucide-react-native';
+import { Radio, Swords, Gamepad2, Mic, Shield, Video, X, ImageIcon } from 'lucide-react-native';
 import { COLORS, RADIUS, SPACING } from '../theme/tokens';
 import { INDIAN_LANGUAGES } from '../data/catalog';
 import { AppLanguage, RoomCategory, VideoLayoutMode } from '../types';
+import { useAppStore } from '../store/useAppStore';
+import { pickAndUploadImage } from '../services/mediaUpload';
 
 export interface GoLivePayload {
   roomId: string;
@@ -51,6 +53,7 @@ const VIDEO_LAYOUTS = [
 export default function GoLiveModal({ visible, onClose, onCreate }: Props) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
+  const { user } = useAppStore();
   const isCompact = width < 360;
   const isTablet = width >= 600;
   const [title, setTitle] = useState('Midnight Music & Chill');
@@ -59,6 +62,8 @@ export default function GoLiveModal({ visible, onClose, onCreate }: Props) {
   const [language, setLanguage] = useState<AppLanguage>('Hindi');
   const [seatCount, setSeatCount] = useState<number>(12);
   const [isFamilyOnly, setIsFamilyOnly] = useState(false);
+  const [coverImage, setCoverImage] = useState<string | undefined>(undefined);
+  const [uploadingCover, setUploadingCover] = useState(false);
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
@@ -181,6 +186,26 @@ export default function GoLiveModal({ visible, onClose, onCreate }: Props) {
               )}
 
               <TouchableOpacity
+                onPress={async () => {
+                  if (!user?.id || uploadingCover) return;
+                  setUploadingCover(true);
+                  const res = await pickAndUploadImage(user.id, 'covers');
+                  setUploadingCover(false);
+                  if (res.url) setCoverImage(res.url);
+                }}
+                style={[styles.familyToggle, !!coverImage && styles.familyToggleActive]}
+              >
+                <ImageIcon size={14} color={coverImage ? '#F5D08A' : '#94A3B8'} />
+                <Text style={[styles.familyToggleText, coverImage && { color: '#F5D08A' }]}>
+                  {uploadingCover
+                    ? 'Uploading room cover...'
+                    : coverImage
+                      ? 'Room cover uploaded ✓ (Tap to change)'
+                      : 'Upload custom room cover'}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
                 onPress={() => setIsFamilyOnly((f) => !f)}
                 style={[styles.familyToggle, isFamilyOnly && styles.familyToggleActive]}
               >
@@ -204,6 +229,7 @@ export default function GoLiveModal({ visible, onClose, onCreate }: Props) {
                 language,
                 seatCount: category === 'Video' ? 6 : seatCount,
                 isFamilyOnly,
+                coverImage,
               });
               onClose();
             }}

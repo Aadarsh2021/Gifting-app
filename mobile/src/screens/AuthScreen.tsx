@@ -208,11 +208,20 @@ export default function AuthScreen() {
 
   useEffect(() => {
     const handleDeepLink = async (url: string | null) => {
-      if (!url || !url.includes('auth/callback')) return;
+      if (!url) return;
+      const hasAuthCallback =
+        url.includes('auth/callback') ||
+        url.includes('access_token=') ||
+        url.includes('code=') ||
+        url.includes('error_description=');
+      if (!hasAuthCallback) return;
       setLoading(true);
       setErrorMsg('');
       try {
         const data = await completeOAuthFromUrl(url);
+        if (Platform.OS === 'web' && typeof window !== 'undefined') {
+          window.history.replaceState({}, '', '/');
+        }
         const supaUser = data?.user;
         const emailName = supaUser?.email?.split('@')[0] || 'Google_Host';
         const metaName =
@@ -349,10 +358,16 @@ export default function AuthScreen() {
           return;
         }
         const redirectUrl =
-          Platform.OS === 'android'
-            ? 'com.lushsoftware.indigo://auth/callback'
-            : 'indigo://auth/callback';
+          Platform.OS === 'web' && typeof window !== 'undefined'
+            ? `${window.location.origin}/auth/callback`
+            : Platform.OS === 'android'
+              ? 'com.lushsoftware.indigo://auth/callback'
+              : 'indigo://auth/callback';
         const oauthUrl = await getGoogleOAuthUrl(redirectUrl);
+        if (Platform.OS === 'web' && typeof window !== 'undefined') {
+          window.location.assign(oauthUrl);
+          return;
+        }
         await Linking.openURL(oauthUrl);
         return;
       } catch (err) {

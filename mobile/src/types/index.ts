@@ -48,6 +48,7 @@ export interface GiftEvent {
   luckyBonus: number;
   multiplier: number;
   senderName: string;
+  recipientName?: string;
   roomId: string;
 }
 

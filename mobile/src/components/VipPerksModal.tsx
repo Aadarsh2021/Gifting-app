@@ -189,7 +189,7 @@ export default function VipPerksModal({ visible, onClose, initialTab = 'vip' }: 
                       style={[styles.buyBtn, isActive && styles.buyBtnActive]}
                     >
                       <Text style={[styles.buyBtnText, isActive && { color: '#05060A' }]}>
-                        {isActive ? 'Extend' : `${v.cost.toLocaleString()}c`}
+                        {isActive ? 'Extend' : `🪙 ${v.cost.toLocaleString()}`}
                       </Text>
                     </TouchableOpacity>
                   </View>
@@ -212,7 +212,7 @@ export default function VipPerksModal({ visible, onClose, initialTab = 'vip' }: 
                       style={[styles.buyBtn, equipped && styles.buyBtnActive]}
                     >
                       <Text style={[styles.buyBtnText, equipped && { color: '#05060A' }]}>
-                        {equipped ? 'Active' : `${item.cost.toLocaleString()}c`}
+                        {equipped ? 'Active' : `🪙 ${item.cost.toLocaleString()}`}
                       </Text>
                     </TouchableOpacity>
                   </View>

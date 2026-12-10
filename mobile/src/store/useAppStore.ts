@@ -1,8 +1,7 @@
 import { create } from 'zustand';
-import { SAMPLE_ROOMS } from '../data/catalog';
 import { AppLanguage, Room } from '../types';
 import { isUuid, supabase } from '../services/supabase';
-import { notifyRoomLiveApi } from '../services/api';
+import { endMyLiveRoomsApi, notifyRoomLiveApi } from '../services/api';
 
 export type AvatarFrameId = 'gold' | 'neon' | 'royal' | 'emerald';
 export type EntryRideId =
@@ -10,6 +9,8 @@ export type EntryRideId =
   | 'Royal Carriage'
   | 'Cyber Superbike'
   | 'Golden Jet';
+export type ChatBubbleId = 'default' | 'gold' | 'neon' | 'rose';
+export type MicWaveId = 'aurora' | 'solar' | 'neon' | 'crimson';
 
 export interface UserProfile {
   id: string;
@@ -73,7 +74,61 @@ interface AppState {
   ownedFrames: AvatarFrameId[];
   equippedRide: EntryRideId;
   ownedRides: EntryRideId[];
+  equippedChatBubble: ChatBubbleId;
+  ownedChatBubbles: ChatBubbleId[];
+  equippedMicWave: MicWaveId;
+  ownedMicWaves: MicWaveId[];
+  bio: string;
+  vibeTags: string[];
   profilePhotos: string[];
+  unreadDmCount: number;
+  dmBanner: { senderId: string; senderName: string; text: string } | null;
+  incomingCall: {
+    callRoomId: string;
+    callerUserId: string;
+    callerName: string;
+    callerAvatar: string;
+    mode: 'voice' | 'video';
+  } | null;
+  activeCallSession: {
+    callRoomId: string;
+    partnerId: string;
+    partnerName: string;
+    partnerAvatar: string;
+    mode: 'voice' | 'video';
+  } | null;
+  callStatusEvent: {
+    callRoomId: string;
+    status: 'accepted' | 'rejected' | 'ended';
+    at: number;
+  } | null;
+  setUnreadDmCount: (count: number) => void;
+  setDmBanner: (banner: { senderId: string; senderName: string; text: string } | null) => void;
+  setIncomingCall: (
+    call: {
+      callRoomId: string;
+      callerUserId: string;
+      callerName: string;
+      callerAvatar: string;
+      mode: 'voice' | 'video';
+    } | null,
+  ) => void;
+  setActiveCallSession: (
+    session: {
+      callRoomId: string;
+      partnerId: string;
+      partnerName: string;
+      partnerAvatar: string;
+      mode: 'voice' | 'video';
+    } | null,
+  ) => void;
+  setCallStatusEvent: (
+    ev: {
+      callRoomId: string;
+      status: 'accepted' | 'rejected' | 'ended';
+      at: number;
+    } | null,
+  ) => void;
   setActiveLanguage: (lang: string) => void;
   setUser: (user: UserProfile | null) => void;
   updateProfile: (patch: Partial<UserProfile>) => void;
@@ -82,6 +137,9 @@ interface AppState {
   addRoom: (room: Room) => void;
   fetchRooms: () => Promise<void>;
   createRoom: (room: Room & { seatCount?: number }) => Promise<void>;
+  updateRoom: (roomId: string, patch: { title?: string; category?: Room['category'] }) => Promise<void>;
+  endRoom: (roomId: string) => Promise<void>;
+  endMyLiveRooms: () => Promise<void>;
   hydrateFromSupabase: () => Promise<void>;
   toggleFollow: (targetId: string, targetUserId?: string) => void;
   blockUser: (targetName: string, targetUserId?: string) => Promise<void>;
@@ -105,6 +163,9 @@ interface AppState {
   setFamilyName: (name: string) => void;
   equipFrame: (frame: AvatarFrameId, unlockCost?: number) => boolean;
   equipRide: (ride: EntryRideId, unlockCost?: number) => boolean;
+  equipChatBubble: (bubble: ChatBubbleId, unlockCost?: number) => boolean;
+  equipMicWave: (wave: MicWaveId, unlockCost?: number) => boolean;
+  updateBioAndVibes: (bio: string, vibeTags: string[]) => void;
   addProfilePhoto: (uri: string) => void;
 }
 
@@ -164,60 +225,43 @@ function mapSupabaseRoom(row: Record<string, unknown>): Room {
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
-  user: {
-    id: 'demo-user',
-    uid: 7777,
-    name: 'DJ Sir',
-    language: 'Hindi',
-    city: 'Mumbai, IN',
-    coins: 5000,
-    points: 12500,
-    wealthLevel: 8,
-    charmLevel: 5,
-    vipDaysLeft: 30,
-    vipTier: 4,
-    isVanityId: true,
-    kycStatus: 'verified',
-  },
+  user: null,
   activeLanguage: 'All',
-  rooms: SAMPLE_ROOMS,
-  followingIds: ['Ananya', 'Kabir'],
+  rooms: [],
+  followingIds: [],
   blockedUsers: [],
   blockedUserIds: [],
-  transactions: [
-    { id: 'tx-1', title: 'Host Payout (IMPS 18s)', amount: '₹1,200', kind: 'payout', time: 'Yesterday' },
-    { id: 'tx-2', title: 'Welcome Bonus Coins', amount: '+5,000 Coins', kind: 'credit', time: 'Today' },
-  ],
-  cpPartner: {
-    name: 'Ananya',
-    avatar: 'https://i.pravatar.cc/150?u=indigo-ananya',
-    ringName: 'Royal Diamond Ring',
-    level: 3,
-    cpPoints: 1840,
-  },
-  familyName: 'Royal Royals',
-  checkInStreak: 3,
+  transactions: [],
+  cpPartner: null,
+  familyName: '',
+  checkInStreak: 0,
   checkedInToday: false,
   referralCode: 'INDIGO7777',
   redeemedReferral: false,
   strikes: 0,
   appealStatus: 'none',
-  visitors: [
-    { name: 'Ananya', avatar: 'https://i.pravatar.cc/150?u=indigo-ananya', time: '2m ago', source: 'Voice Room' },
-    { name: 'Kabir', avatar: 'https://i.pravatar.cc/150?u=indigo-kabir', time: '14m ago', source: 'PK Arena' },
-    { name: 'Simran', avatar: 'https://i.pravatar.cc/150?u=indigo-simran', time: '1h ago', source: 'Moments' },
-    { name: 'Riya', avatar: 'https://i.pravatar.cc/150?u=indigo-riya', time: '3h ago', source: 'Leaderboard' },
-  ],
+  visitors: [],
   equippedFrame: 'gold',
   ownedFrames: ['gold', 'neon'],
   equippedRide: 'Neon Sports Car',
   ownedRides: ['Neon Sports Car'],
-  profilePhotos: [
-    'https://picsum.photos/seed/indigo-stage-1/400/400',
-    'https://picsum.photos/seed/indigo-studio-2/400/400',
-    'https://picsum.photos/seed/indigo-party-3/400/400',
-    'https://picsum.photos/seed/indigo-pk-4/400/400',
-  ],
+  equippedChatBubble: 'default',
+  ownedChatBubbles: ['default'],
+  equippedMicWave: 'aurora',
+  ownedMicWaves: ['aurora'],
+  bio: 'Active Indigo voice host & party squad member.',
+  vibeTags: ['Voice Host', 'PK Ready', 'Chill Squad'],
+  profilePhotos: [],
+  unreadDmCount: 0,
+  dmBanner: null,
+  incomingCall: null,
+  activeCallSession: null,
+  callStatusEvent: null,
+  setUnreadDmCount: (unreadDmCount) => set({ unreadDmCount }),
+  setDmBanner: (dmBanner) => set({ dmBanner }),
+  setIncomingCall: (incomingCall) => set({ incomingCall }),
+  setActiveCallSession: (activeCallSession) => set({ activeCallSession }),
+  setCallStatusEvent: (callStatusEvent) => set({ callStatusEvent }),
   setActiveLanguage: (lang) => set({ activeLanguage: lang }),
   setUser: (user) => set({ user }),
   updateProfile: (patch) =>
@@ -260,14 +304,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         .eq('is_live', true)
         .order('listeners_count', { ascending: false })
         .limit(40);
-      if (error || !data || data.length === 0) return;
+      if (error || !data) return;
       const remoteRooms = data.map((row) => mapSupabaseRoom(row as Record<string, unknown>));
-      const remoteIds = new Set(remoteRooms.map((r) => r.id));
-      const merged = [
-        ...remoteRooms,
-        ...SAMPLE_ROOMS.filter((sample) => !remoteIds.has(sample.id)),
-      ];
-      set({ rooms: merged });
+      set({ rooms: remoteRooms });
     } catch {
       // Graceful offline fallback keeps current rooms
     }
@@ -311,6 +350,59 @@ export const useAppStore = create<AppState>((set, get) => ({
         // Offline graceful fallback
       }
     }
+  },
+  updateRoom: async (roomId, patch) => {
+    const currentUser = get().user;
+    set((state) => ({
+      rooms: state.rooms.map((r) =>
+        r.id === roomId
+          ? {
+              ...r,
+              ...(patch.title !== undefined ? { title: patch.title } : {}),
+              ...(patch.category !== undefined ? { category: patch.category } : {}),
+            }
+          : r,
+      ),
+    }));
+    if (supabase && currentUser && isUuid(currentUser.id)) {
+      const dbPatch: Record<string, unknown> = {};
+      if (patch.title !== undefined) dbPatch.title = patch.title;
+      if (patch.category !== undefined) {
+        dbPatch.category = patch.category;
+        dbPatch.mode = patch.category === 'Video' ? 'video' : 'voice';
+      }
+      if (Object.keys(dbPatch).length > 0) {
+        await supabase.from('rooms').update(dbPatch).eq('id', roomId).eq('host_id', currentUser.id);
+      }
+    }
+  },
+  endRoom: async (roomId) => {
+    const currentUser = get().user;
+    set((state) => ({
+      rooms: state.rooms.filter((r) => r.id !== roomId),
+    }));
+    if (supabase && currentUser && isUuid(currentUser.id)) {
+      await supabase
+        .from('rooms')
+        .update({ is_live: false })
+        .eq('id', roomId)
+        .eq('host_id', currentUser.id);
+    }
+  },
+  endMyLiveRooms: async () => {
+    const currentUser = get().user;
+    if (!currentUser) return;
+    set((state) => ({
+      rooms: state.rooms.filter((r) => r.hostId !== currentUser.id),
+    }));
+    if (supabase && isUuid(currentUser.id)) {
+      await supabase
+        .from('rooms')
+        .update({ is_live: false })
+        .eq('host_id', currentUser.id)
+        .eq('is_live', true);
+    }
+    await endMyLiveRoomsApi().catch(() => undefined);
   },
   hydrateFromSupabase: async () => {
     if (!supabase) return;
@@ -683,6 +775,47 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ ownedRides: [...ownedRides, ride], equippedRide: ride });
     return true;
   },
+  equipChatBubble: (bubble, unlockCost = 0) => {
+    const { ownedChatBubbles, user, updateBalances, addTransaction } = get();
+    if (ownedChatBubbles.includes(bubble)) {
+      set({ equippedChatBubble: bubble });
+      return true;
+    }
+    if (!user || user.coins < unlockCost) return false;
+    if (unlockCost > 0) {
+      updateBalances(-unlockCost, 0);
+      addTransaction({
+        title: `Chat Bubble (${bubble.toUpperCase()})`,
+        amount: `-${unlockCost.toLocaleString()} Coins`,
+        kind: 'debit',
+      });
+    }
+    set({ ownedChatBubbles: [...ownedChatBubbles, bubble], equippedChatBubble: bubble });
+    return true;
+  },
+  equipMicWave: (wave, unlockCost = 0) => {
+    const { ownedMicWaves, user, updateBalances, addTransaction } = get();
+    if (ownedMicWaves.includes(wave)) {
+      set({ equippedMicWave: wave });
+      return true;
+    }
+    if (!user || user.coins < unlockCost) return false;
+    if (unlockCost > 0) {
+      updateBalances(-unlockCost, 0);
+      addTransaction({
+        title: `Mic Wave (${wave.toUpperCase()})`,
+        amount: `-${unlockCost.toLocaleString()} Coins`,
+        kind: 'debit',
+      });
+    }
+    set({ ownedMicWaves: [...ownedMicWaves, wave], equippedMicWave: wave });
+    return true;
+  },
+  updateBioAndVibes: (bio, vibeTags) =>
+    set({
+      bio: bio.trim() || 'Active Indigo voice host & party squad member.',
+      vibeTags: vibeTags.length > 0 ? vibeTags.slice(0, 5) : ['Voice Host'],
+    }),
   addProfilePhoto: (uri) =>
     set((state) => ({
       profilePhotos: [uri, ...state.profilePhotos.slice(0, 8)],

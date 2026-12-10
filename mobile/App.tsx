@@ -1,14 +1,17 @@
 import 'react-native-gesture-handler';
-import React, { useState } from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { View, Text, StyleSheet, Platform } from 'react-native';
 import { registerRootComponent } from 'expo';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { registerGlobals } from '@livekit/react-native';
+import { registerGlobals } from './src/services/livekit';
 import RootNavigator from './src/navigation/RootNavigator';
 import BootSplash from './src/components/BootSplash';
 import { configureForegroundNotifications } from './src/services/notifications';
+import { ENV } from './src/config/env';
+import { getSupabaseAccessToken } from './src/services/supabase';
+import { useAppStore } from './src/store/useAppStore';
 
 try {
   registerGlobals();
@@ -46,6 +49,44 @@ class AppErrorBoundary extends React.Component<
 
 function App() {
   const [showBoot, setShowBoot] = useState(true);
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    let cachedToken = '';
+    const refreshToken = () => {
+      void getSupabaseAccessToken().then((t) => {
+        if (t) cachedToken = t;
+      });
+    };
+    refreshToken();
+    const timer = setInterval(refreshToken, 30000);
+
+    const handleBeforeUnload = () => {
+      const currentUser = useAppStore.getState().user;
+      const hasLiveRoom =
+        !!currentUser && useAppStore.getState().rooms.some((r) => r.hostId === currentUser.id);
+      if (!hasLiveRoom || !cachedToken) return;
+      try {
+        void fetch(`${ENV.API_URL}/api/rooms/end-my-live`, {
+          method: 'POST',
+          keepalive: true,
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${cachedToken}`,
+          },
+          body: '{}',
+        });
+      } catch {
+        // Ignore unload fetch errors
+      }
+    };
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, []);
 
   return (
     <GestureHandlerRootView style={styles.root}>
