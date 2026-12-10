@@ -13,6 +13,9 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { LinearGradient } from '../components/LinearGradient';
+import AppBackground from '../components/AppBackground';
+import { APP_THEMES } from '../theme/tokens';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import {
@@ -29,6 +32,9 @@ import {
   ImageIcon,
   Radio,
   Flag,
+  Globe,
+  AudioWaveform,
+  Sparkles,
 } from 'lucide-react-native';
 import { COLORS, RADIUS } from '../theme/tokens';
 import { useAppStore } from '../store/useAppStore';
@@ -37,7 +43,7 @@ import UserProfileModal, { PublicProfileData } from '../components/UserProfileMo
 import ReportModal, { ReportTarget } from '../components/ReportModal';
 import AppDialog, { AppDialogConfig } from '../components/AppDialog';
 import { isUuid, supabase } from '../services/supabase';
-import { pickAndUploadImage } from '../services/mediaUpload';
+import { pickAndUploadImage, pickAndUploadAudio } from '../services/mediaUpload';
 
 interface PostComment {
   id: string;
@@ -199,6 +205,9 @@ export default function MomentsScreen() {
   const [composeOpen, setComposeOpen] = useState(false);
   const [draftText, setDraftText] = useState('');
   const [draftVoice, setDraftVoice] = useState(false);
+  const [draftAudioUrl, setDraftAudioUrl] = useState<string | null>(null);
+  const [draftAudioDuration, setDraftAudioDuration] = useState<number>(15);
+  const [uploadingAudio, setUploadingAudio] = useState(false);
   const [draftPhotoUrl, setDraftPhotoUrl] = useState<string | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [activeCommentPostId, setActiveCommentPostId] = useState<string | null>(null);
@@ -346,10 +355,14 @@ export default function MomentsScreen() {
 
   const publishPost = async () => {
     const clean = draftText.trim();
-    if (!clean) return;
+    if (!clean && !draftPhotoUrl && !draftAudioUrl && !draftVoice) return;
     const name = user?.name || 'You';
     const mediaUrl = draftPhotoUrl || undefined;
-    const audioUrl = draftVoice ? 'voice://clip-15s' : undefined;
+    const audioUrl = draftAudioUrl || (draftVoice ? 'voice://clip-15s' : undefined);
+    const hasVoice = Boolean(draftAudioUrl || draftVoice);
+    const audioSec = draftAudioDuration || 15;
+    const durationLabel = `0:${audioSec < 10 ? '0' : ''}${audioSec}`;
+
     const tempId = `m-${Date.now()}`;
     const newPost: MomentPost = {
       id: tempId,
@@ -364,14 +377,15 @@ export default function MomentsScreen() {
       liked: true,
       gifts: 0,
       commentsList: [],
-      isVoice: draftVoice,
-      duration: draftVoice ? '0:15' : undefined,
-      durationSec: draftVoice ? 15 : undefined,
+      isVoice: hasVoice,
+      duration: hasVoice ? durationLabel : undefined,
+      durationSec: hasVoice ? audioSec : undefined,
       isMine: true,
     };
     setPosts((prev) => [newPost, ...prev]);
     setDraftText('');
     setDraftVoice(false);
+    setDraftAudioUrl(null);
     setDraftPhotoUrl(null);
     setComposeOpen(false);
 
@@ -424,6 +438,7 @@ export default function MomentsScreen() {
 
   return (
     <View style={styles.screen}>
+      <AppBackground />
       <View style={[styles.shell, { paddingTop: Math.max(insets.top + 8, 16) }]}>
         {/* Header + Feed Tabs */}
         <View style={[styles.topBar, { paddingHorizontal: horizontalPad }]}>
@@ -687,7 +702,7 @@ export default function MomentsScreen() {
           >
             <View style={styles.handle} />
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>New Moment</Text>
+              <Text style={styles.modalTitle}>Create Moment</Text>
               <TouchableOpacity
                 onPress={() => setComposeOpen(false)}
                 style={styles.closeBtn}
@@ -697,21 +712,43 @@ export default function MomentsScreen() {
               </TouchableOpacity>
             </View>
 
+            {/* Author Profile Header */}
+            <View style={styles.composerAuthorRow}>
+              <View style={styles.composerAvatar}>
+                <PostAvatar uri={user?.avatar || ''} name={user?.name || 'User'} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.composerAuthorName} numberOfLines={1}>
+                  {user?.name || 'You'}
+                </Text>
+                <View style={styles.composerPrivacyBadge}>
+                  <Globe size={10} color="#34D399" />
+                  <Text style={styles.composerPrivacyText}>Public Moment</Text>
+                </View>
+              </View>
+            </View>
+
             <ScrollView
               showsVerticalScrollIndicator={false}
               keyboardShouldPersistTaps="handled"
               style={{ flexGrow: 0 }}
-              contentContainerStyle={{ gap: 12 }}
+              contentContainerStyle={{ gap: 10 }}
             >
-              <TextInput
-                value={draftText}
-                onChangeText={setDraftText}
-                placeholder="Share what's on your mind..."
-                placeholderTextColor="#5C6478"
-                multiline
-                style={styles.draftInput}
-              />
+              <View style={styles.draftInputWrap}>
+                <TextInput
+                  value={draftText}
+                  onChangeText={(text) => {
+                    if (text.length <= 300) setDraftText(text);
+                  }}
+                  placeholder="Share a story, thought, or voice note with the squad..."
+                  placeholderTextColor="#64748B"
+                  multiline
+                  style={styles.draftInput}
+                />
+                <Text style={styles.charCountText}>{draftText.length}/300</Text>
+              </View>
 
+              {/* Photo Preview Card */}
               {draftPhotoUrl ? (
                 <View style={styles.previewPhotoWrap}>
                   <Image
@@ -719,15 +756,48 @@ export default function MomentsScreen() {
                     style={styles.previewPhoto}
                     resizeMode="cover"
                   />
+                  <LinearGradient
+                    colors={['rgba(0,0,0,0.6)', 'transparent']}
+                    style={StyleSheet.absoluteFillObject}
+                  />
                   <TouchableOpacity
                     style={styles.removePhotoBtn}
                     onPress={() => setDraftPhotoUrl(null)}
                   >
-                    <X size={13} color="#F8FAFC" />
+                    <Trash2 size={13} color="#FFFFFF" />
                   </TouchableOpacity>
                 </View>
               ) : null}
 
+              {/* Voice Note Preview Card */}
+              {(draftAudioUrl || draftVoice) ? (
+                <View style={styles.voicePreviewCard}>
+                  <View style={styles.voicePreviewLeft}>
+                    <View style={styles.voiceIconBadge}>
+                      <AudioWaveform size={18} color="#05060A" />
+                    </View>
+                    <View>
+                      <Text style={styles.voiceTitle}>
+                        {draftAudioUrl ? 'Real Voice Recording Attached' : 'Voice Clip Attached'}
+                      </Text>
+                      <Text style={styles.voiceSub}>
+                        0:{draftAudioDuration < 10 ? '0' : ''}{draftAudioDuration}s HD Audio • Max 5MB / 30s
+                      </Text>
+                    </View>
+                  </View>
+                  <TouchableOpacity
+                    onPress={() => {
+                      setDraftVoice(false);
+                      setDraftAudioUrl(null);
+                    }}
+                    style={styles.removeVoiceBtn}
+                  >
+                    <X size={14} color="#94A3B8" />
+                  </TouchableOpacity>
+                </View>
+              ) : null}
+
+              {/* Toolbar */}
               <View style={styles.attachRow}>
                 <TouchableOpacity
                   onPress={async () => {
@@ -748,7 +818,7 @@ export default function MomentsScreen() {
                   }}
                   style={[styles.attachChip, !!draftPhotoUrl && styles.attachChipActive]}
                 >
-                  <ImageIcon size={14} color={draftPhotoUrl ? '#05060A' : '#CBD5E1'} />
+                  <ImageIcon size={15} color={draftPhotoUrl ? '#05060A' : '#F5D08A'} />
                   <Text
                     style={[
                       styles.attachChipText,
@@ -758,25 +828,63 @@ export default function MomentsScreen() {
                     {uploadingPhoto
                       ? 'Uploading...'
                       : draftPhotoUrl
-                        ? 'Photo ready ✓'
-                        : 'Add photo'}
+                        ? 'Photo Added'
+                        : 'Add Photo'}
                   </Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  onPress={() => setDraftVoice((v) => !v)}
-                  style={[styles.attachChip, draftVoice && styles.attachChipActive]}
+                  onPress={async () => {
+                    if (!user?.id || uploadingAudio) return;
+                    setUploadingAudio(true);
+                    const res = await pickAndUploadAudio(user.id);
+                    setUploadingAudio(false);
+                    if (res.url) {
+                      setDraftAudioUrl(res.url);
+                      setDraftAudioDuration(res.durationSec || 15);
+                      setDraftVoice(true);
+                    } else if (res.error) {
+                      setDialog({
+                        title: 'Audio Upload Limit',
+                        message: res.error,
+                        tone: 'info',
+                        confirmLabel: 'OK',
+                      });
+                    }
+                  }}
+                  style={[styles.attachChip, (!!draftAudioUrl || draftVoice) && styles.attachChipActive]}
                 >
-                  <Mic size={14} color={draftVoice ? '#05060A' : '#CBD5E1'} />
-                  <Text style={[styles.attachChipText, draftVoice && { color: '#05060A' }]}>
-                    {draftVoice ? 'Voice 0:15' : 'Voice clip'}
+                  <Mic size={15} color={(draftAudioUrl || draftVoice) ? '#05060A' : '#EC4899'} />
+                  <Text style={[styles.attachChipText, (draftAudioUrl || draftVoice) && { color: '#05060A' }]}>
+                    {uploadingAudio
+                      ? 'Uploading Audio...'
+                      : draftAudioUrl
+                        ? 'Real Audio Ready ✓'
+                        : draftVoice
+                          ? 'Voice Ready ✓'
+                          : 'Add Real Voice'}
                   </Text>
                 </TouchableOpacity>
               </View>
             </ScrollView>
 
-            <TouchableOpacity onPress={publishPost} style={styles.publishBtn}>
-              <Text style={styles.publishText}>Post</Text>
+            <TouchableOpacity
+              onPress={publishPost}
+              disabled={!draftText.trim() && !draftPhotoUrl && !draftAudioUrl && !draftVoice}
+              style={[
+                styles.publishBtn,
+                (!draftText.trim() && !draftPhotoUrl && !draftAudioUrl && !draftVoice) && { opacity: 0.5 },
+              ]}
+            >
+              <LinearGradient
+                colors={['#FDE68A', '#E5A93C']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 0 }}
+                style={styles.publishGradient}
+              >
+                <Sparkles size={16} color="#05060A" />
+                <Text style={styles.publishText}>Publish Moment</Text>
+              </LinearGradient>
             </TouchableOpacity>
           </View>
         </KeyboardAvoidingView>
@@ -924,7 +1032,7 @@ const styles = StyleSheet.create({
   tabUnderline: {
     marginTop: 7,
     height: 2.5,
-    width: 22,
+    width: '100%',
     borderRadius: 2,
     backgroundColor: '#F5D08A',
   },
@@ -1085,14 +1193,92 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  draftInputWrap: {
+    backgroundColor: '#11131D',
+    borderRadius: 16,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.06)',
+  },
   draftInput: {
-    backgroundColor: '#171A26',
     color: '#F8FAFC',
-    borderRadius: 14,
-    padding: 13,
-    minHeight: 96,
+    minHeight: 80,
     textAlignVertical: 'top',
     fontSize: 14.5,
+    padding: 0,
+  },
+  charCountText: {
+    color: '#64748B',
+    fontSize: 11,
+    textAlign: 'right',
+    marginTop: 4,
+  },
+  composerAuthorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 2,
+  },
+  composerAvatar: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#171A26',
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  composerAuthorName: {
+    color: '#F8FAFC',
+    fontSize: 14.5,
+    fontWeight: '700',
+  },
+  composerPrivacyBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 2,
+  },
+  composerPrivacyText: {
+    color: '#34D399',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  voicePreviewCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: 'rgba(236,72,153,0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(236,72,153,0.3)',
+    borderRadius: 14,
+    padding: 10,
+  },
+  voicePreviewLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  voiceIconBadge: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#EC4899',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  voiceTitle: {
+    color: '#F8FAFC',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  voiceSub: {
+    color: '#EC4899',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  removeVoiceBtn: {
+    padding: 4,
   },
   attachRow: { flexDirection: 'row', gap: 10 },
   attachChip: {
@@ -1101,20 +1287,29 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 7,
-    backgroundColor: '#171A26',
-    paddingVertical: 10,
+    backgroundColor: '#11131D',
+    paddingVertical: 11,
     borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.06)',
   },
-  attachChipActive: { backgroundColor: '#F5D08A' },
+  attachChipActive: { backgroundColor: '#F5D08A', borderColor: '#F5D08A' },
   attachChipText: { color: '#CBD5E1', fontSize: 12.5, fontWeight: '700' },
   publishBtn: {
-    backgroundColor: '#F5D08A',
+    borderRadius: RADIUS.full,
+    overflow: 'hidden',
+    marginTop: 4,
+  },
+  publishGradient: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
     paddingVertical: 13,
     borderRadius: RADIUS.full,
-    alignItems: 'center',
-    marginTop: 2,
+    width: '100%',
   },
-  publishText: { color: '#05060A', fontSize: 14, fontWeight: '800' },
+  publishText: { color: '#05060A', fontSize: 14.5, fontWeight: '800' },
   emptyComments: { color: '#64748B', fontSize: 13, textAlign: 'center', paddingVertical: 18 },
   commentItem: { backgroundColor: '#171A26', borderRadius: 12, padding: 11, gap: 3 },
   commentTop: { flexDirection: 'row', justifyContent: 'space-between' },

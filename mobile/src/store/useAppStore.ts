@@ -1,4 +1,6 @@
 import { create } from 'zustand';
+import { persist, createJSONStorage } from 'zustand/middleware';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppLanguage, Room } from '../types';
 import { isUuid, supabase } from '../services/supabase';
 import { endMyLiveRoomsApi, notifyRoomLiveApi } from '../services/api';
@@ -81,6 +83,8 @@ interface AppState {
   bio: string;
   vibeTags: string[];
   profilePhotos: string[];
+  appTheme: 'midnight' | 'plum' | 'obsidian' | 'rosegold';
+  setAppTheme: (theme: 'midnight' | 'plum' | 'obsidian' | 'rosegold') => void;
   unreadDmCount: number;
   dmBanner: { senderId: string; senderName: string; text: string } | null;
   incomingCall: {
@@ -167,6 +171,7 @@ interface AppState {
   equipMicWave: (wave: MicWaveId, unlockCost?: number) => boolean;
   updateBioAndVibes: (bio: string, vibeTags: string[]) => void;
   addProfilePhoto: (uri: string) => void;
+  logout: () => void;
 }
 
 function formatRelTime(iso?: string | null): string {
@@ -224,9 +229,11 @@ function mapSupabaseRoom(row: Record<string, unknown>): Room {
   };
 }
 
-export const useAppStore = create<AppState>((set, get) => ({
-  user: null,
-  activeLanguage: 'All',
+export const useAppStore = create<AppState>()(
+  persist(
+    (set, get) => ({
+      user: null,
+      activeLanguage: 'All',
   rooms: [],
   followingIds: [],
   blockedUsers: [],
@@ -252,6 +259,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   bio: 'Active Indigo voice host & party squad member.',
   vibeTags: ['Voice Host', 'PK Ready', 'Chill Squad'],
   profilePhotos: [],
+  appTheme: 'midnight',
+  setAppTheme: (theme) => set({ appTheme: theme }),
   unreadDmCount: 0,
   dmBanner: null,
   incomingCall: null,
@@ -820,4 +829,22 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((state) => ({
       profilePhotos: [uri, ...state.profilePhotos.slice(0, 8)],
     })),
-}));
+  logout: () => {
+    set({ user: null, rooms: [], transactions: [] });
+  }
+}),
+    {
+      name: 'app-storage',
+      storage: createJSONStorage(() => AsyncStorage),
+      partialize: (state) => ({
+        user: state.user,
+        appTheme: state.appTheme,
+        activeLanguage: state.activeLanguage,
+        equippedFrame: state.equippedFrame,
+        equippedRide: state.equippedRide,
+        equippedChatBubble: state.equippedChatBubble,
+        equippedMicWave: state.equippedMicWave,
+      }),
+    }
+  )
+);

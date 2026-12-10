@@ -16,6 +16,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CommonActions, useFocusEffect, useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { LinearGradient } from '../components/LinearGradient';
+import AppBackground from '../components/AppBackground';
 import {
   Settings,
   Coins,
@@ -43,8 +44,9 @@ import {
   Eye,
   MessageCircle,
   Radio,
+  Palette,
 } from 'lucide-react-native';
-import { COLORS, RADIUS } from '../theme/tokens';
+import { APP_THEMES, COLORS, RADIUS } from '../theme/tokens';
 import {
   AvatarFrameId,
   ChatBubbleId,
@@ -188,6 +190,7 @@ export default function WalletScreen() {
   const [vipVisible, setVipVisible] = useState(false);
   const [rechargeVisible, setRechargeVisible] = useState(false);
   const [settingsVisible, setSettingsVisible] = useState(false);
+  const [themeModalVisible, setThemeModalVisible] = useState(false);
   const [txVisible, setTxVisible] = useState(false);
   const [referralVisible, setReferralVisible] = useState(false);
   const [kycVisible, setKycVisible] = useState(false);
@@ -575,6 +578,7 @@ export default function WalletScreen() {
 
   return (
     <View style={styles.screen}>
+      <AppBackground />
       <ScrollView
         ref={scrollRef}
         style={styles.container}
@@ -1684,6 +1688,16 @@ export default function WalletScreen() {
               </View>
             </ScrollView>
 
+            <TouchableOpacity
+              style={[styles.saveBtn, { backgroundColor: '#11131D', borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)', marginBottom: 8 }]}
+              onPress={() => setThemeModalVisible(true)}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, justifyContent: 'center' }}>
+                <Palette size={16} color="#CBD5E1" />
+                <Text style={[styles.saveBtnText, { color: '#CBD5E1' }]}>Change App Theme</Text>
+              </View>
+            </TouchableOpacity>
+
             <TouchableOpacity style={styles.saveBtn} onPress={saveProfile}>
               <Text style={styles.saveBtnText}>Save changes</Text>
             </TouchableOpacity>
@@ -2097,7 +2111,75 @@ export default function WalletScreen() {
       />
       <AppDialog dialog={dialog} onClose={() => setDialog(null)} />
       <GiftAnimationOverlay />
+      <ThemeChooserModal visible={themeModalVisible} onClose={() => setThemeModalVisible(false)} />
     </View>
+  );
+}
+
+function ThemeChooserModal({
+  visible,
+  onClose,
+}: {
+  visible: boolean;
+  onClose: () => void;
+}) {
+  const insets = useSafeAreaInsets();
+  const { height, width } = useWindowDimensions();
+  const isCompact = width < 360;
+  const { appTheme, setAppTheme } = useAppStore();
+
+  return (
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+      <View style={styles.backdrop}>
+        <TouchableOpacity style={StyleSheet.absoluteFillObject} activeOpacity={1} onPress={onClose} />
+        <View
+          style={[
+            styles.sheet,
+            {
+              paddingHorizontal: isCompact ? 16 : 20,
+              paddingBottom: Math.max(insets.bottom + 16, 24),
+            },
+          ]}
+        >
+          <View style={styles.handle} />
+          <Text style={[styles.sheetTitle, { marginBottom: 20, marginTop: 10, textAlign: 'center' }]}>Choose App Theme</Text>
+          <Text style={{ color: '#94A3B8', textAlign: 'center', marginBottom: 24, fontSize: 13 }}>Change the entire look and feel of the app.</Text>
+
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 16 }}>
+            {Object.entries(APP_THEMES).map(([key, themeDef]) => {
+              const isActive = appTheme === key;
+              return (
+                <TouchableOpacity
+                  key={key}
+                  onPress={() => {
+                    setAppTheme(key as any);
+                  }}
+                  activeOpacity={0.8}
+                  style={{
+                    width: '45%',
+                    backgroundColor: '#11131D',
+                    borderRadius: 16,
+                    padding: 16,
+                    alignItems: 'center',
+                    borderWidth: 2,
+                    borderColor: isActive ? '#F5D08A' : 'transparent'
+                  }}
+                >
+                  <LinearGradient
+                    colors={themeDef.gradient as any}
+                    style={{ width: 48, height: 48, borderRadius: 24, marginBottom: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.2)' }}
+                  />
+                  <Text style={{ color: isActive ? '#F5D08A' : '#F8FAFC', fontSize: 13, fontWeight: '700', textAlign: 'center' }}>
+                    {themeDef.name}
+                  </Text>
+                  {isActive && <Text style={{ color: '#F5D08A', fontSize: 12, marginTop: 4 }}>✓ Active</Text>}
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </View>
+      </View>
+    </Modal>
   );
 }
 
@@ -2191,7 +2273,7 @@ const styles = StyleSheet.create({
   tabUnderline: {
     marginTop: 7,
     height: 2.5,
-    width: 22,
+    width: '100%',
     borderRadius: 2,
     backgroundColor: '#F5D08A',
   },

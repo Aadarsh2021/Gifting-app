@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@dasimems/react-native-svga": "^0.1.5",
     "@expo/metro-runtime": "~4.0.1",
     "@livekit/components-react": "^2.9.17",
     "@livekit/react-native": "^3.2.0",
@@ -25,6 +26,7 @@
     "@supabase/supabase-js": "^2.49.1",
     "expo": "~52.0.0",
     "expo-asset": "~11.0.5",
+    "expo-av": "~15.0.2",
     "expo-build-properties": "~0.13.3",
     "expo-dev-client": "~5.0.20",
     "expo-haptics": "~14.0.1",
@@ -32,6 +34,7 @@
     "expo-linear-gradient": "~14.0.2",
     "expo-notifications": "~0.29.14",
     "expo-status-bar": "~2.0.0",
+    "expo-transparent-video": "^0.3.4",
     "livekit-client": "^2.26.2",
     "lottie-react-native": "~7.1.0",
     "lucide-react-native": "^0.469.0",
@@ -39,11 +42,13 @@
     "react-dom": "18.3.1",
     "react-native": "0.76.9",
     "react-native-gesture-handler": "~2.20.2",
+    "react-native-nitro-modules": "^0.37.2",
     "react-native-safe-area-context": "4.12.0",
     "react-native-screens": "~4.4.0",
     "react-native-svg": "15.8.0",
     "react-native-web": "~0.19.13",
     "socket.io-client": "^4.8.1",
+    "svgaplayerweb": "^2.3.2",
     "zustand": "^5.0.2"
   },
   "devDependencies": {

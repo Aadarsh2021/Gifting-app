@@ -16,6 +16,13 @@ import { GIFTS_CATALOG } from '../data/catalog';
 import { GiftDef, GiftTab } from '../types';
 import { useAppStore } from '../store/useAppStore';
 import { getSocket } from '../services/socket';
+
+function formatCompactCoins(coins: number): string {
+  if (coins >= 1_000_000_000) return `${(coins / 1_000_000_000).toFixed(1).replace(/\.0$/, '')}B`;
+  if (coins >= 1_000_000) return `${(coins / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (coins >= 100_000) return `${(coins / 1_000).toFixed(1).replace(/\.0$/, '')}k`;
+  return coins.toLocaleString();
+}
 import CoinRechargeModal from './CoinRechargeModal';
 import { AppDialogCard, AppDialogConfig } from './AppDialog';
 import Gift3DArtwork from './Gift3DArtwork';
@@ -101,7 +108,8 @@ export default function GiftTrayModal({
 
   const recipientName = allSeats ? 'All Seats' : activeOption?.name || targetRecipient || 'Host';
   const gifts = GIFTS_CATALOG.filter((g) => g.tab === activeTab);
-  const totalCost = selectedGift.coinCost * combo * (allSeats ? 2 : 1);
+  const totalCost = selectedGift.coinCost * combo * (allSeats ? (recipientOptions ? recipientOptions.length : 2) : 1);
+  const pkModeActive = recipientOptions && recipientOptions.length > 0 && recipientOptions[0].pkSide !== undefined;
 
   const isCompact = width < 360;
   const isShort = height < 660;
@@ -190,7 +198,7 @@ export default function GiftTrayModal({
 
             {/* Receiver Header */}
             <View style={styles.receiverRow}>
-              <Text style={styles.toLabel}>To</Text>
+              <Text style={styles.toLabel}>Send To:</Text>
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
@@ -227,22 +235,24 @@ export default function GiftTrayModal({
                         </Text>
                       ) : null}
                       <Text
-                        style={[styles.hostPillText, isSelected && { color: '#FFFFFF' }]}
+                        style={[styles.hostPillText, isSelected && { color: '#FFFFFF', fontWeight: 'bold' }]}
                         numberOfLines={1}
                       >
-                        {opt.name}
+                        {opt.name} {isSelected && '✓'}
                       </Text>
                     </TouchableOpacity>
                   );
                 })}
-                <TouchableOpacity
-                  onPress={() => setAllSeats((v) => !v)}
-                  style={[styles.allSeatsPill, allSeats && styles.allSeatsActive]}
-                >
-                  <Text style={[styles.allSeatsText, allSeats && { color: '#05060A' }]}>
-                    All Seats (2x)
-                  </Text>
-                </TouchableOpacity>
+                {!pkModeActive && (
+                  <TouchableOpacity
+                    onPress={() => setAllSeats((v) => !v)}
+                    style={[styles.allSeatsPill, allSeats && styles.allSeatsActive]}
+                  >
+                    <Text style={[styles.allSeatsText, allSeats && { color: '#05060A', fontWeight: 'bold' }]}>
+                      All Seats {allSeats && '✓'}
+                    </Text>
+                  </TouchableOpacity>
+                )}
               </ScrollView>
 
               <TouchableOpacity
@@ -364,7 +374,7 @@ export default function GiftTrayModal({
             <View style={styles.bottomBar}>
               <View style={styles.balLeft}>
                 <Coins size={15} color="#F5D08A" />
-                <Text style={styles.balText}>{(user?.coins ?? 0).toLocaleString()}</Text>
+                <Text style={styles.balText} numberOfLines={1}>{formatCompactCoins(user?.coins ?? 0)}</Text>
               </View>
               <TouchableOpacity
                 style={styles.rechargeBtn}
@@ -548,8 +558,8 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: 'rgba(255,255,255,0.06)',
   },
-  balLeft: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  balText: { color: '#F5D08A', fontSize: 14, fontWeight: '800' },
+  balLeft: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1, minWidth: 0 },
+  balText: { color: '#F5D08A', fontSize: 14, fontWeight: '800', flexShrink: 1 },
   rechargeBtn: {
     backgroundColor: 'rgba(245,208,138,0.14)',
     borderWidth: 1,

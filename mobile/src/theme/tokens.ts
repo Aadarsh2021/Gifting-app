@@ -16,6 +16,29 @@ export const COLORS = {
   borderSubtle: '#434652',
 } as const;
 
+export const APP_THEMES = {
+  midnight: {
+    name: 'Midnight Sapphire',
+    gradient: ['#0A1329', '#111D3B', '#090E1B', '#04050A'],
+  },
+  plum: {
+    name: 'Royal Velvet',
+    gradient: ['#280B30', '#1A0720', '#0E0412', '#050207'],
+  },
+  obsidian: {
+    name: 'Obsidian Gold',
+    gradient: ['#221A0C', '#140F07', '#0A0804', '#000000'],
+  },
+  rosegold: {
+    name: 'Rose Diamond',
+    gradient: ['#2E131C', '#1D0C12', '#0E0509', '#050204'],
+  },
+  emerald: {
+    name: 'Emerald Crown',
+    gradient: ['#071F18', '#04130F', '#020A07', '#010403'],
+  },
+} as const;
+
 export const SPACING = {
   xs: 4,
   sm: 8,

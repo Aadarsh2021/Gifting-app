@@ -13,6 +13,9 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { LinearGradient } from '../components/LinearGradient';
+import AppBackground from '../components/AppBackground';
+import { APP_THEMES } from '../theme/tokens';
 import {
   Search,
   Send,
@@ -31,7 +34,6 @@ import {
   Flag,
 } from 'lucide-react-native';
 import { useFocusEffect } from '@react-navigation/native';
-import { LinearGradient } from '../components/LinearGradient';
 import { COLORS, RADIUS, SPACING } from '../theme/tokens';
 import { useAppStore } from '../store/useAppStore';
 import UserProfileModal, { PublicProfileData } from '../components/UserProfileModal';
@@ -662,6 +664,7 @@ export default function ChatScreen() {
 
   return (
     <View style={styles.screen}>
+      <AppBackground />
       <View style={[styles.shell, { paddingTop: Math.max(insets.top + 8, 16) }]}>
         {/* Header */}
         <View style={[styles.headerRow, { paddingHorizontal: horizontalPad }]}>
@@ -1355,7 +1358,7 @@ const styles = StyleSheet.create({
   tabUnderline: {
     marginTop: 7,
     height: 2.5,
-    width: 22,
+    width: '100%',
     borderRadius: 2,
     backgroundColor: '#F5D08A',
   },

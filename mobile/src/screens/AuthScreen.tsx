@@ -18,6 +18,8 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from '../components/LinearGradient';
+import AppBackground from '../components/AppBackground';
+import { APP_THEMES } from '../theme/tokens';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import Svg, { Defs, LinearGradient as SvgGradient, Path, Stop, Circle, Rect } from 'react-native-svg';
@@ -531,12 +533,7 @@ export default function AuthScreen() {
       style={styles.screen}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <LinearGradient
-        colors={['#05060A', '#0D0E1D', '#06070B']}
-        start={{ x: 0.2, y: 0 }}
-        end={{ x: 0.8, y: 1 }}
-        style={StyleSheet.absoluteFillObject}
-      />
+      <AppBackground />
 
       {/* Atmospheric ambient aurora glow behind crest */}
       <Animated.View pointerEvents="none" style={[styles.ambientOrb, { opacity: glowAnim }]}>

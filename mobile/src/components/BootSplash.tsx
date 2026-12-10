@@ -5,7 +5,7 @@ import { LinearGradient } from './LinearGradient';
 import { COLORS, RADIUS } from '../theme/tokens';
 
 interface Props {
-  onFinish: () => void;
+  onFinish?: () => void;
 }
 
 export default function BootSplash({ onFinish }: Props) {
@@ -69,7 +69,7 @@ export default function BootSplash({ onFinish }: Props) {
       }),
     ]).start(() => {
       pulseAnim.stop();
-      onFinish();
+      onFinish?.();
     });
   }, [logoOpacity, logoScale, onFinish, overlayOpacity, progress, pulseOpacity, pulseScale, textTranslate]);
 

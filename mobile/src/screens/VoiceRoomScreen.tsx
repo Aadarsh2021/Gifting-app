@@ -529,6 +529,19 @@ export default function VoiceRoomScreen() {
     }))
   );
 
+  const lastTapRef = useRef(0);
+  const handleScreenTap = () => {
+    const now = Date.now();
+    const DOUBLE_TAP_DELAY = 300;
+
+    if (now - lastTapRef.current < DOUBLE_TAP_DELAY) {
+      const randomEmoji = ['❤️', '🔥', '💖', '✨'][Math.floor(Math.random() * 4)];
+      spawnReaction(randomEmoji);
+    }
+
+    lastTapRef.current = now;
+  };
+
   const selectedSeat = seats.find((s) => s.seatNo === selectedSeatNo) ?? null;
 
   useEffect(() => {
@@ -614,18 +627,21 @@ export default function VoiceRoomScreen() {
   useEffect(() => {
     let active = true;
     let autoJoined = false;
-    fetchLiveKitToken({
-      roomId: route.params.roomId,
-      userId: participantId,
-      userName: user?.name ?? 'Guest',
-      canPublish: true,
-    })
-      .then((token) => {
-        if (active) setLkToken(token);
+
+    if (!lkToken) {
+      fetchLiveKitToken({
+        roomId: route.params.roomId,
+        userId: participantId,
+        userName: user?.name ?? 'Guest',
+        canPublish: true,
       })
-      .catch((err) => {
-        console.warn('LiveKit token fetch failed (Ensure backend is running on port 4000):', err);
-      });
+        .then((token) => {
+          if (active) setLkToken(token);
+        })
+        .catch((err) => {
+          console.warn('LiveKit token fetch failed (Ensure backend is running on port 4000):', err);
+        });
+    }
 
     const socket = getSocket();
     const joinRoomSocket = () => {
@@ -932,7 +948,10 @@ export default function VoiceRoomScreen() {
         message: 'Host closed this live room.',
         tone: 'info',
         confirmLabel: 'Exit',
-        onConfirm: () => navigation.goBack(),
+        onConfirm: () => {
+          if (navigation.canGoBack()) navigation.goBack();
+          else navigation.navigate('Explore' as never);
+        },
       });
     };
 
@@ -1201,7 +1220,7 @@ export default function VoiceRoomScreen() {
 
     if (pkStatus === 'running') {
       const state = usePKStore.getState();
-      const applied = state.is2xBuff ? totalCost * 2 : totalCost;
+      const applied = totalCost; // FIX: Strictly use exact total cost, no 2x buff or extra multipliers.
       if (state.mode === 'fourway') {
         const targetIdx = selectedOption?.fourWayIdx ?? state.fourWayTargetIdx;
         state.setFourWayTarget(targetIdx);
@@ -1322,16 +1341,21 @@ export default function VoiceRoomScreen() {
         style={StyleSheet.absoluteFillObject}
       />
 
-      <View
-        style={[
-          styles.container,
-          {
-            paddingTop: Math.max(insets.top + 8, 16),
-            paddingBottom: Math.max(insets.bottom + 10, 16),
-            paddingHorizontal: containerPad,
-          },
-        ]}
+      <TouchableOpacity
+        activeOpacity={1}
+        style={StyleSheet.absoluteFillObject}
+        onPress={handleScreenTap}
       >
+        <View
+          style={[
+            styles.container,
+            {
+              paddingTop: Math.max(insets.top + 8, 16),
+              paddingBottom: Math.max(insets.bottom + 10, 16),
+              paddingHorizontal: containerPad,
+            },
+          ]}
+        >
         {lkToken ? (
           <LiveKitRoom
             serverUrl={ENV.LIVEKIT_URL}
@@ -1347,7 +1371,7 @@ export default function VoiceRoomScreen() {
             video={isVideoRoom ? LIVEKIT_VIDEO_OPTIONS : false}
             onError={(err) => {
               console.error('LiveKit Error:', err);
-              setLkToken(null);
+              // setLkToken(null); // REMOVED: Do not clear token on transient errors, let LiveKit auto-reconnect
             }}
           >
             <LiveKitMediaSync
@@ -1468,13 +1492,16 @@ export default function VoiceRoomScreen() {
                     tone: 'danger',
                     cancelLabel: 'Stay',
                     confirmLabel: 'End Room',
-                    onConfirm: () => {
+                    onConfirm: async () => {
                       void endRoom(route.params.roomId);
-                      navigation.goBack();
+                      getSocket().emit('room:end', { roomId: route.params.roomId });
+                      if (navigation.canGoBack()) navigation.goBack();
+                      else navigation.navigate('Explore' as never);
                     },
                   });
                 } else {
-                  navigation.goBack();
+                  if (navigation.canGoBack()) navigation.goBack();
+                  else navigation.navigate('Explore' as never);
                 }
               }}
               style={styles.closeBtn}
@@ -1501,11 +1528,21 @@ export default function VoiceRoomScreen() {
             style={[
               styles.pkStageBox,
               is2xBuff && {
-                borderColor: '#F5D08A',
-                borderWidth: 1.5,
+                borderColor: '#FF2A55', // TikTok style aggressive pink/red for 2x HYPE
+                borderWidth: 2,
+                shadowColor: '#FF2A55',
+                shadowOffset: { width: 0, height: 0 },
+                shadowOpacity: 0.8,
+                shadowRadius: 10,
+                elevation: 10,
               },
             ]}
           >
+            {is2xBuff && (
+               <View style={{position: 'absolute', top: -12, left: '50%', transform: [{translateX: -40}], backgroundColor: '#FF2A55', paddingHorizontal: 12, paddingVertical: 2, borderRadius: 10, zIndex: 10}}>
+                 <Text style={{color: 'white', fontWeight: 'bold', fontSize: 12}}>🔥 2X POINTS 🔥</Text>
+               </View>
+            )}
             <View style={styles.pkHeaderRow}>
               <View style={styles.pkModeToggle}>
                 <TouchableOpacity
@@ -2936,6 +2973,7 @@ export default function VoiceRoomScreen() {
           ))}
         </View>
       </View>
+      </TouchableOpacity>
       <GiftAnimationOverlay />
     </KeyboardAvoidingView>
   );
@@ -2972,38 +3010,38 @@ const styles = StyleSheet.create({
   },
   followingPill: { backgroundColor: '#171A26' },
   followText: { color: '#05060A', fontSize: 10.5, fontWeight: '800' },
-  topRight: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  topRight: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   topIconBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: '#11131D',
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: 'rgba(255,255,255,0.08)',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
+    borderColor: 'rgba(255,255,255,0.05)',
   },
   viewerPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#11131D',
-    paddingHorizontal: 8,
-    paddingVertical: 5,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    paddingHorizontal: 10,
+    paddingVertical: 5.5,
     borderRadius: RADIUS.full,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
+    borderColor: 'rgba(255,255,255,0.05)',
   },
-  viewerText: { color: '#F8FAFC', fontSize: 11, fontWeight: '700' },
+  viewerText: { color: '#F8FAFC', fontSize: 11.5, fontWeight: '700' },
   closeBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    backgroundColor: '#11131D',
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255,255,255,0.08)',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
+    borderColor: 'rgba(255,255,255,0.05)',
   },
   pkStageBox: {
     backgroundColor: 'rgba(17,19,29,0.92)',

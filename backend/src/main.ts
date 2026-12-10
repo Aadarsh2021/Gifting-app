@@ -1716,6 +1716,23 @@ io.on('connection', (socket) => {
     leaveRoomAndCleanup(roomId);
   });
 
+  socket.on('room:end', async ({ roomId }: { roomId: string }) => {
+    if (!roomId) return;
+    if (!isRoomHostOrUnowned(roomId, authedUserId)) return;
+    roomHostIds.delete(roomId);
+    roomSeats.delete(roomId);
+    pkSessions.delete(roomId);
+    roomGamesByRoom.delete(roomId);
+    micRequestsByRoom.delete(roomId);
+    if (supabase) {
+      void supabase.from('rooms').update({ is_live: false }).eq('id', roomId);
+    }
+    io.to(roomId).emit('room:ended', { roomId });
+    if (authedUserId) {
+      void endHostLiveRooms(authedUserId);
+    }
+  });
+
   socket.on('disconnecting', () => {
     for (const roomId of socket.rooms) {
       if (roomId !== socket.id) {
@@ -2109,7 +2126,7 @@ io.on('connection', (socket) => {
       if (!Number.isFinite(safeDelta) || safeDelta <= 0 || safeDelta > 500_000) return;
       const secondsLeft = Math.max(0, Math.ceil((session.endsAt - Date.now()) / 1000));
       const is2xBuff = secondsLeft <= 30;
-      const appliedDelta = is2xBuff ? Math.floor(safeDelta) * 2 : Math.floor(safeDelta);
+      const appliedDelta = Math.floor(safeDelta); // FIX: Strictly use exact coins, no 2x buff multiplier on PK points.
 
       if (typeof squadIdx === 'number' && squadIdx >= 0 && squadIdx < 4) {
         session.fourWayScores[squadIdx] += appliedDelta;

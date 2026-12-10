@@ -19,6 +19,13 @@ import { createRazorpayOrder, verifyRazorpayPayment } from '../services/api';
 import { isUuid } from '../services/supabase';
 import { AppDialogCard, AppDialogConfig } from './AppDialog';
 
+function formatCompactCoins(coins: number): string {
+  if (coins >= 1_000_000_000) return `${(coins / 1_000_000_000).toFixed(1).replace(/\.0$/, '')}B`;
+  if (coins >= 1_000_000) return `${(coins / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (coins >= 100_000) return `${(coins / 1_000).toFixed(1).replace(/\.0$/, '')}k`;
+  return coins.toLocaleString();
+}
+
 export const RECHARGE_PACKS = [
   { id: 'p1', inr: 49, coins: 500, bonus: '' },
   { id: 'p2', inr: 199, coins: 2200, bonus: '+10%' },
@@ -216,7 +223,7 @@ export default function CoinRechargeModal({ visible, onClose }: Props) {
                 <Text style={styles.balLabel}>New balance</Text>
                 <View style={styles.balValRow}>
                   <Coins size={14} color="#F5D08A" />
-                  <Text style={styles.balVal}>{(user?.coins ?? 0).toLocaleString()}</Text>
+                  <Text style={styles.balVal} numberOfLines={1}>{formatCompactCoins(user?.coins ?? 0)}</Text>
                 </View>
               </View>
               <TouchableOpacity
@@ -241,7 +248,7 @@ export default function CoinRechargeModal({ visible, onClose }: Props) {
                   <Text style={styles.balLabel}>Current balance</Text>
                   <View style={styles.balValRow}>
                     <Coins size={14} color="#F5D08A" />
-                    <Text style={styles.balVal}>{(user?.coins ?? 0).toLocaleString()}</Text>
+                    <Text style={styles.balVal} numberOfLines={1}>{formatCompactCoins(user?.coins ?? 0)}</Text>
                   </View>
                 </View>
 
@@ -329,9 +336,9 @@ const styles = StyleSheet.create({
     paddingVertical: 11,
     borderRadius: 14,
   },
-  balLabel: { color: '#94A3B8', fontSize: 12.5, fontWeight: '600' },
-  balValRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  balVal: { color: '#F5D08A', fontSize: 15, fontWeight: '800' },
+  balLabel: { color: '#94A3B8', fontSize: 12.5, fontWeight: '600', flexShrink: 1 },
+  balValRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1, minWidth: 0 },
+  balVal: { color: '#F5D08A', fontSize: 15, fontWeight: '800', flexShrink: 1 },
   packGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   packCard: {
     backgroundColor: '#171A26',

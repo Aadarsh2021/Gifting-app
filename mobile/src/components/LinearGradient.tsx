@@ -1,5 +1,6 @@
 import React from "react";
-import { UIManager, View, ViewProps, StyleProp, ViewStyle } from "react-native";
+import { View, StyleSheet, ViewProps, StyleProp, ViewStyle } from "react-native";
+import { LinearGradient as ExpoLinearGradient } from "expo-linear-gradient";
 
 interface LinearGradientProps extends ViewProps {
   colors: readonly [string, string, ...string[]];
@@ -10,47 +11,36 @@ interface LinearGradientProps extends ViewProps {
   children?: React.ReactNode;
 }
 
-const hasNativeGradient = Boolean(
-  UIManager.getViewManagerConfig &&
-    UIManager.getViewManagerConfig("ExpoLinearGradient")
-);
-
-const NativeLinearGradient = hasNativeGradient
-  ? (require("expo-linear-gradient").LinearGradient as React.ComponentType<LinearGradientProps>)
-  : null;
-
 export function LinearGradient({
   colors,
   style,
   children,
-  start,
-  end,
+  start = { x: 0.5, y: 0 },
+  end = { x: 0.5, y: 1 },
   locations,
   ...rest
 }: LinearGradientProps) {
-  if (NativeLinearGradient) {
-    return (
-      <NativeLinearGradient
-        colors={colors}
-        start={start}
-        end={end}
-        locations={locations}
-        style={style}
-        {...rest}
-      >
-        {children}
-      </NativeLinearGradient>
-    );
-  }
+  // Ensure valid colors array is supplied
+  const safeColors = colors && colors.length >= 2 ? colors : (['#0A1329', '#04050A'] as const);
 
   return (
-    <View
-      style={[{ backgroundColor: colors[0] }, style]}
-      {...rest}
-    >
+    <View style={[styles.container, style]} {...rest}>
+      <ExpoLinearGradient
+        colors={safeColors as any}
+        start={start}
+        end={end}
+        locations={locations as any}
+        style={StyleSheet.absoluteFillObject}
+      />
       {children}
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  container: {
+    overflow: 'hidden',
+  },
+});
 
 export default LinearGradient;

@@ -14,6 +14,7 @@ import {
 import { FlashList } from '@shopify/flash-list';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from '../components/LinearGradient';
+import AppBackground from '../components/AppBackground';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import Svg, { Defs, LinearGradient as SvgGradient, Stop, Circle, Rect } from 'react-native-svg';
@@ -28,8 +29,9 @@ import {
   Crown,
   Pencil,
   Trash2,
+  Palette,
 } from 'lucide-react-native';
-import { COLORS, RADIUS, SPACING } from '../theme/tokens';
+import { COLORS, RADIUS, SPACING, APP_THEMES } from '../theme/tokens';
 import { useAppStore } from '../store/useAppStore';
 import { INDIAN_LANGUAGES } from '../data/catalog';
 import { Room } from '../types';
@@ -42,6 +44,19 @@ const MODE_TABS = ['Hot', 'Video', 'Voice', 'PK', 'Games', 'Following'] as const
 type ModeTab = (typeof MODE_TABS)[number];
 
 const LANGUAGE_PILLS = ['All', ...INDIAN_LANGUAGES];
+
+function formatCompactCoins(coins: number): string {
+  if (coins >= 1_000_000_000) {
+    return `${(coins / 1_000_000_000).toFixed(1).replace(/\.0$/, '')}B`;
+  }
+  if (coins >= 1_000_000) {
+    return `${(coins / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  }
+  if (coins >= 100_000) {
+    return `${(coins / 1_000).toFixed(1).replace(/\.0$/, '')}k`;
+  }
+  return coins.toLocaleString();
+}
 
 const COVER_GRADIENTS: readonly [string, string][] = [
   ['#1A1536', '#3B185F'],
@@ -311,12 +326,15 @@ export default function ExploreScreen() {
     fetchRooms,
     updateRoom,
     endRoom,
+    appTheme,
+    setAppTheme,
   } = useAppStore();
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
 
   const [modeTab, setModeTab] = useState<ModeTab>('Hot');
   const [searchOpen, setSearchOpen] = useState(false);
+  const [themeModalVisible, setThemeModalVisible] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [leaderboardVisible, setLeaderboardVisible] = useState(false);
   const [leaderboardTab, setLeaderboardTab] = useState<'hosts' | 'gifters' | 'families'>('hosts');
@@ -515,6 +533,7 @@ export default function ExploreScreen() {
 
   return (
     <View style={styles.screen}>
+      <AppBackground />
       <View style={[styles.responsiveShell, { paddingTop: topPad }]}>
         {/* Bespoke Minimal Header */}
         <View style={[styles.headerRow, { paddingHorizontal: horizontalPad }]}>
@@ -530,7 +549,9 @@ export default function ExploreScreen() {
               onPress={() => (navigation as unknown as { navigate: (tab: string) => void }).navigate('Me')}
             >
               <Coins size={13} color="#F5D08A" />
-              <Text style={styles.coinText}>{(user?.coins ?? 5000).toLocaleString()}</Text>
+              <Text style={styles.coinText} numberOfLines={1}>
+                {formatCompactCoins(user?.coins ?? 5000)}
+              </Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -541,6 +562,16 @@ export default function ExploreScreen() {
               accessibilityLabel="Top families"
             >
               <Trophy size={15} color="#CBD5E1" />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.iconBtn}
+              activeOpacity={0.85}
+              onPress={() => setThemeModalVisible(true)}
+              accessibilityRole="button"
+              accessibilityLabel="Change App Theme"
+            >
+              <Palette size={15} color="#CBD5E1" />
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -996,7 +1027,80 @@ export default function ExploreScreen() {
         profile={selectedUserProfile}
         onClose={() => setSelectedUserProfile(null)}
       />
+      {/* Theme Modal */}
+      <ThemeChooserModal
+        visible={themeModalVisible}
+        onClose={() => setThemeModalVisible(false)}
+      />
     </View>
+  );
+}
+
+function ThemeChooserModal({
+  visible,
+  onClose,
+}: {
+  visible: boolean;
+  onClose: () => void;
+}) {
+  const insets = useSafeAreaInsets();
+  const { height, width } = useWindowDimensions();
+  const isCompact = width < 360;
+  const { appTheme, setAppTheme } = useAppStore();
+
+  return (
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+      <View style={styles.modalBackdrop}>
+        <TouchableOpacity style={StyleSheet.absoluteFillObject} activeOpacity={1} onPress={onClose} />
+        <View
+          style={[
+            styles.modalSheet,
+            {
+              paddingHorizontal: isCompact ? 16 : 20,
+              paddingBottom: Math.max(insets.bottom + 16, 24),
+            },
+          ]}
+        >
+          <View style={styles.handle} />
+
+          <Text style={[styles.lbTitle, { marginBottom: 20, marginTop: 10, textAlign: 'center' }]}>Choose App Theme</Text>
+          <Text style={{ color: '#94A3B8', textAlign: 'center', marginBottom: 24, fontSize: 13 }}>Change the entire look and feel of the app.</Text>
+
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 16 }}>
+            {Object.entries(APP_THEMES).map(([key, themeDef]) => {
+              const isActive = appTheme === key;
+              return (
+                <TouchableOpacity
+                  key={key}
+                  onPress={() => {
+                    setAppTheme(key as any);
+                  }}
+                  activeOpacity={0.8}
+                  style={{
+                    width: '45%',
+                    backgroundColor: '#11131D',
+                    borderRadius: 16,
+                    padding: 16,
+                    alignItems: 'center',
+                    borderWidth: 2,
+                    borderColor: isActive ? '#F5D08A' : 'transparent'
+                  }}
+                >
+                  <LinearGradient
+                    colors={themeDef.gradient as any}
+                    style={{ width: 48, height: 48, borderRadius: 24, marginBottom: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.2)' }}
+                  />
+                  <Text style={{ color: isActive ? '#F5D08A' : '#F8FAFC', fontSize: 13, fontWeight: '700', textAlign: 'center' }}>
+                    {themeDef.name}
+                  </Text>
+                  {isActive && <Text style={{ color: '#F5D08A', fontSize: 12, marginTop: 4 }}>✓ Active</Text>}
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </View>
+      </View>
+    </Modal>
   );
 }
 
@@ -1012,31 +1116,37 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 10,
+    marginBottom: 12, // Increased bottom margin for breathing room
     gap: 8,
   },
-  brandLeft: { flexDirection: 'row', alignItems: 'center', gap: 9, flexShrink: 1 },
+  brandLeft: { flexDirection: 'row', alignItems: 'center', gap: 9, flexShrink: 1, minWidth: 0 },
   brandTitle: { color: '#F8FAFC', fontSize: 21, fontWeight: '800', letterSpacing: -0.5 },
-  headerRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  headerRight: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1, minWidth: 0 }, // Reduced gap between icons
   iconBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: '#11131D',
+    width: 36, // Slightly larger touch target
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255,255,255,0.06)', // Glassmorphism translucent background
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.05)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  iconBtnActive: { backgroundColor: '#1E2235' },
+  iconBtnActive: { backgroundColor: 'rgba(255,255,255,0.12)' },
   coinPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: '#11131D',
-    paddingHorizontal: 11,
-    paddingVertical: 7,
+    backgroundColor: 'rgba(255,255,255,0.06)', // Glassmorphism
+    borderWidth: 1,
+    borderColor: 'rgba(245,208,138,0.2)', // Subtle gold border
+    paddingHorizontal: 10,
+    paddingVertical: 6,
     borderRadius: RADIUS.full,
+    flexShrink: 1,
+    minWidth: 0,
   },
-  coinText: { color: '#F8FAFC', fontSize: 12.5, fontWeight: '700' },
+  coinText: { color: '#F8FAFC', fontSize: 12.5, fontWeight: '700', flexShrink: 1 },
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1060,7 +1170,7 @@ const styles = StyleSheet.create({
   modeUnderline: {
     marginTop: 7,
     height: 2.5,
-    width: 20,
+    width: '100%',
     borderRadius: 2,
     backgroundColor: '#F5D08A',
   },
@@ -1404,4 +1514,13 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.full,
   },
   lbScoreText: { color: '#F5D08A', fontSize: 11.5, fontWeight: '800' },
+  handle: {
+    width: 40,
+    height: 4,
+    borderRadius: 99,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    alignSelf: 'center',
+    marginBottom: 14,
+  },
+  lbTitle: { color: '#F8FAFC', fontSize: 18, fontWeight: '800' },
 });

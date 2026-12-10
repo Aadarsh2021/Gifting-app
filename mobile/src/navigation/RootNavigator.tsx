@@ -49,6 +49,7 @@ import WalletScreen from '../screens/WalletScreen';
 import MomentsScreen from '../screens/MomentsScreen';
 import ChatScreen from '../screens/ChatScreen';
 import NotFoundScreen from '../screens/NotFoundScreen';
+import BootSplash from '../components/BootSplash';
 import { GoLivePayload } from '../components/GoLiveModal';
 import { INDIAN_LANGUAGES } from '../data/catalog';
 import { useAppStore } from '../store/useAppStore';
@@ -457,12 +458,31 @@ function MainTabs() {
 }
 
 export default function RootNavigator() {
-  const userId = useAppStore((s) => s.user?.id);
+  const user = useAppStore((s) => s.user);
+  const userId = user?.id;
   const dmBanner = useAppStore((s) => s.dmBanner);
   const incomingCall = useAppStore((s) => s.incomingCall);
   const setDmBanner = useAppStore((s) => s.setDmBanner);
   const setIncomingCall = useAppStore((s) => s.setIncomingCall);
   const setActiveCallSession = useAppStore((s) => s.setActiveCallSession);
+
+  const [hasHydrated, setHasHydrated] = useState(false);
+
+  useEffect(() => {
+    const unsub = useAppStore.persist?.onFinishHydration?.(() => {
+      setHasHydrated(true);
+    });
+    if (useAppStore.persist?.hasHydrated?.()) {
+      setHasHydrated(true);
+    } else {
+      const timer = setTimeout(() => setHasHydrated(true), 300);
+      return () => {
+        clearTimeout(timer);
+        unsub?.();
+      };
+    }
+    return () => unsub?.();
+  }, []);
 
   useEffect(() => {
     if (!userId) return;
@@ -686,14 +706,27 @@ export default function RootNavigator() {
     setIncomingCall(null);
   };
 
+  if (!hasHydrated) {
+    return (
+      <View style={{ flex: 1, backgroundColor: '#05060A', justifyContent: 'center', alignItems: 'center' }}>
+        <BootSplash />
+      </View>
+    );
+  }
+
   return (
     <View style={{ flex: 1 }}>
       <NavigationContainer ref={navigationRef} linking={linking}>
-        <Stack.Navigator initialRouteName="Auth" screenOptions={{ headerShown: false }}>
-          <Stack.Screen name="Auth" component={AuthScreen} />
-          <Stack.Screen name="MainTabs" component={MainTabs} />
-          <Stack.Screen name="VoiceRoom" component={VoiceRoomScreen} />
-          <Stack.Screen name="NotFound" component={NotFoundScreen} />
+        <Stack.Navigator screenOptions={{ headerShown: false }}>
+          {!user ? (
+            <Stack.Screen name="Auth" component={AuthScreen} />
+          ) : (
+            <>
+              <Stack.Screen name="MainTabs" component={MainTabs} />
+              <Stack.Screen name="VoiceRoom" component={VoiceRoomScreen} />
+              <Stack.Screen name="NotFound" component={NotFoundScreen} />
+            </>
+          )}
         </Stack.Navigator>
       </NavigationContainer>
 

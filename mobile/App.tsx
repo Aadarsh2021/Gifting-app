@@ -93,8 +93,10 @@ function App() {
       <SafeAreaProvider>
         <AppErrorBoundary>
           <StatusBar style="light" />
-          <RootNavigator />
-          {showBoot ? <BootSplash onFinish={() => setShowBoot(false)} /> : null}
+          <View style={Platform.OS === 'web' ? styles.webContainer : styles.root}>
+            <RootNavigator />
+            {showBoot ? <BootSplash onFinish={() => setShowBoot(false)} /> : null}
+          </View>
         </AppErrorBoundary>
       </SafeAreaProvider>
     </GestureHandlerRootView>
@@ -103,6 +105,20 @@ function App() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#0B0F19' },
+  webContainer: {
+    width: '100%',
+    maxWidth: 430,
+    height: '100vh' as any,
+    maxHeight: 926,
+    alignSelf: 'center',
+    overflow: 'hidden',
+    backgroundColor: '#0B0F19',
+    boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.7)',
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+    marginVertical: 'auto',
+  },
   errorBox: { flex: 1, backgroundColor: '#0B0F19', alignItems: 'center', justifyContent: 'center', padding: 24 },
   errorTitle: { color: '#EF4444', fontSize: 18, fontWeight: '700', marginBottom: 8 },
   errorMsg: { color: '#F8FAFC', fontSize: 13, textAlign: 'center' },

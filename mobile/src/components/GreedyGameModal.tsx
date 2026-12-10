@@ -22,6 +22,13 @@ import { isUuid } from '../services/supabase';
 import { getSocket } from '../services/socket';
 import { ENV } from '../config/env';
 
+function formatCompactCoins(coins: number): string {
+  if (coins >= 1_000_000_000) return `${(coins / 1_000_000_000).toFixed(1).replace(/\.0$/, '')}B`;
+  if (coins >= 1_000_000) return `${(coins / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (coins >= 100_000) return `${(coins / 1_000).toFixed(1).replace(/\.0$/, '')}k`;
+  return coins.toLocaleString();
+}
+
 interface WheelSlice {
   id: number;
   name: string;
@@ -575,7 +582,7 @@ export default function GreedyGameModal({ visible, roomId, onClose }: Props) {
             <View style={styles.headerRight}>
               <View style={styles.balChip}>
                 <Coins size={12} color="#F5D08A" />
-                <Text style={styles.balText}>{(user?.coins ?? 0).toLocaleString()}</Text>
+                <Text style={styles.balText} numberOfLines={1}>{formatCompactCoins(user?.coins ?? 0)}</Text>
               </View>
               <TouchableOpacity
                 onPress={onClose}
@@ -1018,9 +1025,9 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
   },
   headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 7, flexShrink: 1, minWidth: 0 },
   title: { color: '#F8FAFC', fontSize: 16.5, fontWeight: '800' },
-  headerRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  headerRight: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1, minWidth: 0 },
   balChip: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1029,8 +1036,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: RADIUS.full,
+    flexShrink: 1,
+    minWidth: 0,
   },
-  balText: { color: '#F5D08A', fontSize: 12, fontWeight: '800' },
+  balText: { color: '#F5D08A', fontSize: 12, fontWeight: '800', flexShrink: 1 },
   closeBtn: {
     width: 30,
     height: 30,

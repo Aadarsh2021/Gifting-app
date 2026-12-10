@@ -28,6 +28,7 @@ export interface Room {
 }
 
 export type GiftTab = 'Popular' | 'Lucky 2x-50x' | 'Luxury' | 'VIP';
+export type GiftAnimationType = 'svga' | 'lottie' | 'vap_mp4' | 'svg3d';
 
 export interface GiftDef {
   id: number;
@@ -36,6 +37,9 @@ export interface GiftDef {
   coinCost: number;
   isLucky: boolean;
   maxMultiplier: number;
+  animationType?: GiftAnimationType;
+  animationUrl?: string;
+  isFullScreen?: boolean;
 }
 
 export interface GiftEvent {
@@ -50,6 +54,9 @@ export interface GiftEvent {
   senderName: string;
   recipientName?: string;
   roomId: string;
+  animationType?: GiftAnimationType;
+  animationUrl?: string;
+  isFullScreen?: boolean;
 }
 
 export interface ChatMessage {

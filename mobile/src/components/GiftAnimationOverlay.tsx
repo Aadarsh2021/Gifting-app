@@ -14,6 +14,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from './LinearGradient';
 import { Sparkles } from 'lucide-react-native';
 import Gift3DArtwork from './Gift3DArtwork';
+import GiftMediaPlayer, { preloadGiftMedia } from './GiftMediaPlayer';
+import { GIFTS_CATALOG } from '../data/catalog';
+import { triggerGiftFeedback } from '../services/giftAudio';
 import { useGiftStore } from '../store/useGiftStore';
 import { RADIUS } from '../theme/tokens';
 
@@ -286,6 +289,10 @@ export default function GiftAnimationOverlay() {
   const rotYProg = useRef(new Animated.Value(0)).current;
   const rotXProg = useRef(new Animated.Value(0)).current;
   const rotZProg = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    preloadGiftMedia(GIFTS_CATALOG);
+  }, []);
   const spinAnim = useRef(new Animated.Value(0)).current;
   const shock1Anim = useRef(new Animated.Value(0)).current;
   const shock2Anim = useRef(new Animated.Value(0)).current;
@@ -346,6 +353,7 @@ export default function GiftAnimationOverlay() {
     const isCastle = gid === 7;
     const isJet = gid === 8;
     const durationMs = isMega ? 3000 : 1950;
+    triggerGiftFeedback(isMega).catch(() => undefined);
 
     overlayOpacity.setValue(0);
     scaleAnim.setValue(0.32);
@@ -363,98 +371,22 @@ export default function GiftAnimationOverlay() {
       Animated.timing(overlayOpacity, { toValue: 0, duration: 260, useNativeDriver: true }),
     ]).start();
 
-    if (isCar) {
-      // 3D Supercar drift from left -> center brake -> zoom right
-      const span = Math.min(width * 0.7, 340);
-      slideXAnim.setValue(-span);
-      riseYAnim.setValue(14);
-      rotYProg.setValue(-1);
-      rotXProg.setValue(0.35);
-      Animated.parallel([
-        Animated.sequence([
-          Animated.spring(slideXAnim, { toValue: 0, friction: 6, tension: 75, useNativeDriver: true }),
-          Animated.delay(1450),
-          Animated.timing(slideXAnim, {
-            toValue: span,
-            duration: 420,
-            easing: Easing.in(Easing.cubic),
-            useNativeDriver: true,
-          }),
-        ]),
-        Animated.sequence([
-          Animated.timing(rotYProg, { toValue: 0.25, duration: 700, useNativeDriver: true }),
-          Animated.timing(rotYProg, { toValue: -0.15, duration: 1200, useNativeDriver: true }),
-          Animated.timing(rotYProg, { toValue: 0.75, duration: 420, useNativeDriver: true }),
-        ]),
-        Animated.timing(riseYAnim, {
-          toValue: -6,
-          duration: 1800,
-          easing: Easing.out(Easing.quad),
-          useNativeDriver: true,
-        }),
-      ]).start();
-    } else if (isJet) {
-      // 3D Golden Jet diagonal supersonic flyby
-      const span = Math.min(width * 0.68, 330);
-      slideXAnim.setValue(-span);
-      riseYAnim.setValue(96);
-      rotYProg.setValue(-0.9);
-      rotZProg.setValue(-0.7);
-      Animated.parallel([
-        Animated.sequence([
-          Animated.spring(slideXAnim, { toValue: 0, friction: 5.5, tension: 70, useNativeDriver: true }),
-          Animated.delay(1450),
-          Animated.timing(slideXAnim, {
-            toValue: span,
-            duration: 380,
-            easing: Easing.in(Easing.cubic),
-            useNativeDriver: true,
-          }),
-        ]),
-        Animated.sequence([
-          Animated.spring(riseYAnim, { toValue: -8, friction: 6, tension: 75, useNativeDriver: true }),
-          Animated.delay(1450),
-          Animated.timing(riseYAnim, {
-            toValue: -110,
-            duration: 380,
-            easing: Easing.in(Easing.cubic),
-            useNativeDriver: true,
-          }),
-        ]),
-        Animated.sequence([
-          Animated.timing(rotYProg, { toValue: 0.3, duration: 850, useNativeDriver: true }),
-          Animated.timing(rotYProg, { toValue: -0.35, duration: 1400, useNativeDriver: true }),
-        ]),
-        Animated.sequence([
-          Animated.timing(rotZProg, { toValue: 0.1, duration: 850, useNativeDriver: true }),
-          Animated.timing(rotZProg, { toValue: -0.55, duration: 1400, useNativeDriver: true }),
-        ]),
-      ]).start();
-    } else if (isCastle) {
-      // 3D Castle rising out of glowing floor portal
+    if (isCar || isJet || isCastle || resolvedFullScreen) {
+      // SVGA / Full-screen animations have their own internal paths.
+      // Do not apply artificial 3D skewing. Just slide/fade them in gracefully.
       slideXAnim.setValue(0);
-      riseYAnim.setValue(165);
-      rotXProg.setValue(1);
-      rotYProg.setValue(-0.4);
-      Animated.parallel([
-        Animated.spring(riseYAnim, { toValue: 0, friction: 5, tension: 68, useNativeDriver: true }),
-        Animated.timing(rotXProg, {
-          toValue: 0,
-          duration: 1100,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: true,
-        }),
-        Animated.sequence([
-          Animated.timing(rotYProg, { toValue: 0.4, duration: 1300, useNativeDriver: true }),
-          Animated.timing(rotYProg, { toValue: 0, duration: 900, useNativeDriver: true }),
-        ]),
-      ]).start();
+      riseYAnim.setValue(0);
+      rotYProg.setValue(0);
+      rotXProg.setValue(0);
+      rotZProg.setValue(0);
     } else {
-      // Normal & Lucky gifts: 3D turntable swing + gentle levitation
+      // Normal & Lucky gifts (if fallback to static artwork): 3D turntable swing + gentle levitation
       slideXAnim.setValue(0);
       riseYAnim.setValue(28);
       rotYProg.setValue(-1);
       rotXProg.setValue(0.6);
+      rotZProg.setValue(0);
+
       Animated.parallel([
         Animated.timing(riseYAnim, {
           toValue: -14,
@@ -559,6 +491,11 @@ export default function GiftAnimationOverlay() {
   const rotZDeg = rotZProg.interpolate({ inputRange: [-1, 0, 1], outputRange: ['-18deg', '0deg', '18deg'] });
 
   const gid = activeFullGift?.giftId ?? 1;
+  const catalogGift = GIFTS_CATALOG.find((g) => g.id === gid);
+  const resolvedAnimType = activeFullGift?.animationType ?? catalogGift?.animationType ?? 'svg3d';
+  const resolvedAnimUrl = activeFullGift?.animationUrl ?? catalogGift?.animationUrl;
+  const resolvedFullScreen =
+    activeFullGift?.isFullScreen ?? catalogGift?.isFullScreen ?? false;
   const glowColor = GIFT_GLOW[gid] ?? '#F5D08A';
   const isMegaGift = Boolean(
     activeFullGift &&
@@ -688,7 +625,7 @@ export default function GiftAnimationOverlay() {
         <Animated.View
           style={[
             styles.stageOverlay,
-            isMegaGift && styles.stageOverlayMega,
+            resolvedFullScreen && styles.stageOverlayMega,
             { opacity: overlayOpacity },
           ]}
           pointerEvents="none"
@@ -699,171 +636,185 @@ export default function GiftAnimationOverlay() {
             </View>
           ) : null}
 
-          <View style={[styles.stageWrap, { width: stageSize, height: stageSize }]}>
-            {isMegaGift && NativeLottieView ? (
-              <NativeLottieView
-                source={require('../../assets/lottie/gift.json')}
-                autoPlay
-                loop
-                style={{ position: 'absolute', width: stageSize, height: stageSize }}
+          {resolvedFullScreen && resolvedAnimUrl ? (
+            <View style={StyleSheet.absoluteFillObject} pointerEvents="none">
+              <GiftMediaPlayer
+                giftId={gid}
+                animationType={resolvedAnimType}
+                animationUrl={resolvedAnimUrl}
+                size={artworkSize}
+                isFullScreen
               />
-            ) : null}
+              <View style={[styles.bannerCard, styles.bannerCardMega, styles.bannerCardMegaAbsolute]}>
+                <Text style={styles.overlayTitle} numberOfLines={1}>
+                  {activeFullGift.senderName} sent {cleanLabel(activeFullGift.name)}
+                  {(activeFullGift.comboCount ?? 1) > 1 ? ` x${activeFullGift.comboCount}` : ''}
+                  {activeFullGift.recipientName ? ` → ${activeFullGift.recipientName}` : ''}
+                </Text>
+                <Text style={styles.overlaySub}>
+                  +{activeFullGift.hostPoints.toLocaleString()} Host Pts · 🪙 {activeFullGift.coinsSpent.toLocaleString()}
+                </Text>
+              </View>
+            </View>
+          ) : (
+            <View style={[styles.stageWrap, { width: stageSize, height: stageSize }]}>
+              {/* 3D Tilted Floor Stage Ring + Shockwaves */}
+              <Animated.View
+                style={[
+                  styles.floorPortal,
+                  {
+                    borderColor: `${glowColor}88`,
+                    backgroundColor: `${glowColor}14`,
+                    transform: [
+                      { perspective: 700 },
+                      { translateY: isMegaGift ? 68 : 52 },
+                      { rotateX: '68deg' },
+                      { scale: shadowScale },
+                    ],
+                  },
+                ]}
+              />
 
-            {/* 3D Tilted Floor Stage Ring + Shockwaves */}
-            <Animated.View
-              style={[
-                styles.floorPortal,
-                {
-                  borderColor: `${glowColor}88`,
-                  backgroundColor: `${glowColor}14`,
-                  transform: [
-                    { perspective: 700 },
-                    { translateY: isMegaGift ? 68 : 52 },
-                    { rotateX: '68deg' },
-                    { scale: shadowScale },
-                  ],
-                },
-              ]}
-            />
-
-            <Animated.View
-              style={[
-                styles.shockRing,
-                {
-                  borderColor: glowColor,
-                  transform: [{ perspective: 700 }, { rotateX: '58deg' }, { scale: shock1Scale }],
-                  opacity: shock1Opacity,
-                },
-              ]}
-            />
-
-            {isMegaGift || isLuckyGift ? (
               <Animated.View
                 style={[
                   styles.shockRing,
                   {
-                    borderColor: '#FDE68A',
-                    transform: [{ perspective: 700 }, { rotateX: '58deg' }, { scale: shock2Scale }],
-                    opacity: shock2Opacity,
+                    borderColor: glowColor,
+                    transform: [{ perspective: 700 }, { rotateX: '58deg' }, { scale: shock1Scale }],
+                    opacity: shock1Opacity,
                   },
                 ]}
               />
-            ) : null}
 
-            {/* 3D Gyroscope Orbital Rings for Lucky / Mega Gifts */}
-            {isMegaGift || isLuckyGift ? (
-              <>
+              {isMegaGift || isLuckyGift ? (
                 <Animated.View
                   style={[
-                    styles.gyroRing,
+                    styles.shockRing,
                     {
-                      borderColor: `${glowColor}99`,
-                      transform: [
-                        { perspective: 800 },
-                        { rotateX: '64deg' },
-                        { rotateZ: spinRotate },
-                      ],
+                      borderColor: '#FDE68A',
+                      transform: [{ perspective: 700 }, { rotateX: '58deg' }, { scale: shock2Scale }],
+                      opacity: shock2Opacity,
                     },
                   ]}
                 />
-                <Animated.View
-                  style={[
-                    styles.gyroRingInner,
-                    {
-                      borderColor: 'rgba(253, 230, 138, 0.72)',
-                      transform: [
-                        { perspective: 800 },
-                        { rotateY: '24deg' },
-                        { rotateX: '72deg' },
-                        { rotateZ: counterSpin },
-                      ],
-                    },
-                  ]}
-                />
-              </>
-            ) : null}
-
-            {/* Combo / Mega 3D Gift Fountain */}
-            {showComboFountain
-              ? FOUNTAIN_ARCS.map((arc, idx) => (
-                  <ComboFountainItem
-                    key={`fountain-${activeFullGift.id}-${idx}`}
-                    giftId={activeFullGift.giftId}
-                    dx={arc.dx}
-                    peakY={arc.peakY}
-                    rot={arc.rot}
-                    delayMs={idx * 75}
-                    triggerKey={activeFullGift.id}
-                  />
-                ))
-              : null}
-
-            {/* Multi-Directional Sparkle Burst */}
-            {BURST_PARTICLES.slice(0, isMegaGift ? BURST_PARTICLES.length : 8).map((p, idx) => (
-              <BurstParticle
-                key={`${activeFullGift.id}-${idx}`}
-                angle={p.angle}
-                dist={p.dist}
-                color={p.color}
-                size={p.size}
-                emoji={p.emoji}
-                triggerKey={activeFullGift.id}
-                multiplier={isMegaGift ? 1.18 : 0.88}
-              />
-            ))}
-
-            {/* Main 3D Perspective Stage Object */}
-            <Animated.View
-              style={[
-                styles.giftShowcase,
-                {
-                  transform: [
-                    { perspective: 900 },
-                    { translateX: slideXAnim },
-                    { translateY: riseYAnim },
-                    { rotateY: rotYDeg },
-                    { rotateX: rotXDeg },
-                    { rotateZ: rotZDeg },
-                    { scale: scaleAnim },
-                  ],
-                },
-              ]}
-            >
-              {isVehicleGift ? (
-                <View style={styles.speedTrailWrap}>
-                  <View style={[styles.speedTrail, { width: 64, opacity: 0.85, backgroundColor: glowColor }]} />
-                  <View style={[styles.speedTrail, { width: 42, opacity: 0.58, backgroundColor: '#FDE68A' }]} />
-                  <View style={[styles.speedTrail, { width: 24, opacity: 0.38, backgroundColor: glowColor }]} />
-                </View>
               ) : null}
 
-              <Gift3DArtwork giftId={gid} size={artworkSize} />
-            </Animated.View>
-          </View>
+              {/* 3D Gyroscope Orbital Rings for Lucky / Mega Gifts */}
+              {isMegaGift || isLuckyGift ? (
+                <>
+                  <Animated.View
+                    style={[
+                      styles.gyroRing,
+                      {
+                        borderColor: `${glowColor}99`,
+                        transform: [
+                          { perspective: 800 },
+                          { rotateX: '64deg' },
+                          { rotateZ: spinRotate },
+                        ],
+                      },
+                    ]}
+                  />
+                  <Animated.View
+                    style={[
+                      styles.gyroRingInner,
+                      {
+                        borderColor: 'rgba(253, 230, 138, 0.72)',
+                        transform: [
+                          { perspective: 800 },
+                          { rotateY: '24deg' },
+                          { rotateX: '72deg' },
+                          { rotateZ: counterSpin },
+                        ],
+                      },
+                    ]}
+                  />
+                </>
+              ) : null}
 
-          {activeFullGift.multiplier > 1 ? (
-            <LinearGradient
-              colors={['#FDE68A', '#F59E0B']}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 0 }}
-              style={styles.luckyBurst}
-            >
-              <Text style={styles.luckyBurstText}>
-                🔥 {activeFullGift.multiplier}x LUCKY WIN · +{activeFullGift.luckyBonus.toLocaleString()} 🪙
-              </Text>
-            </LinearGradient>
-          ) : null}
+              {/* Combo / Mega 3D Gift Fountain */}
+              {showComboFountain
+                ? FOUNTAIN_ARCS.map((arc, idx) => (
+                    <ComboFountainItem
+                      key={`fountain-${activeFullGift.id}-${idx}`}
+                      giftId={activeFullGift.giftId}
+                      dx={arc.dx}
+                      peakY={arc.peakY}
+                      rot={arc.rot}
+                      delayMs={idx * 75}
+                      triggerKey={activeFullGift.id}
+                    />
+                  ))
+                : null}
 
-          <View style={[styles.bannerCard, isMegaGift && styles.bannerCardMega]}>
-            <Text style={styles.overlayTitle} numberOfLines={1}>
-              {activeFullGift.senderName} sent {cleanLabel(activeFullGift.name)}
-              {(activeFullGift.comboCount ?? 1) > 1 ? ` x${activeFullGift.comboCount}` : ''}
-              {activeFullGift.recipientName ? ` → ${activeFullGift.recipientName}` : ''}
-            </Text>
-            <Text style={styles.overlaySub}>
-              +{activeFullGift.hostPoints.toLocaleString()} Host Pts · 🪙 {activeFullGift.coinsSpent.toLocaleString()}
-            </Text>
-          </View>
+              {/* Multi-Directional Sparkle Burst */}
+              {BURST_PARTICLES.slice(0, isMegaGift ? BURST_PARTICLES.length : 8).map((p, idx) => (
+                <BurstParticle
+                  key={`${activeFullGift.id}-${idx}`}
+                  angle={p.angle}
+                  dist={p.dist}
+                  color={p.color}
+                  size={p.size}
+                  emoji={p.emoji}
+                  triggerKey={activeFullGift.id}
+                  multiplier={isMegaGift ? 1.18 : 0.88}
+                />
+              ))}
+
+              {/* Main 3D Perspective Stage Object */}
+              <Animated.View
+                style={[
+                  styles.giftShowcase,
+                  {
+                    transform: [
+                      { perspective: 900 },
+                      { translateX: slideXAnim },
+                      { translateY: riseYAnim },
+                      { rotateY: rotYDeg },
+                      { rotateX: rotXDeg },
+                      { rotateZ: rotZDeg },
+                      { scale: scaleAnim },
+                    ],
+                  },
+                ]}
+              >
+                <GiftMediaPlayer
+                  giftId={gid}
+                  animationType={resolvedAnimType}
+                  animationUrl={resolvedAnimUrl}
+                  size={artworkSize}
+                />
+              </Animated.View>
+            </View>
+          )}
+
+          {!resolvedFullScreen && (
+            <>
+              {activeFullGift.multiplier > 1 ? (
+                <LinearGradient
+                  colors={['#FDE68A', '#F59E0B']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 0 }}
+                  style={styles.luckyBurst}
+                >
+                  <Text style={styles.luckyBurstText}>
+                    🔥 {activeFullGift.multiplier}x LUCKY WIN · +{activeFullGift.luckyBonus.toLocaleString()} 🪙
+                  </Text>
+                </LinearGradient>
+              ) : null}
+
+              <View style={[styles.bannerCard, isMegaGift && styles.bannerCardMega]}>
+                <Text style={styles.overlayTitle} numberOfLines={1}>
+                  {activeFullGift.senderName} sent {cleanLabel(activeFullGift.name)}
+                  {(activeFullGift.comboCount ?? 1) > 1 ? ` x${activeFullGift.comboCount}` : ''}
+                  {activeFullGift.recipientName ? ` → ${activeFullGift.recipientName}` : ''}
+                </Text>
+                <Text style={styles.overlaySub}>
+                  +{activeFullGift.hostPoints.toLocaleString()} Host Pts · 🪙 {activeFullGift.coinsSpent.toLocaleString()}
+                </Text>
+              </View>
+            </>
+          )}
         </Animated.View>
       ) : null}
     </View>
@@ -1031,6 +982,12 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(245, 208, 138, 0.65)',
     paddingHorizontal: 22,
     paddingVertical: 12,
+  },
+  bannerCardMegaAbsolute: {
+    position: 'absolute',
+    bottom: '22%',
+    alignSelf: 'center',
+    zIndex: 100,
   },
   overlayTitle: { color: '#F8FAFC', fontSize: 14.5, fontWeight: '800', textAlign: 'center' },
   overlaySub: { color: '#34D399', fontSize: 11.5, fontWeight: '700' },
