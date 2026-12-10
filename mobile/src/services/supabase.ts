@@ -103,6 +103,7 @@ export async function signInWithGoogleNative() {
   }
 
   await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
+  await GoogleSignin.signOut().catch(() => {});
   const response = await GoogleSignin.signIn();
   const idToken = response?.data?.idToken;
   if (!idToken) {
