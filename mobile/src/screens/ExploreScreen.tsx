@@ -14,7 +14,7 @@ import {
 import { FlashList } from '@shopify/flash-list';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from '../components/LinearGradient';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import Svg, { Defs, LinearGradient as SvgGradient, Stop, Circle, Rect } from 'react-native-svg';
 import {
@@ -269,7 +269,18 @@ function RoomCard({
 
 export default function ExploreScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { user, rooms, activeLanguage, setActiveLanguage, followingIds, familyName, setFamilyName } = useAppStore();
+  const {
+    user,
+    rooms,
+    activeLanguage,
+    setActiveLanguage,
+    followingIds,
+    blockedUsers,
+    blockedUserIds,
+    familyName,
+    setFamilyName,
+    fetchRooms,
+  } = useAppStore();
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
 
@@ -277,6 +288,12 @@ export default function ExploreScreen() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [leaderboardVisible, setLeaderboardVisible] = useState(false);
+
+  useFocusEffect(
+    React.useCallback(() => {
+      void fetchRooms();
+    }, [fetchRooms]),
+  );
 
   const isCompact = width < 360;
   const isTablet = width >= 600;
@@ -289,9 +306,19 @@ export default function ExploreScreen() {
 
   const selectedLang = LANGUAGE_PILLS.includes(activeLanguage) ? activeLanguage : 'All';
 
+  const visibleRooms = useMemo(
+    () =>
+      rooms.filter(
+        (r) =>
+          !blockedUsers.includes(r.host) &&
+          !(r.hostId && blockedUserIds.includes(r.hostId)),
+      ),
+    [rooms, blockedUsers, blockedUserIds],
+  );
+
   const filtered: Room[] = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const base = rooms.filter((room) => {
+    const base = visibleRooms.filter((room) => {
       const matchesLang = selectedLang === 'All' || room.lang === selectedLang;
       const matchesSearch =
         !q ||
@@ -311,12 +338,12 @@ export default function ExploreScreen() {
     const targetCategory =
       modeTab === 'Voice' ? 'Party' : modeTab === 'Games' ? 'Game' : modeTab;
     return base.filter((r) => r.category === targetCategory);
-  }, [rooms, selectedLang, searchQuery, modeTab, followingIds]);
+  }, [visibleRooms, selectedLang, searchQuery, modeTab, followingIds]);
 
   const spotlightRoom = useMemo(() => {
-    const source = filtered.length > 0 ? filtered : rooms;
+    const source = filtered.length > 0 ? filtered : visibleRooms;
     return [...source].sort((a, b) => b.listeners - a.listeners)[0];
-  }, [filtered, rooms]);
+  }, [filtered, visibleRooms]);
 
   const openRoom = (room: Room) => {
     navigation.navigate('VoiceRoom', {

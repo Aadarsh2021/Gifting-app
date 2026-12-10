@@ -34,13 +34,16 @@ import { useAppStore, UserProfile } from '../store/useAppStore';
 import { INDIAN_LANGUAGES } from '../data/catalog';
 import { RootStackParamList } from '../navigation/RootNavigator';
 import { authenticateUnified, updateDisplayName } from '../services/api';
+import { registerAndSavePushToken } from '../services/notifications';
 import {
   completeOAuthFromUrl,
   getGoogleOAuthUrl,
   hasNativeGoogleSignin,
   isSupabaseReady,
+  isUuid,
   sendSupabasePhoneOtp,
   signInWithGoogleNative,
+  supabase,
   verifySupabasePhoneOtp,
 } from '../services/supabase';
 
@@ -113,7 +116,7 @@ const ResendOtpButton = memo(function ResendOtpButton({ initialSeconds }: { init
 
 export default function AuthScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { setUser, setActiveLanguage } = useAppStore();
+  const { setUser, setActiveLanguage, hydrateFromSupabase, syncProfileToSupabase } = useAppStore();
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
 
@@ -151,6 +154,58 @@ export default function AuthScreen() {
     return () => loop.stop();
   }, [glowAnim]);
 
+  const hydrateUserFromSupabase = async (
+    supaUserId: string | undefined,
+    fallback: UserProfile,
+  ): Promise<{ profile: UserProfile; isReturning: boolean }> => {
+    if (!supabase || !isUuid(supaUserId)) {
+      return { profile: fallback, isReturning: false };
+    }
+    try {
+      const { data: row } = await supabase
+        .from('users')
+        .select('*')
+        .eq('id', supaUserId)
+        .maybeSingle();
+      if (!row) return { profile: fallback, isReturning: false };
+
+      const createdAtMs = row.created_at ? new Date(String(row.created_at)).getTime() : Date.now();
+      const isReturning =
+        Date.now() - createdAtMs > 60_000 ||
+        Number(row.wealth_xp ?? 0) > 0 ||
+        Number(row.charm_xp ?? 0) > 0;
+
+      const vipExp = row.vip_expires_at ? new Date(String(row.vip_expires_at)).getTime() : 0;
+      const vipDaysLeft =
+        vipExp > Date.now() ? Math.max(1, Math.ceil((vipExp - Date.now()) / 86_400_000)) : 3;
+
+      return {
+        isReturning,
+        profile: {
+          id: String(row.id),
+          uid: Number(row.uid ?? fallback.uid),
+          name: String(row.name || fallback.name),
+          language: String(row.language || fallback.language),
+          city: row.city ? String(row.city) : 'Mumbai, IN',
+          avatar: (row.avatar_url ? String(row.avatar_url) : undefined) || fallback.avatar,
+          gender:
+            row.gender === 'Male' || row.gender === 'Female' || row.gender === 'Other'
+              ? row.gender
+              : undefined,
+          coins: Number(row.coins ?? fallback.coins),
+          points: Number(row.points ?? fallback.points),
+          wealthLevel: Math.max(1, Math.floor(Number(row.wealth_xp ?? 0) / 1000) + 1),
+          charmLevel: Math.max(1, Math.floor(Number(row.charm_xp ?? 0) / 1000) + 1),
+          vipDaysLeft,
+          isVanityId: Boolean(row.is_vanity_id),
+          kycStatus: String(row.kyc_status || 'pending'),
+        },
+      };
+    } catch {
+      return { profile: fallback, isReturning: false };
+    }
+  };
+
   useEffect(() => {
     const handleDeepLink = async (url: string | null) => {
       if (!url || !url.includes('auth/callback')) return;
@@ -165,7 +220,7 @@ export default function AuthScreen() {
           (supaUser?.user_metadata?.name as string | undefined) ||
           emailName;
         const uid = Math.floor(100000 + Math.random() * 899999);
-        const profile: UserProfile = {
+        const fallbackProfile: UserProfile = {
           id: supaUser?.id ?? `user-${uid}`,
           uid,
           name: metaName,
@@ -178,9 +233,14 @@ export default function AuthScreen() {
           vipDaysLeft: 3,
           isVanityId: false,
         };
+        const { profile, isReturning } = await hydrateUserFromSupabase(supaUser?.id, fallbackProfile);
+        if (isReturning) {
+          finishLogin(profile, profile.language);
+          return;
+        }
         setPendingIdentifier(`google:${supaUser?.id ?? uid}`);
         setPendingUser(profile);
-        setDisplayName(metaName);
+        setDisplayName(profile.name);
         setStep('profile');
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : 'Google sign-in failed.');
@@ -200,6 +260,10 @@ export default function AuthScreen() {
     Keyboard.dismiss();
     setActiveLanguage(langOverride || 'All');
     setUser(profile);
+    if (isUuid(profile.id)) {
+      void hydrateFromSupabase();
+      void registerAndSavePushToken(profile.id);
+    }
     navigation.replace('MainTabs');
   };
 
@@ -260,7 +324,7 @@ export default function AuthScreen() {
             (supaUser?.user_metadata?.name as string | undefined) ||
             emailName;
           const uid = Math.floor(100000 + Math.random() * 899999);
-          const profile: UserProfile = {
+          const fallbackProfile: UserProfile = {
             id: supaUser?.id ?? `user-${uid}`,
             uid,
             name: metaName,
@@ -273,9 +337,14 @@ export default function AuthScreen() {
             vipDaysLeft: 3,
             isVanityId: false,
           };
+          const { profile, isReturning } = await hydrateUserFromSupabase(supaUser?.id, fallbackProfile);
+          if (isReturning) {
+            finishLogin(profile, profile.language);
+            return;
+          }
           setPendingIdentifier(`google:${supaUser?.id ?? uid}`);
           setPendingUser(profile);
-          setDisplayName(metaName);
+          setDisplayName(profile.name);
           setStep('profile');
           return;
         }
@@ -297,7 +366,7 @@ export default function AuthScreen() {
         const supaId = verified.user?.id;
         if (supaId) {
           const uid = Math.floor(100000 + Math.random() * 899999);
-          const profile: UserProfile = {
+          const fallbackProfile: UserProfile = {
             id: supaId,
             uid,
             name: `User_${(digits || '7190').slice(-4)}`,
@@ -310,6 +379,11 @@ export default function AuthScreen() {
             vipDaysLeft: 3,
             isVanityId: false,
           };
+          const { profile, isReturning } = await hydrateUserFromSupabase(supaId, fallbackProfile);
+          if (isReturning) {
+            finishLogin(profile, profile.language);
+            return;
+          }
           setPendingIdentifier(`phone:${e164}`);
           setPendingUser(profile);
           setDisplayName(profile.name);
@@ -380,6 +454,25 @@ export default function AuthScreen() {
       avatar: selectedAvatar,
       gender: selectedGender,
     };
+
+    if (isUuid(pendingUser.id)) {
+      setLoading(true);
+      try {
+        setUser(completedProfile);
+        await syncProfileToSupabase({
+          name: finalName,
+          language: selectedLang,
+          avatar: selectedAvatar,
+          gender: selectedGender,
+        });
+      } catch {
+        // Non-fatal fallback
+      } finally {
+        setLoading(false);
+      }
+      finishLogin(completedProfile, selectedLang);
+      return;
+    }
 
     if (offlineFallback) {
       finishLogin(completedProfile, selectedLang);

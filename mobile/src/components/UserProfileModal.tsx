@@ -26,13 +26,17 @@ import {
   Mic,
   Swords,
   ShieldCheck,
+  Flag,
+  ShieldBan,
 } from 'lucide-react-native';
 import { RADIUS } from '../theme/tokens';
 import { useAppStore } from '../store/useAppStore';
 import { AppDialogCard, AppDialogConfig } from './AppDialog';
+import ReportModal from './ReportModal';
 
 export interface PublicProfileData {
   name: string;
+  userId?: string;
   avatar?: string;
   uid?: number;
   vipLevel?: number;
@@ -114,13 +118,16 @@ const PRESET_PROFILES: Record<string, Omit<PublicProfileData, 'name'>> = {
   },
 };
 
-function buildProfile(input: PublicProfileData): Required<PublicProfileData> {
+function buildProfile(
+  input: PublicProfileData,
+): Omit<Required<PublicProfileData>, 'userId'> & { userId?: string } {
   const cleanName = input.name.replace(/\s*\[.*?\]\s*/g, '').trim() || input.name;
   const preset = PRESET_PROFILES[cleanName] ?? {};
   const hash = cleanName.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
 
   return {
     name: cleanName,
+    userId: input.userId,
     avatar: input.avatar || preset.avatar || `https://i.pravatar.cc/200?u=${encodeURIComponent(cleanName)}`,
     uid: input.uid ?? preset.uid ?? 1000 + (hash % 8999),
     vipLevel: input.vipLevel ?? preset.vipLevel ?? 3 + (hash % 4),
@@ -158,11 +165,12 @@ const USER_MEDALS = [
 export default function UserProfileModal({ visible, profile, onClose, onSendGift }: Props) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
-  const { followingIds, toggleFollow, cpPartner, sendCpProposal } = useAppStore();
+  const { followingIds, toggleFollow, blockedUsers, blockUser, unblockUser, cpPartner, sendCpProposal } = useAppStore();
   const [imgFailed, setImgFailed] = useState(false);
   const [ringMenuOpen, setRingMenuOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<'Profile' | 'Gallery' | 'Badges'>('Profile');
   const [dialog, setDialog] = useState<AppDialogConfig | null>(null);
+  const [reportOpen, setReportOpen] = useState(false);
 
   // For premium modal enter animation
   const slideAnim = React.useRef(new Animated.Value(300)).current;
@@ -174,6 +182,7 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
       setRingMenuOpen(false);
       setActiveTab('Profile');
       setDialog(null);
+      setReportOpen(false);
       Animated.parallel([
         Animated.spring(slideAnim, { toValue: 0, friction: 8, tension: 50, useNativeDriver: true }),
         Animated.timing(fadeAnim, { toValue: 1, duration: 250, useNativeDriver: true })
@@ -196,6 +205,7 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
 
   const data = buildProfile(profile);
   const isFollowing = followingIds.includes(data.name);
+  const isBlocked = blockedUsers.includes(data.name);
   const isCp = cpPartner?.name === data.name;
   const galleryPhotos = [1, 2, 3, 4, 5, 6].map(
     (idx) => `https://picsum.photos/seed/${encodeURIComponent(data.name)}-${idx}/300/300`,
@@ -249,13 +259,49 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
                 <Crown size={11} color="#05060A" />
                 <Text style={styles.vipPillText}>VIP {data.vipLevel}</Text>
               </View>
-              <TouchableOpacity
-                onPress={onClose}
-                style={styles.closeBtn}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              >
-                <X size={16} color="#CBD5E1" />
-              </TouchableOpacity>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <TouchableOpacity
+                  onPress={() => setReportOpen(true)}
+                  style={styles.closeBtn}
+                  hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Report ${data.name}`}
+                >
+                  <Flag size={14} color="#F87171" />
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => {
+                    if (isBlocked) {
+                      void unblockUser(data.name);
+                    } else {
+                      setDialog({
+                        title: `Block ${data.name}?`,
+                        message: 'Their rooms, posts, and DMs will be hidden immediately.',
+                        tone: 'danger',
+                        cancelLabel: 'Cancel',
+                        confirmLabel: 'Block',
+                        onConfirm: () => {
+                          void blockUser(data.name, profile.userId);
+                          onClose();
+                        },
+                      });
+                    }
+                  }}
+                  style={[styles.closeBtn, isBlocked && { backgroundColor: 'rgba(248,113,113,0.22)' }]}
+                  hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
+                  accessibilityRole="button"
+                  accessibilityLabel={isBlocked ? `Unblock ${data.name}` : `Block ${data.name}`}
+                >
+                  <ShieldBan size={14} color={isBlocked ? '#F87171' : '#CBD5E1'} />
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={onClose}
+                  style={styles.closeBtn}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                >
+                  <X size={16} color="#CBD5E1" />
+                </TouchableOpacity>
+              </View>
             </View>
           </LinearGradient>
 
@@ -474,7 +520,7 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
           <View style={[styles.actionRow, { paddingHorizontal: horizontalPad }]}>
             <TouchableOpacity
               activeOpacity={0.85}
-              onPress={() => toggleFollow(data.name)}
+              onPress={() => toggleFollow(data.name, profile.userId)}
               style={[styles.followBtn, isFollowing && styles.followingBtn]}
             >
               {isFollowing ? (
@@ -537,6 +583,23 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
           </View>
         </Animated.View>
         {dialog ? <AppDialogCard {...dialog} onClose={() => setDialog(null)} /> : null}
+        <ReportModal
+          visible={reportOpen}
+          target={{ targetName: data.name, targetUserId: profile.userId, label: data.name }}
+          onClose={() => setReportOpen(false)}
+          onSubmitted={(blockedToo) => {
+            if (blockedToo) {
+              onClose();
+            } else {
+              setDialog({
+                title: 'Report Submitted',
+                message: 'Thank you. Our moderation team will review this within 24 hours.',
+                tone: 'success',
+                confirmLabel: 'Done',
+              });
+            }
+          }}
+        />
       </View>
     </Modal>
   );

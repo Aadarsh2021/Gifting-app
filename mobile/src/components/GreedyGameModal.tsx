@@ -17,6 +17,8 @@ import { LinearGradient } from './LinearGradient';
 import { RADIUS } from '../theme/tokens';
 import { useAppStore } from '../store/useAppStore';
 import { AppDialogCard, AppDialogConfig } from './AppDialog';
+import { playRoomGame } from '../services/api';
+import { isUuid } from '../services/supabase';
 
 interface WheelSlice {
   id: number;
@@ -112,7 +114,7 @@ interface Props {
 export default function GreedyGameModal({ visible, onClose }: Props) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
-  const { user, updateBalances, addTransaction } = useAppStore();
+  const { user, updateProfile, updateBalances, addTransaction } = useAppStore();
   const [game, setGame] = useState<'Greedy' | 'Dice' | 'Ludo'>('Greedy');
   const [bet, setBet] = useState<number>(50);
   const [greedyPick, setGreedyPick] = useState<number>(0);
@@ -125,6 +127,7 @@ export default function GreedyGameModal({ visible, onClose }: Props) {
   const [ludoActive, setLudoActive] = useState(false);
   const [ludoPos, setLudoPos] = useState<number[]>([0, 0, 0, 0]);
   const [lastRoll, setLastRoll] = useState<number | null>(null);
+  const ludoMatchIdRef = useRef<string>('');
 
   const wheelDegRef = useRef(0);
   const wheelSpinAnim = useRef(new Animated.Value(0)).current;
@@ -150,7 +153,90 @@ export default function GreedyGameModal({ visible, onClose }: Props) {
     };
   }, [visible]);
 
-  const playRound = () => {
+  const animateGreedyToSlice = (
+    landingIdx: number,
+    win: boolean,
+    payout: number,
+    authoritativeCoins?: number,
+  ) => {
+    const option = GREEDY_TIERS[greedyPick];
+    const sliceAngle = 360 / GREEDY_SLICES.length;
+    const landingCenterDeg = landingIdx * sliceAngle + sliceAngle / 2;
+    const targetMod = (360 - landingCenterDeg) % 360;
+    const currentMod = wheelDegRef.current % 360;
+    const delta = (targetMod - currentMod + 360) % 360;
+    const nextDeg = wheelDegRef.current + 360 * 4 + delta;
+    wheelDegRef.current = nextDeg;
+
+    Animated.timing(wheelSpinAnim, {
+      toValue: nextDeg,
+      duration: 1900,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+
+    spinTimerRef.current = setTimeout(() => {
+      spinTimerRef.current = null;
+      const landedSlice = GREEDY_SLICES[landingIdx];
+      if (typeof authoritativeCoins === 'number') {
+        updateProfile({ coins: authoritativeCoins });
+      } else if (payout > 0) {
+        updateBalances(payout, 0);
+      }
+      addTransaction({
+        title: win ? `Greedy ${landedSlice.name} ${option.multiplier}x Win` : `Greedy ${option.label} Bet`,
+        amount: win ? `+${payout.toLocaleString()} Coins` : `-${bet.toLocaleString()} Coins`,
+        kind: win ? 'credit' : 'debit',
+      });
+      setResult({
+        won: win,
+        text: win
+          ? `Landed ${landedSlice.name} (${option.multiplier}x) • Won +${payout.toLocaleString()} Coins!`
+          : `Landed ${landedSlice.name} (${landedSlice.short}) • -${bet} Coins`,
+      });
+      setSpinning(false);
+    }, 1950);
+  };
+
+  const animateDiceResult = (
+    rolled: number,
+    win: boolean,
+    payout: number,
+    authoritativeCoins?: number,
+  ) => {
+    diceSpinAnim.setValue(0);
+    Animated.timing(diceSpinAnim, {
+      toValue: 1,
+      duration: 650,
+      easing: Easing.out(Easing.back(1.2)),
+      useNativeDriver: true,
+    }).start();
+
+    spinTimerRef.current = setTimeout(() => {
+      spinTimerRef.current = null;
+      setRolledFace(rolled);
+      const parity = rolled % 2 === 0 ? 'Even' : 'Odd';
+      if (typeof authoritativeCoins === 'number') {
+        updateProfile({ coins: authoritativeCoins });
+      } else if (payout > 0) {
+        updateBalances(payout, 0);
+      }
+      addTransaction({
+        title: win ? `Dice ${parity} Win (${rolled})` : `Dice ${parity} Bet (${rolled})`,
+        amount: win ? `+${payout.toLocaleString()} Coins` : `-${bet.toLocaleString()} Coins`,
+        kind: win ? 'credit' : 'debit',
+      });
+      setResult({
+        won: win,
+        text: win
+          ? `Rolled ${rolled} (${parity}) • Won +${payout.toLocaleString()} Coins!`
+          : `Rolled ${rolled} (${parity}) • -${bet} Coins`,
+      });
+      setSpinning(false);
+    }, 680);
+  };
+
+  const playRound = async () => {
     if (spinning || bet <= 0 || !user || user.coins < bet) {
       if (!spinning && (!user || user.coins < bet)) {
         setDialog({
@@ -165,8 +251,37 @@ export default function GreedyGameModal({ visible, onClose }: Props) {
 
     setSpinning(true);
     setResult(null);
-    updateBalances(-bet, 0);
 
+    if (isUuid(user.id)) {
+      try {
+        const idempotencyKey = `${game.toLowerCase()}-${user.id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const res = await playRoomGame({
+          game,
+          bet,
+          pick: game === 'Greedy' ? greedyPick : dicePick,
+          action: 'play',
+          idempotencyKey,
+        });
+
+        if (game === 'Greedy') {
+          animateGreedyToSlice(res.landingIdx ?? 0, res.won, res.payout, res.coins);
+        } else {
+          animateDiceResult(res.rolledFace ?? 6, res.won, res.payout, res.coins);
+        }
+      } catch (err) {
+        setSpinning(false);
+        setDialog({
+          title: 'Game Error',
+          message: err instanceof Error ? err.message : 'Unable to play round right now.',
+          tone: 'danger',
+          confirmLabel: 'OK',
+        });
+      }
+      return;
+    }
+
+    // Offline / demo fallback
+    updateBalances(-bet, 0);
     if (game === 'Greedy') {
       const option = GREEDY_TIERS[greedyPick];
       const win = Math.random() * 100 < option.winChance;
@@ -174,74 +289,114 @@ export default function GreedyGameModal({ visible, onClose }: Props) {
         ? option.sliceIndices
         : GREEDY_SLICES.map((_, i) => i).filter((i) => !option.sliceIndices.includes(i));
       const landingIdx = candidateSlices[Math.floor(Math.random() * candidateSlices.length)];
-      const sliceAngle = 360 / GREEDY_SLICES.length;
-      const landingCenterDeg = landingIdx * sliceAngle + sliceAngle / 2;
-      const targetMod = (360 - landingCenterDeg) % 360;
-      const currentMod = wheelDegRef.current % 360;
-      const delta = (targetMod - currentMod + 360) % 360;
-      const nextDeg = wheelDegRef.current + 360 * 4 + delta;
-      wheelDegRef.current = nextDeg;
-
-      Animated.timing(wheelSpinAnim, {
-        toValue: nextDeg,
-        duration: 1900,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }).start();
-
-      spinTimerRef.current = setTimeout(() => {
-        spinTimerRef.current = null;
-        const landedSlice = GREEDY_SLICES[landingIdx];
-        const payout = win ? bet * option.multiplier : 0;
-        if (payout > 0) updateBalances(payout, 0);
-        addTransaction({
-          title: win ? `Greedy ${landedSlice.name} ${option.multiplier}x Win` : `Greedy ${option.label} Bet`,
-          amount: win ? `+${payout.toLocaleString()} Coins` : `-${bet.toLocaleString()} Coins`,
-          kind: win ? 'credit' : 'debit',
-        });
-        setResult({
-          won: win,
-          text: win
-            ? `Landed ${landedSlice.name} (${option.multiplier}x) • Won +${payout.toLocaleString()} Coins!`
-            : `Landed ${landedSlice.name} (${landedSlice.short}) • -${bet} Coins`,
-        });
-        setSpinning(false);
-      }, 1950);
+      const payout = win ? bet * option.multiplier : 0;
+      animateGreedyToSlice(landingIdx, win, payout);
       return;
     }
 
-    diceSpinAnim.setValue(0);
-    Animated.timing(diceSpinAnim, {
-      toValue: 1,
-      duration: 650,
-      easing: Easing.out(Easing.back(1.2)),
-      useNativeDriver: true,
-    }).start();
-
-    spinTimerRef.current = setTimeout(() => {
-      spinTimerRef.current = null;
-      const n = 1 + Math.floor(Math.random() * 6);
-      setRolledFace(n);
-      const parity = n % 2 === 0 ? 'Even' : 'Odd';
-      const win = dicePick === parity;
-      const payout = win ? Math.floor(bet * 1.9) : 0;
-      if (payout > 0) updateBalances(payout, 0);
-      addTransaction({
-        title: win ? `Dice ${parity} Win (${n})` : `Dice ${parity} Bet (${n})`,
-        amount: win ? `+${payout.toLocaleString()} Coins` : `-${bet.toLocaleString()} Coins`,
-        kind: win ? 'credit' : 'debit',
-      });
-      setResult({
-        won: win,
-        text: win
-          ? `Rolled ${n} (${parity}) • Won +${payout.toLocaleString()} Coins!`
-          : `Rolled ${n} (${parity}) • -${bet} Coins`,
-      });
-      setSpinning(false);
-    }, 680);
+    const n = 1 + Math.floor(Math.random() * 6);
+    const parity = n % 2 === 0 ? 'Even' : 'Odd';
+    const win = dicePick === parity;
+    const payout = win ? Math.floor(bet * 1.9) : 0;
+    animateDiceResult(n, win, payout);
   };
 
-  const startOrRollLudo = () => {
+  const startOrRollLudo = async () => {
+    if (spinning) return;
+
+    if (user && isUuid(user.id)) {
+      if (!ludoActive) {
+        if (user.coins < bet) {
+          setDialog({
+            title: 'Insufficient Coins',
+            message: `You need ${bet.toLocaleString()} Coins to join the Ludo pot.`,
+            tone: 'gold',
+            confirmLabel: 'OK',
+          });
+          return;
+        }
+        setSpinning(true);
+        const matchId = `ludo-${user.id}-${Date.now()}`;
+        ludoMatchIdRef.current = matchId;
+        try {
+          const res = await playRoomGame({
+            game: 'Ludo',
+            bet,
+            action: 'entry',
+            matchId,
+            idempotencyKey: `${matchId}-entry`,
+          });
+          updateProfile({ coins: res.coins });
+          addTransaction({
+            title: `Ludo Match Entry (${bet}c)`,
+            amount: `-${bet.toLocaleString()} Coins`,
+            kind: 'debit',
+          });
+          setLudoPos(res.ludoPos ?? [0, 0, 0, 0]);
+          setLastRoll(null);
+          setResult(null);
+          setLudoActive(true);
+        } catch (err) {
+          setDialog({
+            title: 'Ludo Error',
+            message: err instanceof Error ? err.message : 'Unable to join Ludo pot.',
+            tone: 'danger',
+            confirmLabel: 'OK',
+          });
+        } finally {
+          setSpinning(false);
+        }
+        return;
+      }
+
+      setSpinning(true);
+      try {
+        const res = await playRoomGame({
+          game: 'Ludo',
+          bet,
+          action: 'roll',
+          matchId: ludoMatchIdRef.current,
+          idempotencyKey: `ludo-roll-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        });
+        const myRoll = res.rolledFace ?? 1;
+        setLastRoll(myRoll);
+        if (res.ludoPos) setLudoPos(res.ludoPos);
+        updateProfile({ coins: res.coins });
+
+        const winnerIdx = res.ludoWinnerIdx ?? -1;
+        if (winnerIdx !== -1) {
+          setLudoActive(false);
+          if (res.won) {
+            addTransaction({
+              title: 'In-Room Ludo Winner!',
+              amount: `+${res.payout.toLocaleString()} Coins`,
+              kind: 'credit',
+            });
+            setResult({
+              won: true,
+              text: `You reached Center Crown first (rolled ${myRoll})! Won +${res.payout.toLocaleString()} Coins!`,
+            });
+          } else {
+            setResult({
+              won: false,
+              text: `${LUDO_PLAYERS[winnerIdx]?.name || 'Opponent'} reached Center Crown first. Try again!`,
+            });
+          }
+        }
+      } catch (err) {
+        setDialog({
+          title: 'Ludo Error',
+          message: err instanceof Error ? err.message : 'Unable to roll Ludo dice.',
+          tone: 'danger',
+          confirmLabel: 'OK',
+        });
+      } finally {
+        setSpinning(false);
+      }
+      return;
+    }
+
+    // Offline / demo fallback
     if (!ludoActive) {
       if (!user || user.coins < bet) {
         setDialog({

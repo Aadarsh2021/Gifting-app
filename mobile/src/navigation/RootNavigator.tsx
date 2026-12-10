@@ -11,6 +11,7 @@ import {
   ScrollView,
   Image,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   StyleSheet,
   useWindowDimensions,
@@ -60,6 +61,18 @@ export type RootStackParamList = {
 
 const linking: LinkingOptions<RootStackParamList> = {
   prefixes: ['indigo://', 'https://indigo.live'],
+  async getInitialURL() {
+    const url = await Linking.getInitialURL();
+    if (url && url.startsWith('indigo://payment/callback')) return null;
+    return url;
+  },
+  subscribe(listener) {
+    const sub = Linking.addEventListener('url', ({ url }) => {
+      if (url.startsWith('indigo://payment/callback')) return;
+      listener(url);
+    });
+    return () => sub.remove();
+  },
   config: {
     screens: {
       Auth: 'auth',
@@ -97,7 +110,7 @@ function GoLiveLauncher() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
-  const { user, addRoom } = useAppStore();
+  const { user, createRoom } = useAppStore();
   const isCompact = width < 360;
   const isShort = height < 660;
 
@@ -123,7 +136,7 @@ function GoLiveLauncher() {
   }: GoLivePayload) => {
     const hostName = user?.name || 'You';
     const hostAvatar = user?.avatar || 'https://i.pravatar.cc/120?u=indigo-you';
-    addRoom({
+    void createRoom({
       id: roomId,
       title: roomTitle,
       lang: roomLang,
@@ -131,6 +144,8 @@ function GoLiveLauncher() {
       listeners: 1,
       category: roomCat,
       videoLayout: roomVideoLayout,
+      maxSeats: seats,
+      seatCount: seats,
       isFamilyOnly: familyOnly,
       coverImage: coverImage || COVER_OPTIONS[0].uri,
       hostAvatar,

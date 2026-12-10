@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Modal,
   View,
@@ -7,12 +7,17 @@ import {
   ScrollView,
   StyleSheet,
   useWindowDimensions,
+  ActivityIndicator,
+  Linking,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Check, Coins, X } from 'lucide-react-native';
 import { LinearGradient } from './LinearGradient';
 import { COLORS, RADIUS } from '../theme/tokens';
 import { useAppStore } from '../store/useAppStore';
+import { createRazorpayOrder, verifyRazorpayPayment } from '../services/api';
+import { isUuid } from '../services/supabase';
+import { AppDialogCard, AppDialogConfig } from './AppDialog';
 
 export const RECHARGE_PACKS = [
   { id: 'p1', inr: 49, coins: 500, bonus: '' },
@@ -20,6 +25,21 @@ export const RECHARGE_PACKS = [
   { id: 'p3', inr: 499, coins: 5800, bonus: '+15%' },
   { id: 'p4', inr: 999, coins: 12000, bonus: '+20%' },
 ];
+
+function parseQueryParams(url: string): Record<string, string> {
+  const qIndex = url.indexOf('?');
+  if (qIndex === -1) return {};
+  const query = url.slice(qIndex + 1).split('#')[0] || '';
+  const out: Record<string, string> = {};
+  for (const part of query.split('&')) {
+    if (!part) continue;
+    const eq = part.indexOf('=');
+    const key = decodeURIComponent(eq === -1 ? part : part.slice(0, eq));
+    const val = decodeURIComponent(eq === -1 ? '' : part.slice(eq + 1));
+    out[key] = val;
+  }
+  return out;
+}
 
 interface Props {
   visible: boolean;
@@ -29,12 +49,89 @@ interface Props {
 export default function CoinRechargeModal({ visible, onClose }: Props) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
-  const { user, updateBalances, addTransaction } = useAppStore();
+  const { user, updateProfile, updateBalances, addTransaction } = useAppStore();
   const [credited, setCredited] = useState<{ inr: number; coins: number } | null>(null);
+  const [busyPackId, setBusyPackId] = useState<string | null>(null);
+  const [verifying, setVerifying] = useState(false);
+  const [dialog, setDialog] = useState<AppDialogConfig | null>(null);
+  const pendingPackRef = useRef<{ inr: number; coins: number } | null>(null);
 
   useEffect(() => {
-    if (!visible) setCredited(null);
+    if (!visible) {
+      setCredited(null);
+      setBusyPackId(null);
+      setVerifying(false);
+    }
   }, [visible]);
+
+  useEffect(() => {
+    if (!visible) return;
+    const sub = Linking.addEventListener('url', ({ url }) => {
+      if (!url.startsWith('indigo://payment/callback')) return;
+      const params = parseQueryParams(url);
+      if (params.cancelled === '1') {
+        setBusyPackId(null);
+        setVerifying(false);
+        setDialog({
+          title: 'Payment cancelled',
+          message: 'Checkout was closed before payment completed.',
+          tone: 'info',
+          confirmLabel: 'OK',
+        });
+        return;
+      }
+
+      const orderId = params.razorpay_order_id;
+      const paymentId = params.razorpay_payment_id;
+      const signature = params.razorpay_signature;
+      if (!orderId || !paymentId || !signature) return;
+
+      setVerifying(true);
+      void verifyRazorpayPayment({
+        razorpay_order_id: orderId,
+        razorpay_payment_id: paymentId,
+        razorpay_signature: signature,
+      })
+        .then((res) => {
+          const fallbackInr = pendingPackRef.current?.inr ?? 0;
+          const fallbackCoins = pendingPackRef.current?.coins ?? 0;
+          const coinsCredited = res.coinsCredited || fallbackCoins;
+          const inrAmount = res.inrAmount || fallbackInr;
+
+          if (typeof res.coins === 'number') {
+            updateProfile({ coins: res.coins });
+          } else {
+            updateBalances(coinsCredited, 0);
+          }
+
+          addTransaction({
+            title: `UPI Top-Up (₹${inrAmount})`,
+            amount: `+${coinsCredited.toLocaleString()} Coins`,
+            kind: 'credit',
+          });
+          setCredited({ inr: inrAmount, coins: coinsCredited });
+        })
+        .catch((err) => {
+          setDialog({
+            title: 'Verification failed',
+            message:
+              err instanceof Error
+                ? err.message
+                : 'Could not verify payment signature. Contact support if debited.',
+            tone: 'danger',
+            confirmLabel: 'OK',
+          });
+        })
+        .finally(() => {
+          setBusyPackId(null);
+          setVerifying(false);
+        });
+    });
+
+    return () => {
+      sub.remove();
+    };
+  }, [visible, updateProfile, updateBalances, addTransaction]);
 
   const isCompact = width < 360;
   const isTablet = width >= 600;
@@ -43,14 +140,39 @@ export default function CoinRechargeModal({ visible, onClose }: Props) {
   const gridContentWidth = Math.min(width, sheetMaxWidth) - horizontalPad * 2;
   const packWidth = Math.floor((gridContentWidth - 10) / 2);
 
-  const handleBuy = (inr: number, coins: number) => {
-    updateBalances(coins, 0);
+  const handleBuy = async (pack: (typeof RECHARGE_PACKS)[number]) => {
+    if (busyPackId || verifying) return;
+
+    if (user && isUuid(user.id)) {
+      setBusyPackId(pack.id);
+      pendingPackRef.current = { inr: pack.inr, coins: pack.coins };
+      try {
+        const order = await createRazorpayOrder(pack.id);
+        await Linking.openURL(order.checkoutUrl);
+      } catch (err) {
+        setDialog({
+          title: 'Checkout unavailable',
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Unable to start Razorpay checkout right now.',
+          tone: 'danger',
+          confirmLabel: 'OK',
+        });
+      } finally {
+        setBusyPackId(null);
+      }
+      return;
+    }
+
+    // Demo fallback when not signed in with Supabase
+    updateBalances(pack.coins, 0);
     addTransaction({
-      title: `UPI Top-Up (₹${inr})`,
-      amount: `+${coins.toLocaleString()} Coins`,
+      title: `UPI Top-Up (₹${pack.inr})`,
+      amount: `+${pack.coins.toLocaleString()} Coins`,
       kind: 'credit',
     });
-    setCredited({ inr, coins });
+    setCredited({ inr: pack.inr, coins: pack.coins });
   };
 
   return (
@@ -124,32 +246,44 @@ export default function CoinRechargeModal({ visible, onClose }: Props) {
                 </View>
 
                 <View style={styles.packGrid}>
-                  {RECHARGE_PACKS.map((p) => (
-                    <TouchableOpacity
-                      key={p.id}
-                      activeOpacity={0.85}
-                      style={[styles.packCard, { width: packWidth }]}
-                      onPress={() => handleBuy(p.inr, p.coins)}
-                    >
-                      {p.bonus ? (
-                        <View style={styles.bonusPill}>
-                          <Text style={styles.bonusText}>{p.bonus}</Text>
+                  {RECHARGE_PACKS.map((p) => {
+                    const isBusy = busyPackId === p.id;
+                    return (
+                      <TouchableOpacity
+                        key={p.id}
+                        activeOpacity={0.85}
+                        disabled={Boolean(busyPackId) || verifying}
+                        style={[styles.packCard, { width: packWidth }]}
+                        onPress={() => void handleBuy(p)}
+                      >
+                        {p.bonus ? (
+                          <View style={styles.bonusPill}>
+                            <Text style={styles.bonusText}>{p.bonus}</Text>
+                          </View>
+                        ) : null}
+                        <Coins size={20} color="#F5D08A" />
+                        <Text style={styles.packCoins}>{p.coins.toLocaleString()}</Text>
+                        <View style={styles.pricePill}>
+                          {isBusy ? (
+                            <ActivityIndicator size="small" color="#05060A" />
+                          ) : (
+                            <Text style={styles.packPrice}>₹{p.inr}</Text>
+                          )}
                         </View>
-                      ) : null}
-                      <Coins size={20} color="#F5D08A" />
-                      <Text style={styles.packCoins}>{p.coins.toLocaleString()}</Text>
-                      <View style={styles.pricePill}>
-                        <Text style={styles.packPrice}>₹{p.inr}</Text>
-                      </View>
-                    </TouchableOpacity>
-                  ))}
+                      </TouchableOpacity>
+                    );
+                  })}
                 </View>
 
-                <Text style={styles.note}>Instant UPI checkout</Text>
+                <Text style={styles.note}>
+                  {verifying ? 'Verifying payment signature...' : 'Razorpay UPI / Card checkout'}
+                </Text>
               </View>
             </ScrollView>
           )}
         </View>
+
+        {dialog ? <AppDialogCard {...dialog} onClose={() => setDialog(null)} /> : null}
       </View>
     </Modal>
   );

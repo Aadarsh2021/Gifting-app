@@ -28,11 +28,17 @@ import {
   PhoneOff,
   Plus,
   Bell,
+  Flag,
 } from 'lucide-react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { LinearGradient } from '../components/LinearGradient';
 import { COLORS, RADIUS, SPACING } from '../theme/tokens';
 import { useAppStore } from '../store/useAppStore';
 import UserProfileModal, { PublicProfileData } from '../components/UserProfileModal';
+import ReportModal, { ReportTarget } from '../components/ReportModal';
+import AppDialog, { AppDialogConfig } from '../components/AppDialog';
+import { isUuid, supabase } from '../services/supabase';
+import { notifyDmApi } from '../services/api';
 
 interface DmMessage {
   id: string;
@@ -43,6 +49,7 @@ interface DmMessage {
 
 interface ChatThread {
   id: string;
+  partnerId?: string;
   name: string;
   badge: string;
   avatar: string;
@@ -115,24 +122,35 @@ function ThreadAvatar({ uri, name }: { uri: string; name: string }) {
 }
 
 const QUICK_REPLIES = ['Join my room', 'Ready for PK?', 'On my way'];
-const NEW_CONTACTS = [
+const NEW_CONTACTS: { partnerId?: string; name: string; badge: string; avatar: string }[] = [
   { name: 'Riya', badge: 'Shayari Host', avatar: 'https://i.pravatar.cc/120?u=indigo-riya2' },
   { name: 'Aarav', badge: 'VIP 6', avatar: 'https://i.pravatar.cc/120?u=indigo-aarav' },
   { name: 'Meera', badge: 'Singer', avatar: 'https://i.pravatar.cc/120?u=indigo-meera' },
 ];
 
+function formatDmTime(iso?: string | null): string {
+  if (!iso) return 'Now';
+  const d = new Date(iso);
+  return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
 export default function ChatScreen() {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
-  const { user } = useAppStore();
+  const { user, blockedUsers, blockedUserIds } = useAppStore();
 
   const [inboxTab, setInboxTab] = useState<'Chats' | 'System'>('Chats');
   const [threads, setThreads] = useState<ChatThread[]>(INITIAL_THREADS);
+  const [remoteContacts, setRemoteContacts] = useState<
+    { partnerId?: string; name: string; badge: string; avatar: string }[]
+  >([]);
   const [query, setQuery] = useState('');
   const [activeId, setActiveId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [viewedProfile, setViewedProfile] = useState<PublicProfileData | null>(null);
+  const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
+  const [dialog, setDialog] = useState<AppDialogConfig | null>(null);
 
   // 1v1 Voice & Video Call State
   const [callTarget, setCallTarget] = useState<ChatThread | null>(null);
@@ -181,15 +199,98 @@ export default function ChatScreen() {
     return () => clearInterval(tick);
   }, [callTarget, callState]);
 
+  const loadDmsFromSupabase = React.useCallback(async () => {
+    if (!supabase || !user || !isUuid(user.id)) return;
+    try {
+      const [dmRes, usersRes] = await Promise.all([
+        supabase
+          .from('dm_messages')
+          .select('*')
+          .or(`sender_id.eq.${user.id},receiver_id.eq.${user.id}`)
+          .order('created_at', { ascending: true })
+          .limit(120),
+        supabase
+          .from('users')
+          .select('id, name, avatar_url, language')
+          .neq('id', user.id)
+          .limit(20),
+      ]);
+
+      const directory = new Map<string, { name: string; avatar: string; badge: string }>();
+      const contactsList: { partnerId?: string; name: string; badge: string; avatar: string }[] = [];
+      for (const u of usersRes.data ?? []) {
+        const uid = String(u.id);
+        const name = String(u.name || 'Indigo User');
+        const avatar = String(u.avatar_url || `https://i.pravatar.cc/120?u=${uid}`);
+        const badge = String(u.language || 'Hindi');
+        directory.set(uid, { name, avatar, badge });
+        contactsList.push({ partnerId: uid, name, badge, avatar });
+      }
+      if (contactsList.length > 0) {
+        setRemoteContacts(contactsList);
+      }
+
+      const grouped = new Map<string, ChatThread>();
+      for (const m of dmRes.data ?? []) {
+        const senderId = String(m.sender_id);
+        const receiverId = String(m.receiver_id);
+        const partnerId = senderId === user.id ? receiverId : senderId;
+        const info = directory.get(partnerId) ?? {
+          name: 'Indigo Host',
+          avatar: `https://i.pravatar.cc/120?u=${partnerId}`,
+          badge: 'Host',
+        };
+        const msgTime = formatDmTime(m.created_at ? String(m.created_at) : null);
+        const existing = grouped.get(partnerId) ?? {
+          id: `dm-${partnerId}`,
+          partnerId,
+          name: info.name,
+          badge: info.badge,
+          avatar: info.avatar,
+          online: true,
+          unread: 0,
+          time: msgTime,
+          messages: [],
+        };
+        existing.time = msgTime;
+        existing.messages.push({
+          id: String(m.id),
+          fromMe: senderId === user.id,
+          text: String(m.text || ''),
+          time: msgTime,
+        });
+        grouped.set(partnerId, existing);
+      }
+
+      if (grouped.size > 0) {
+        const remoteThreads = Array.from(grouped.values()).reverse();
+        setThreads([...remoteThreads, ...INITIAL_THREADS]);
+      }
+    } catch {
+      // Graceful offline fallback
+    }
+  }, [user]);
+
+  useFocusEffect(
+    React.useCallback(() => {
+      void loadDmsFromSupabase();
+    }, [loadDmsFromSupabase]),
+  );
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return threads;
-    return threads.filter(
+    const unblocked = threads.filter(
+      (t) =>
+        !blockedUsers.includes(t.name) &&
+        !(t.partnerId && blockedUserIds.includes(t.partnerId)),
+    );
+    if (!q) return unblocked;
+    return unblocked.filter(
       (t) =>
         t.name.toLowerCase().includes(q) ||
         t.badge.toLowerCase().includes(q),
     );
-  }, [threads, query]);
+  }, [threads, query, blockedUsers, blockedUserIds]);
 
   const activeThread = useMemo(
     () => threads.find((t) => t.id === activeId) ?? null,
@@ -208,25 +309,28 @@ export default function ChatScreen() {
     setThreads((prev) => prev.map((t) => (t.id === id ? { ...t, unread: 0 } : t)));
   };
 
-  const startThreadWith = (contact: { name: string; badge: string; avatar: string }) => {
-    const existing = threads.find((t) => t.name === contact.name);
+  const startThreadWith = (contact: { partnerId?: string; name: string; badge: string; avatar: string }) => {
+    const existing = threads.find(
+      (t) => (contact.partnerId && t.partnerId === contact.partnerId) || t.name === contact.name,
+    );
     if (existing) {
       setNewChatOpen(false);
       openThread(existing.id);
       return;
     }
-    const id = `t-${Date.now()}`;
+    const id = contact.partnerId ? `dm-${contact.partnerId}` : `t-${Date.now()}`;
     const created: ChatThread = {
       id,
+      partnerId: contact.partnerId,
       name: contact.name,
       badge: contact.badge,
       avatar: contact.avatar,
       online: true,
       unread: 0,
       time: 'Now',
-      messages: [
-        { id: `m-${Date.now()}`, fromMe: false, text: 'Hey! Up for a voice room?', time: 'Now' },
-      ],
+      messages: contact.partnerId
+        ? []
+        : [{ id: `m-${Date.now()}`, fromMe: false, text: 'Hey! Up for a voice room?', time: 'Now' }],
     };
     setThreads((prev) => [created, ...prev]);
     setNewChatOpen(false);
@@ -237,6 +341,7 @@ export default function ChatScreen() {
     const text = (overrideText ?? draft).trim();
     if (!text || !activeThread) return;
     const threadId = activeThread.id;
+    const partnerId = activeThread.partnerId;
     const msg: DmMessage = {
       id: `dm-${Date.now()}`,
       fromMe: true,
@@ -251,6 +356,20 @@ export default function ChatScreen() {
       ),
     );
     if (!overrideText) setDraft('');
+
+    if (supabase && user && isUuid(user.id) && partnerId && isUuid(partnerId)) {
+      void supabase
+        .from('dm_messages')
+        .insert({
+          sender_id: user.id,
+          receiver_id: partnerId,
+          text,
+        })
+        .then(() => {
+          void notifyDmApi({ receiverId: partnerId, text });
+        });
+      return;
+    }
 
     if (replyTimerRef.current) clearTimeout(replyTimerRef.current);
     replyTimerRef.current = setTimeout(() => {
@@ -465,6 +584,22 @@ export default function ChatScreen() {
                   <View style={styles.dmActions}>
                     <TouchableOpacity
                       style={styles.callIconBtn}
+                      onPress={() => {
+                        const target = activeThread;
+                        setActiveId(null);
+                        setReportTarget({
+                          targetName: target.name,
+                          targetUserId: target.partnerId,
+                          label: target.name,
+                        });
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Report or block ${activeThread.name}`}
+                    >
+                      <Flag size={14} color="#F87171" />
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.callIconBtn}
                       onPress={() => startCall(activeThread, 'voice')}
                       accessibilityRole="button"
                       accessibilityLabel={`Voice call ${activeThread.name}`}
@@ -585,21 +720,27 @@ export default function ChatScreen() {
               </TouchableOpacity>
             </View>
             <ScrollView showsVerticalScrollIndicator={false} style={{ flexGrow: 0 }}>
-              {NEW_CONTACTS.map((c) => (
-                <TouchableOpacity key={c.name} style={styles.newContactRow} onPress={() => startThreadWith(c)}>
-                  <View style={styles.avatarSmall}>
-                    <ThreadAvatar uri={c.avatar} name={c.name} />
-                  </View>
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={styles.chatName} numberOfLines={1}>
-                      {c.name}
-                    </Text>
-                    <Text style={styles.chatPreview} numberOfLines={1}>
-                      {c.badge}
-                    </Text>
-                  </View>
-                </TouchableOpacity>
-              ))}
+              {[...remoteContacts, ...NEW_CONTACTS]
+                .filter((c) => !blockedUsers.includes(c.name))
+                .map((c) => (
+                  <TouchableOpacity
+                    key={`${c.partnerId ?? c.name}`}
+                    style={styles.newContactRow}
+                    onPress={() => startThreadWith(c)}
+                  >
+                    <View style={styles.avatarSmall}>
+                      <ThreadAvatar uri={c.avatar} name={c.name} />
+                    </View>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={styles.chatName} numberOfLines={1}>
+                        {c.name}
+                      </Text>
+                      <Text style={styles.chatPreview} numberOfLines={1}>
+                        {c.badge}
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
+                ))}
             </ScrollView>
           </View>
         </View>
@@ -820,6 +961,24 @@ export default function ChatScreen() {
         profile={viewedProfile}
         onClose={() => setViewedProfile(null)}
       />
+
+      <ReportModal
+        visible={!!reportTarget}
+        target={reportTarget}
+        onClose={() => setReportTarget(null)}
+        onSubmitted={(blockedToo) =>
+          setDialog({
+            title: blockedToo ? 'Reported & Blocked' : 'Report Submitted',
+            message: blockedToo
+              ? 'Messages from this user are now hidden.'
+              : 'Our moderation team will review this within 24 hours.',
+            tone: 'success',
+            confirmLabel: 'Done',
+          })
+        }
+      />
+
+      <AppDialog dialog={dialog} onClose={() => setDialog(null)} />
     </View>
   );
 }

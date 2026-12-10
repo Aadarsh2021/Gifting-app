@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { SAMPLE_ROOMS } from '../data/catalog';
-import { Room } from '../types';
+import { AppLanguage, Room } from '../types';
+import { isUuid, supabase } from '../services/supabase';
+import { notifyRoomLiveApi } from '../services/api';
 
 export type AvatarFrameId = 'gold' | 'neon' | 'royal' | 'emerald';
 export type EntryRideId =
@@ -55,6 +57,8 @@ interface AppState {
   activeLanguage: string;
   rooms: Room[];
   followingIds: string[];
+  blockedUsers: string[];
+  blockedUserIds: string[];
   transactions: WalletTransaction[];
   cpPartner: CpPartner | null;
   familyName: string;
@@ -73,9 +77,22 @@ interface AppState {
   setActiveLanguage: (lang: string) => void;
   setUser: (user: UserProfile | null) => void;
   updateProfile: (patch: Partial<UserProfile>) => void;
+  syncProfileToSupabase: (patch: Partial<UserProfile>) => Promise<void>;
   updateBalances: (coinsDelta: number, pointsDelta?: number) => void;
   addRoom: (room: Room) => void;
-  toggleFollow: (targetId: string) => void;
+  fetchRooms: () => Promise<void>;
+  createRoom: (room: Room & { seatCount?: number }) => Promise<void>;
+  hydrateFromSupabase: () => Promise<void>;
+  toggleFollow: (targetId: string, targetUserId?: string) => void;
+  blockUser: (targetName: string, targetUserId?: string) => Promise<void>;
+  unblockUser: (targetName: string) => Promise<void>;
+  reportContent: (params: {
+    targetName?: string;
+    targetUserId?: string;
+    roomId?: string;
+    reason: string;
+    details?: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
   addTransaction: (tx: Omit<WalletTransaction, 'id' | 'time'>) => void;
   sendCpProposal: (partner: { name: string; avatar: string }, ringName: string, cost: number) => boolean;
   breakCpBond: () => void;
@@ -89,6 +106,61 @@ interface AppState {
   equipFrame: (frame: AvatarFrameId, unlockCost?: number) => boolean;
   equipRide: (ride: EntryRideId, unlockCost?: number) => boolean;
   addProfilePhoto: (uri: string) => void;
+}
+
+function formatRelTime(iso?: string | null): string {
+  if (!iso) return 'Recent';
+  const diffMin = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60000));
+  if (diffMin < 1) return 'Just now';
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  return `${Math.floor(diffHr / 24)}d ago`;
+}
+
+const VALID_LANGUAGES: readonly AppLanguage[] = [
+  'Hindi',
+  'Telugu',
+  'Tamil',
+  'Punjabi',
+  'Marathi',
+  'Bengali',
+  'Gujarati',
+  'Kannada',
+];
+
+function mapSupabaseRoom(row: Record<string, unknown>): Room {
+  const categoryRaw = String(row.category || 'Party');
+  const category: Room['category'] =
+    categoryRaw === 'Video' || categoryRaw === 'PK' || categoryRaw === 'Game'
+      ? categoryRaw
+      : 'Party';
+  const layoutRaw = row.video_layout ? String(row.video_layout) : undefined;
+  const videoLayout =
+    layoutRaw === 'solo' || layoutRaw === 'grid' || layoutRaw === 'panel'
+      ? layoutRaw
+      : undefined;
+  const hostAvatar = row.host_avatar ? String(row.host_avatar) : undefined;
+  const langRaw = String(row.language || 'Hindi');
+  const lang: AppLanguage = VALID_LANGUAGES.includes(langRaw as AppLanguage)
+    ? (langRaw as AppLanguage)
+    : 'Hindi';
+
+  return {
+    id: String(row.id),
+    hostId: row.host_id ? String(row.host_id) : undefined,
+    title: String(row.title || 'Indigo Live Room'),
+    lang,
+    host: String(row.host_name || 'Host'),
+    listeners: Number(row.listeners_count ?? 1),
+    category,
+    videoLayout,
+    maxSeats: Number(row.max_seats ?? 12),
+    isFamilyOnly: Boolean(row.is_family_only),
+    coverImage: row.cover_url ? String(row.cover_url) : undefined,
+    hostAvatar,
+    speakerAvatars: hostAvatar ? [hostAvatar] : undefined,
+  };
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -110,6 +182,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   activeLanguage: 'All',
   rooms: SAMPLE_ROOMS,
   followingIds: ['Ananya', 'Kabir'],
+  blockedUsers: [],
+  blockedUserIds: [],
   transactions: [
     { id: 'tx-1', title: 'Host Payout (IMPS 18s)', amount: '₹1,200', kind: 'payout', time: 'Yesterday' },
     { id: 'tx-2', title: 'Welcome Bonus Coins', amount: '+5,000 Coins', kind: 'credit', time: 'Today' },
@@ -148,6 +222,19 @@ export const useAppStore = create<AppState>((set, get) => ({
   setUser: (user) => set({ user }),
   updateProfile: (patch) =>
     set((state) => (state.user ? { user: { ...state.user, ...patch } } : state)),
+  syncProfileToSupabase: async (patch) => {
+    set((state) => (state.user ? { user: { ...state.user, ...patch } } : state));
+    const currentUser = get().user;
+    if (!supabase || !currentUser || !isUuid(currentUser.id)) return;
+    const dbPatch: Record<string, unknown> = {};
+    if (patch.name !== undefined) dbPatch.name = patch.name;
+    if (patch.language !== undefined) dbPatch.language = patch.language;
+    if (patch.city !== undefined) dbPatch.city = patch.city;
+    if (patch.avatar !== undefined) dbPatch.avatar_url = patch.avatar;
+    if (patch.gender !== undefined) dbPatch.gender = patch.gender;
+    if (Object.keys(dbPatch).length === 0) return;
+    await supabase.from('users').update(dbPatch).eq('id', currentUser.id);
+  },
   updateBalances: (coinsDelta, pointsDelta = 0) =>
     set((state) =>
       state.user
@@ -164,12 +251,287 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((state) => ({
       rooms: [room, ...state.rooms.filter((r) => r.id !== room.id)],
     })),
-  toggleFollow: (targetId) =>
+  fetchRooms: async () => {
+    if (!supabase) return;
+    try {
+      const { data, error } = await supabase
+        .from('rooms')
+        .select('*')
+        .eq('is_live', true)
+        .order('listeners_count', { ascending: false })
+        .limit(40);
+      if (error || !data || data.length === 0) return;
+      const remoteRooms = data.map((row) => mapSupabaseRoom(row as Record<string, unknown>));
+      const remoteIds = new Set(remoteRooms.map((r) => r.id));
+      const merged = [
+        ...remoteRooms,
+        ...SAMPLE_ROOMS.filter((sample) => !remoteIds.has(sample.id)),
+      ];
+      set({ rooms: merged });
+    } catch {
+      // Graceful offline fallback keeps current rooms
+    }
+  },
+  createRoom: async (room) => {
+    const currentUser = get().user;
+    const hostName = room.host || currentUser?.name || 'Host';
+    const hostAvatar = room.hostAvatar || currentUser?.avatar;
+    const normalized: Room = {
+      ...room,
+      host: hostName,
+      hostId: currentUser && isUuid(currentUser.id) ? currentUser.id : room.hostId,
+      hostAvatar,
+    };
+    get().addRoom(normalized);
+
+    if (supabase && currentUser && isUuid(currentUser.id)) {
+      try {
+        await supabase.from('rooms').upsert({
+          id: normalized.id,
+          host_id: currentUser.id,
+          host_name: hostName,
+          host_avatar: hostAvatar ?? null,
+          title: normalized.title,
+          category: normalized.category,
+          language: normalized.lang,
+          mode: normalized.category === 'Video' ? 'video' : 'voice',
+          video_layout: normalized.videoLayout ?? null,
+          max_seats: room.seatCount ?? normalized.maxSeats ?? 12,
+          is_live: true,
+          is_family_only: Boolean(normalized.isFamilyOnly),
+          listeners_count: Math.max(1, normalized.listeners || 1),
+          cover_url: normalized.coverImage ?? null,
+        });
+        void notifyRoomLiveApi({
+          roomId: normalized.id,
+          title: normalized.title,
+          hostName,
+        });
+      } catch {
+        // Offline graceful fallback
+      }
+    }
+  },
+  hydrateFromSupabase: async () => {
+    if (!supabase) return;
+    try {
+      const { data: sessionRes } = await supabase.auth.getSession();
+      const authUser = sessionRes.session?.user;
+      if (!authUser || !isUuid(authUser.id)) {
+        await get().fetchRooms();
+        return;
+      }
+
+      const [userRes, followsRes, blocksRes, ordersRes, payoutsRes, giftsRes] = await Promise.all([
+        supabase.from('users').select('*').eq('id', authUser.id).maybeSingle(),
+        supabase.from('follows').select('target_name, target_user_id').eq('follower_id', authUser.id),
+        supabase.from('blocked_users').select('blocked_name, blocked_id').eq('blocker_id', authUser.id),
+        supabase
+          .from('coin_orders')
+          .select('id, coins, inr_amount, status, created_at')
+          .eq('user_id', authUser.id)
+          .eq('status', 'paid')
+          .order('created_at', { ascending: false })
+          .limit(10),
+        supabase
+          .from('payout_requests')
+          .select('id, upi_id, inr_amount, status, created_at')
+          .eq('user_id', authUser.id)
+          .order('created_at', { ascending: false })
+          .limit(10),
+        supabase
+          .from('gift_transactions')
+          .select('id, sender_id, receiver_id, coins_spent, points_credited, created_at')
+          .or(`sender_id.eq.${authUser.id},receiver_id.eq.${authUser.id}`)
+          .order('created_at', { ascending: false })
+          .limit(10),
+      ]);
+
+      const row = userRes.data as Record<string, unknown> | null;
+      if (row) {
+        const vipExp = row.vip_expires_at ? new Date(String(row.vip_expires_at)).getTime() : 0;
+        const vipDaysLeft =
+          vipExp > Date.now() ? Math.max(1, Math.ceil((vipExp - Date.now()) / 86_400_000)) : 0;
+        const wealthXp = Number(row.wealth_xp ?? 0);
+        const charmXp = Number(row.charm_xp ?? 0);
+        set({
+          user: {
+            id: String(row.id),
+            uid: Number(row.uid ?? 100000),
+            name: String(row.name || 'Indigo User'),
+            language: String(row.language || 'Hindi'),
+            city: row.city ? String(row.city) : 'Mumbai, IN',
+            avatar: row.avatar_url ? String(row.avatar_url) : undefined,
+            gender:
+              row.gender === 'Female' || row.gender === 'Other' || row.gender === 'Male'
+                ? row.gender
+                : undefined,
+            coins: Number(row.coins ?? 0),
+            points: Number(row.points ?? 0),
+            wealthLevel: Math.max(1, Math.floor(wealthXp / 1000) + 1),
+            charmLevel: Math.max(1, Math.floor(charmXp / 1000) + 1),
+            vipDaysLeft,
+            vipTier: vipDaysLeft > 0 ? 4 : undefined,
+            isVanityId: Boolean(row.is_vanity_id),
+            kycStatus: String(row.kyc_status || 'pending'),
+          },
+        });
+      }
+
+      if (followsRes.data) {
+        set({
+          followingIds: followsRes.data.map((f) => String(f.target_name)),
+        });
+      }
+
+      if (blocksRes.data) {
+        set({
+          blockedUsers: blocksRes.data.map((b) => String(b.blocked_name)),
+          blockedUserIds: blocksRes.data
+            .map((b) => (b.blocked_id ? String(b.blocked_id) : ''))
+            .filter(Boolean),
+        });
+      }
+
+      const remoteTx: { sortAt: number; tx: WalletTransaction }[] = [];
+      for (const o of ordersRes.data ?? []) {
+        remoteTx.push({
+          sortAt: new Date(String(o.created_at)).getTime(),
+          tx: {
+            id: `ord-${o.id}`,
+            title: `UPI Top-Up (₹${Number(o.inr_amount)})`,
+            amount: `+${Number(o.coins).toLocaleString()} Coins`,
+            kind: 'credit',
+            time: formatRelTime(String(o.created_at)),
+          },
+        });
+      }
+      for (const p of payoutsRes.data ?? []) {
+        remoteTx.push({
+          sortAt: new Date(String(p.created_at)).getTime(),
+          tx: {
+            id: `pay-${p.id}`,
+            title: `Host Payout (${p.upi_id})`,
+            amount: `₹${Number(p.inr_amount).toFixed(2)}`,
+            kind: 'payout',
+            time: formatRelTime(String(p.created_at)),
+          },
+        });
+      }
+      for (const g of giftsRes.data ?? []) {
+        const isSender = g.sender_id === authUser.id;
+        remoteTx.push({
+          sortAt: new Date(String(g.created_at)).getTime(),
+          tx: {
+            id: `gift-${g.id}`,
+            title: isSender ? 'Room Gift Sent' : 'Gift Earnings',
+            amount: isSender
+              ? `-${Number(g.coins_spent).toLocaleString()} Coins`
+              : `+${Number(g.points_credited).toLocaleString()} Pts`,
+            kind: isSender ? 'debit' : 'credit',
+            time: formatRelTime(String(g.created_at)),
+          },
+        });
+      }
+      if (remoteTx.length > 0) {
+        remoteTx.sort((a, b) => b.sortAt - a.sortAt);
+        set({ transactions: remoteTx.slice(0, 30).map((item) => item.tx) });
+      }
+
+      await get().fetchRooms();
+    } catch {
+      // Graceful offline fallback
+    }
+  },
+  toggleFollow: (targetId, targetUserId) => {
+    const currentlyFollowing = get().followingIds.includes(targetId);
     set((state) => ({
-      followingIds: state.followingIds.includes(targetId)
+      followingIds: currentlyFollowing
         ? state.followingIds.filter((id) => id !== targetId)
         : [...state.followingIds, targetId],
-    })),
+    }));
+
+    const currentUser = get().user;
+    if (!supabase || !currentUser || !isUuid(currentUser.id)) return;
+    if (currentlyFollowing) {
+      void supabase
+        .from('follows')
+        .delete()
+        .eq('follower_id', currentUser.id)
+        .eq('target_name', targetId);
+    } else {
+      void supabase.from('follows').upsert({
+        follower_id: currentUser.id,
+        target_user_id: isUuid(targetUserId) ? targetUserId : null,
+        target_name: targetId,
+      });
+    }
+  },
+  blockUser: async (targetName, targetUserId) => {
+    const cleanName = targetName.trim();
+    if (!cleanName) return;
+    set((state) => ({
+      blockedUsers: state.blockedUsers.includes(cleanName)
+        ? state.blockedUsers
+        : [...state.blockedUsers, cleanName],
+      blockedUserIds:
+        targetUserId && isUuid(targetUserId) && !state.blockedUserIds.includes(targetUserId)
+          ? [...state.blockedUserIds, targetUserId]
+          : state.blockedUserIds,
+      followingIds: state.followingIds.filter((f) => f !== cleanName),
+    }));
+
+    const currentUser = get().user;
+    if (!supabase || !currentUser || !isUuid(currentUser.id)) return;
+    try {
+      await Promise.all([
+        supabase.from('blocked_users').upsert({
+          blocker_id: currentUser.id,
+          blocked_id: isUuid(targetUserId) ? targetUserId : null,
+          blocked_name: cleanName,
+        }),
+        supabase
+          .from('follows')
+          .delete()
+          .eq('follower_id', currentUser.id)
+          .eq('target_name', cleanName),
+      ]);
+    } catch {
+      // Local block still active if offline
+    }
+  },
+  unblockUser: async (targetName) => {
+    set((state) => ({
+      blockedUsers: state.blockedUsers.filter((n) => n !== targetName),
+    }));
+    const currentUser = get().user;
+    if (!supabase || !currentUser || !isUuid(currentUser.id)) return;
+    await supabase
+      .from('blocked_users')
+      .delete()
+      .eq('blocker_id', currentUser.id)
+      .eq('blocked_name', targetName);
+  },
+  reportContent: async ({ targetName, targetUserId, roomId, reason, details }) => {
+    const currentUser = get().user;
+    if (!supabase || !currentUser || !isUuid(currentUser.id)) {
+      return { ok: true };
+    }
+    try {
+      const { error } = await supabase.from('reports').insert({
+        reporter_id: currentUser.id,
+        target_user_id: isUuid(targetUserId) ? targetUserId : null,
+        target_name: targetName ?? null,
+        room_id: roomId ?? null,
+        reason,
+        details: details?.trim() || null,
+      });
+      if (error) return { ok: false, error: error.message };
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Report failed' };
+    }
+  },
   addTransaction: (tx) =>
     set((state) => ({
       transactions: [

@@ -25,6 +25,7 @@
     "expo-dev-client": "~5.0.20",
     "expo-haptics": "~14.0.1",
     "expo-linear-gradient": "~14.0.2",
+    "expo-notifications": "~0.29.14",
     "expo-status-bar": "~2.0.0",
     "livekit-client": "^2.26.2",
     "lottie-react-native": "~7.1.0",

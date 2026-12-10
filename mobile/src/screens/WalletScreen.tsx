@@ -13,7 +13,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { CommonActions, useNavigation } from '@react-navigation/native';
+import { CommonActions, useFocusEffect, useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { LinearGradient } from '../components/LinearGradient';
 import {
@@ -53,6 +53,8 @@ import CoinRechargeModal from '../components/CoinRechargeModal';
 import UserProfileModal, { PublicProfileData } from '../components/UserProfileModal';
 import GiftAnimationOverlay from '../components/GiftAnimationOverlay';
 import AppDialog, { AppDialogCard, AppDialogConfig } from '../components/AppDialog';
+import { isUuid, supabase } from '../services/supabase';
+import { deleteAccountApi, requestUpiPayout, verifySelfieKycApi } from '../services/api';
 
 const MY_AVATAR = 'https://i.pravatar.cc/200?u=indigo-djsir';
 
@@ -99,6 +101,8 @@ export default function WalletScreen() {
     profilePhotos,
     updateBalances,
     updateProfile,
+    syncProfileToSupabase,
+    hydrateFromSupabase,
     setUser,
     toggleFollow,
     addTransaction,
@@ -131,11 +135,18 @@ export default function WalletScreen() {
   const [lastPayout, setLastPayout] = useState('Last payout: ₹1,200 (IMPS)');
   const [friendCode, setFriendCode] = useState('');
   const [appealNote, setAppealNote] = useState('');
+  const [payoutBusy, setPayoutBusy] = useState(false);
 
   // Edit profile form state
   const [draftName, setDraftName] = useState(user?.name || 'DJ Sir');
   const [draftCity, setDraftCity] = useState(user?.city || 'Mumbai, IN');
   const [draftLang, setDraftLang] = useState(user?.language || 'Hindi');
+
+  useFocusEffect(
+    React.useCallback(() => {
+      void hydrateFromSupabase();
+    }, [hydrateFromSupabase]),
+  );
 
   const isCompact = width < 360;
   const isTablet = width >= 600;
@@ -175,7 +186,7 @@ export default function WalletScreen() {
       });
       return;
     }
-    updateProfile({
+    void syncProfileToSupabase({
       name: cleanName,
       city: draftCity.trim() || 'India',
       language: draftLang,
@@ -188,8 +199,13 @@ export default function WalletScreen() {
     setTimeout(() => setCopiedId(false), 1800);
   };
 
-  const resetToAuth = () => {
+  const resetToAuth = async () => {
     setSettingsVisible(false);
+    try {
+      await supabase?.auth.signOut();
+    } catch {
+      // Ignore signout error when offline
+    }
     setUser(null);
     navigation.dispatch(
       CommonActions.reset({
@@ -199,12 +215,22 @@ export default function WalletScreen() {
     );
   };
 
-  const handleWithdraw = () => {
-    if (!upiId.includes('@')) {
+  const handleWithdraw = async () => {
+    if (payoutBusy) return;
+    if (!/^[a-zA-Z0-9._-]{2,}@[a-zA-Z]{2,}$/.test(upiId.trim())) {
       setDialog({
         title: 'Invalid UPI ID',
         message: 'Enter a valid UPI ID (e.g. name@okicici).',
         tone: 'danger',
+        confirmLabel: 'OK',
+      });
+      return;
+    }
+    if ((user?.kycStatus ?? 'pending') !== 'verified') {
+      setDialog({
+        title: 'Selfie KYC Required',
+        message: 'Complete Selfie KYC & Safety verification before withdrawing via UPI.',
+        tone: 'gold',
         confirmLabel: 'OK',
       });
       return;
@@ -218,20 +244,71 @@ export default function WalletScreen() {
       });
       return;
     }
+
+    const cleanUpi = upiId.trim();
+    if (user && isUuid(user.id)) {
+      setPayoutBusy(true);
+      try {
+        const res = await requestUpiPayout(cleanUpi);
+        const currentPoints = user.points ?? 0;
+        const delta = (res.points ?? 0) - currentPoints;
+        updateBalances(0, delta);
+        addTransaction({
+          title: `Host Payout (${cleanUpi})`,
+          amount: `₹${Number(res.inrAmount).toFixed(2)}`,
+          kind: 'payout',
+        });
+        setLastPayout(`Last payout: ₹${Number(res.inrAmount).toFixed(2)} (${cleanUpi})`);
+        setDialog({
+          title: 'Payout Requested',
+          message: `₹${Number(res.inrAmount).toFixed(2)} queued for IMPS transfer to ${cleanUpi}.`,
+          tone: 'success',
+          confirmLabel: 'Done',
+        });
+      } catch (err) {
+        setDialog({
+          title: 'Payout Failed',
+          message: err instanceof Error ? err.message : 'Could not submit payout request.',
+          tone: 'danger',
+          confirmLabel: 'OK',
+        });
+      } finally {
+        setPayoutBusy(false);
+      }
+      return;
+    }
+
     const pointsToDeduct = user?.points ?? 0;
     updateBalances(0, -pointsToDeduct);
     addTransaction({
-      title: `Host Payout (${upiId})`,
+      title: `Host Payout (${cleanUpi})`,
       amount: `₹${inrValue}`,
       kind: 'payout',
     });
-    setLastPayout(`Last payout: ₹${inrValue} (${upiId})`);
+    setLastPayout(`Last payout: ₹${inrValue} (${cleanUpi})`);
     setDialog({
       title: 'Payout Sent',
-      message: `₹${inrValue} transferred via IMPS to ${upiId}.`,
+      message: `₹${inrValue} transferred via IMPS to ${cleanUpi}.`,
       tone: 'success',
       confirmLabel: 'Done',
     });
+  };
+
+  const performDeleteAccount = async () => {
+    if (user && isUuid(user.id)) {
+      try {
+        await deleteAccountApi();
+      } catch (err) {
+        setDialog({
+          title: 'Deletion Failed',
+          message: err instanceof Error ? err.message : 'Could not delete account right now.',
+          tone: 'danger',
+          confirmLabel: 'OK',
+        });
+        return;
+      }
+    }
+    await resetToAuth();
   };
 
   const deleteAccount = () => {
@@ -241,7 +318,9 @@ export default function WalletScreen() {
       tone: 'danger',
       cancelLabel: 'Cancel',
       confirmLabel: 'Delete',
-      onConfirm: resetToAuth,
+      onConfirm: () => {
+        void performDeleteAccount();
+      },
     });
   };
 
@@ -1192,7 +1271,32 @@ export default function WalletScreen() {
                 {user?.kycStatus !== 'verified' ? (
                   <TouchableOpacity
                     style={styles.unfollowBtn}
-                    onPress={() => {
+                    onPress={async () => {
+                      if (user && isUuid(user.id)) {
+                        try {
+                          const res = await verifySelfieKycApi();
+                          updateProfile({ kycStatus: res.kycStatus });
+                          setSheetDialog({
+                            title: res.kycStatus === 'verified' ? 'Verified' : 'Submitted',
+                            message:
+                              res.kycStatus === 'verified'
+                                ? 'Selfie verification complete.'
+                                : 'Selfie KYC submitted for review.',
+                            tone: res.kycStatus === 'verified' ? 'success' : 'info',
+                            confirmLabel: 'Done',
+                          });
+                          return;
+                        } catch (err) {
+                          setSheetDialog({
+                            title: 'Verification Failed',
+                            message:
+                              err instanceof Error ? err.message : 'Could not verify KYC right now.',
+                            tone: 'danger',
+                            confirmLabel: 'OK',
+                          });
+                          return;
+                        }
+                      }
                       submitSelfieKyc();
                       setSheetDialog({
                         title: 'Verified',

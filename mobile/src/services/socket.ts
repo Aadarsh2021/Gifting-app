@@ -1,5 +1,6 @@
 import { io, Socket } from 'socket.io-client';
 import { ENV } from '../config/env';
+import { getSupabaseAccessToken } from './supabase';
 
 let socketInstance: Socket | null = null;
 
@@ -11,4 +12,14 @@ export function getSocket(): Socket {
     });
   }
   return socketInstance;
+}
+
+export async function connectSocketWithAuth(): Promise<Socket> {
+  const socket = getSocket();
+  const token = await getSupabaseAccessToken();
+  socket.auth = token ? { token } : {};
+  if (!socket.connected) {
+    socket.connect();
+  }
+  return socket;
 }

@@ -13,7 +13,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import {
   Heart,
@@ -28,11 +28,15 @@ import {
   Mic,
   ImageIcon,
   Radio,
+  Flag,
 } from 'lucide-react-native';
 import { COLORS, RADIUS } from '../theme/tokens';
 import { useAppStore } from '../store/useAppStore';
 import { RootStackParamList } from '../navigation/RootNavigator';
 import UserProfileModal, { PublicProfileData } from '../components/UserProfileModal';
+import ReportModal, { ReportTarget } from '../components/ReportModal';
+import AppDialog, { AppDialogConfig } from '../components/AppDialog';
+import { isUuid, supabase } from '../services/supabase';
 
 interface PostComment {
   id: string;
@@ -43,6 +47,7 @@ interface PostComment {
 
 interface MomentPost {
   id: string;
+  userId?: string;
   user: string;
   handle: string;
   avatar: string;
@@ -170,11 +175,21 @@ function PostPhoto({ uri, photoHeight }: { uri: string; photoHeight: number }) {
   );
 }
 
+function formatMomentTime(iso?: string | null): string {
+  if (!iso) return 'Now';
+  const mins = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60000));
+  if (mins < 1) return 'Just now';
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h`;
+  return `${Math.floor(hrs / 24)}d`;
+}
+
 export default function MomentsScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
-  const { user, followingIds, toggleFollow, updateBalances } = useAppStore();
+  const { user, followingIds, blockedUsers, blockedUserIds, toggleFollow, updateBalances } = useAppStore();
 
   const [feedTab, setFeedTab] = useState<'For you' | 'Following'>('For you');
   const [posts, setPosts] = useState<MomentPost[]>(INITIAL_POSTS);
@@ -187,11 +202,57 @@ export default function MomentsScreen() {
   const [activeCommentPostId, setActiveCommentPostId] = useState<string | null>(null);
   const [commentDraft, setCommentDraft] = useState('');
   const [viewedProfile, setViewedProfile] = useState<PublicProfileData | null>(null);
+  const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
+  const [dialog, setDialog] = useState<AppDialogConfig | null>(null);
 
   const isCompact = width < 360;
   const isTablet = width >= 600;
   const horizontalPad = isTablet ? 24 : isCompact ? 14 : 16;
   const photoHeight = Math.min(240, Math.max(168, Math.round(width * 0.46)));
+
+  const loadMomentsFromSupabase = React.useCallback(async () => {
+    if (!supabase) return;
+    try {
+      const { data, error } = await supabase
+        .from('moments')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(35);
+      if (error || !data || data.length === 0) return;
+
+      const remotePosts: MomentPost[] = data.map((row) => {
+        const name = String(row.author_name || 'Host');
+        const avatar = String(row.author_avatar || 'https://i.pravatar.cc/120?u=indigo-host');
+        const audioUrl = row.audio_url ? String(row.audio_url) : undefined;
+        return {
+          id: String(row.id),
+          userId: row.user_id ? String(row.user_id) : undefined,
+          user: name,
+          handle: `@${name.toLowerCase().replace(/[^a-z0-9]/g, '') || 'indigo'}`,
+          avatar,
+          time: formatMomentTime(row.created_at ? String(row.created_at) : null),
+          text: String(row.content || ''),
+          imageUri: row.media_url ? String(row.media_url) : undefined,
+          likes: Number(row.likes_count ?? 0),
+          gifts: 0,
+          commentsList: [],
+          isVoice: Boolean(audioUrl),
+          duration: audioUrl ? '0:15' : undefined,
+          durationSec: audioUrl ? 15 : undefined,
+          isMine: Boolean(user?.id && row.user_id === user.id),
+        };
+      });
+      setPosts([...remotePosts, ...INITIAL_POSTS]);
+    } catch {
+      // Offline fallback preserves INITIAL_POSTS
+    }
+  }, [user?.id]);
+
+  useFocusEffect(
+    React.useCallback(() => {
+      void loadMomentsFromSupabase();
+    }, [loadMomentsFromSupabase]),
+  );
 
   useEffect(() => {
     if (!playingId) {
@@ -213,11 +274,16 @@ export default function MomentsScreen() {
   }, [playingId, posts]);
 
   const visiblePosts = useMemo(() => {
+    const unblocked = posts.filter(
+      (p) =>
+        !blockedUsers.includes(p.user) &&
+        !(p.userId && blockedUserIds.includes(p.userId)),
+    );
     if (feedTab === 'Following') {
-      return posts.filter((p) => p.isMine || followingIds.includes(p.user));
+      return unblocked.filter((p) => p.isMine || followingIds.includes(p.user));
     }
-    return posts;
-  }, [posts, feedTab, followingIds]);
+    return unblocked;
+  }, [posts, feedTab, followingIds, blockedUsers, blockedUserIds]);
 
   const toggleVoicePlay = (id: string) => {
     if (playingId === id) {
@@ -229,13 +295,18 @@ export default function MomentsScreen() {
   };
 
   const toggleLike = (id: string) => {
+    const current = posts.find((p) => p.id === id);
+    const delta = current?.liked ? -1 : 1;
     setPosts((prev) =>
       prev.map((p) =>
         p.id === id
-          ? { ...p, liked: !p.liked, likes: p.liked ? p.likes - 1 : p.likes + 1 }
+          ? { ...p, liked: !p.liked, likes: Math.max(0, p.likes + delta) }
           : p,
       ),
     );
+    if (supabase && isUuid(id) && user && isUuid(user.id)) {
+      void supabase.rpc('increment_moment_like', { p_moment_id: id, p_delta: delta });
+    }
   };
 
   const sendPostGift = (id: string) => {
@@ -249,20 +320,27 @@ export default function MomentsScreen() {
   const deletePost = (id: string) => {
     if (playingId === id) setPlayingId(null);
     setPosts((prev) => prev.filter((p) => p.id !== id));
+    if (supabase && isUuid(id) && user && isUuid(user.id)) {
+      void supabase.from('moments').delete().eq('id', id).eq('user_id', user.id);
+    }
   };
 
-  const publishPost = () => {
+  const publishPost = async () => {
     const clean = draftText.trim();
     if (!clean) return;
     const name = user?.name || 'You';
+    const mediaUrl = draftPhotoIdx !== null ? PHOTO_PRESETS[draftPhotoIdx] : undefined;
+    const audioUrl = draftVoice ? 'voice://clip-15s' : undefined;
+    const tempId = `m-${Date.now()}`;
     const newPost: MomentPost = {
-      id: `m-${Date.now()}`,
+      id: tempId,
+      userId: user?.id,
       user: name,
       handle: `@${name.toLowerCase().replace(/[^a-z0-9]/g, '') || 'indigo'}`,
       avatar: user?.avatar || 'https://i.pravatar.cc/120?u=indigo-you',
       time: 'Just now',
       text: clean,
-      imageUri: draftPhotoIdx !== null ? PHOTO_PRESETS[draftPhotoIdx] : undefined,
+      imageUri: mediaUrl,
       likes: 1,
       liked: true,
       gifts: 0,
@@ -277,6 +355,31 @@ export default function MomentsScreen() {
     setDraftVoice(false);
     setDraftPhotoIdx(null);
     setComposeOpen(false);
+
+    if (supabase && user && isUuid(user.id)) {
+      try {
+        const { data } = await supabase
+          .from('moments')
+          .insert({
+            user_id: user.id,
+            author_name: name,
+            author_avatar: newPost.avatar,
+            content: clean,
+            media_url: mediaUrl ?? null,
+            audio_url: audioUrl ?? null,
+            likes_count: 1,
+          })
+          .select('id')
+          .single();
+        if (data?.id) {
+          setPosts((prev) =>
+            prev.map((p) => (p.id === tempId ? { ...p, id: String(data.id) } : p)),
+          );
+        }
+      } catch {
+        // Keeps local optimistic post if offline
+      }
+    }
   };
 
   const addComment = () => {
@@ -395,14 +498,31 @@ export default function MomentsScreen() {
                         <Trash2 size={14} color="#F87171" />
                       </TouchableOpacity>
                     ) : (
-                      <TouchableOpacity
-                        onPress={() => toggleFollow(p.user)}
-                        style={[styles.followBtn, isFollowing && styles.followingBtn]}
-                      >
-                        <Text style={[styles.followText, isFollowing && styles.followingText]}>
-                          {isFollowing ? 'Following' : 'Follow'}
-                        </Text>
-                      </TouchableOpacity>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <TouchableOpacity
+                          onPress={() => toggleFollow(p.user, p.userId)}
+                          style={[styles.followBtn, isFollowing && styles.followingBtn]}
+                        >
+                          <Text style={[styles.followText, isFollowing && styles.followingText]}>
+                            {isFollowing ? 'Following' : 'Follow'}
+                          </Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          onPress={() =>
+                            setReportTarget({
+                              targetName: p.user,
+                              targetUserId: p.userId,
+                              label: `${p.user}'s post`,
+                            })
+                          }
+                          style={styles.flagBtn}
+                          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Report ${p.user}`}
+                        >
+                          <Flag size={13} color="#64748B" />
+                        </TouchableOpacity>
+                      </View>
                     )}
                   </View>
 
@@ -716,6 +836,24 @@ export default function MomentsScreen() {
         profile={viewedProfile}
         onClose={() => setViewedProfile(null)}
       />
+
+      <ReportModal
+        visible={!!reportTarget}
+        target={reportTarget}
+        onClose={() => setReportTarget(null)}
+        onSubmitted={(blockedToo) =>
+          setDialog({
+            title: blockedToo ? 'Reported & Blocked' : 'Report Submitted',
+            message: blockedToo
+              ? 'We received your report and hid this user from your feeds.'
+              : 'Our moderation team will review this within 24 hours.',
+            tone: 'success',
+            confirmLabel: 'Done',
+          })
+        }
+      />
+
+      <AppDialog dialog={dialog} onClose={() => setDialog(null)} />
     </View>
   );
 }
@@ -804,6 +942,14 @@ const styles = StyleSheet.create({
     height: 30,
     borderRadius: 15,
     backgroundColor: 'rgba(248,113,113,0.12)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  flagBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: '#11131D',
     alignItems: 'center',
     justifyContent: 'center',
   },

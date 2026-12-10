@@ -8,12 +8,15 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { registerGlobals } from '@livekit/react-native';
 import RootNavigator from './src/navigation/RootNavigator';
 import BootSplash from './src/components/BootSplash';
+import { configureForegroundNotifications } from './src/services/notifications';
 
 try {
   registerGlobals();
 } catch (err) {
   console.warn('LiveKit registerGlobals warning:', err);
 }
+
+configureForegroundNotifications();
 
 class AppErrorBoundary extends React.Component<
   { children: React.ReactNode },

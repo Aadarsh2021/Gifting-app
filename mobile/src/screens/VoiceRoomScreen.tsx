@@ -18,6 +18,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { RouteProp, useNavigation, useRoute } from '@react-navigation/native';
 import { LinearGradient } from '../components/LinearGradient';
 import { LiveKitRoom, useLocalParticipant, VideoTrack, useTracks } from '@livekit/react-native';
+import type { TrackReference } from '@livekit/components-react';
 import { Track } from 'livekit-client';
 import {
   Mic,
@@ -45,6 +46,7 @@ import {
   Music,
   Zap,
   Check,
+  Flag,
 } from 'lucide-react-native';
 import { RADIUS } from '../theme/tokens';
 import { RootStackParamList } from '../navigation/RootNavigator';
@@ -58,9 +60,11 @@ import GiftAnimationOverlay from '../components/GiftAnimationOverlay';
 import GreedyGameModal from '../components/GreedyGameModal';
 import PenaltyWheelModal, { PKWinner } from '../components/PenaltyWheelModal';
 import UserProfileModal, { PublicProfileData } from '../components/UserProfileModal';
+import ReportModal, { ReportTarget } from '../components/ReportModal';
 import AppDialog, { AppDialogConfig } from '../components/AppDialog';
-import { getSocket } from '../services/socket';
-import { fetchLiveKitToken } from '../services/api';
+import { connectSocketWithAuth, getSocket } from '../services/socket';
+import { fetchLiveKitToken, notifyPkInviteApi } from '../services/api';
+import { isUuid } from '../services/supabase';
 import { ENV } from '../config/env';
 
 import { RoomOptions, VideoPresets } from 'livekit-client';
@@ -209,14 +213,54 @@ function LiveKitMediaSync({ muted, isVideoRoom, camOn }: { muted: boolean; isVid
   return null;
 }
 
-function LiveVideoTile({ fallbackUri, camOn, style }: { fallbackUri: string; camOn: boolean; style: any }) {
-  const cameraTracks = useTracks([Track.Source.Camera]);
-  const activeTrackRef = cameraTracks[0];
+type CameraTrackRef = TrackReference;
 
-  if (camOn && activeTrackRef && activeTrackRef.publication?.track) {
+function LiveKitTrackBridge({
+  onTracksChange,
+}: {
+  onTracksChange: (tracks: CameraTrackRef[]) => void;
+}) {
+  const tracks = useTracks([Track.Source.Camera]);
+  useEffect(() => {
+    const published = tracks.filter((t): t is TrackReference => Boolean(t.publication?.track));
+    onTracksChange(published);
+  }, [tracks, onTracksChange]);
+  return null;
+}
+
+function LiveVideoTile({
+  fallbackUri,
+  camOn,
+  style,
+  cameraTracks,
+  participantId,
+  isLocalSeat,
+  fallbackRemote,
+}: {
+  fallbackUri: string;
+  camOn: boolean;
+  style: any;
+  cameraTracks: CameraTrackRef[];
+  participantId?: string;
+  isLocalSeat?: boolean;
+  fallbackRemote?: boolean;
+}) {
+  const matchedTrack =
+    cameraTracks.find((t) =>
+      isLocalSeat
+        ? t.participant.isLocal
+        : participantId
+          ? t.participant.identity === participantId
+          : false,
+    ) ??
+    (fallbackRemote ? cameraTracks.find((t) => !t.participant.isLocal) : undefined);
+
+  const canRenderTrack = Boolean(matchedTrack && (!isLocalSeat || camOn));
+
+  if (canRenderTrack && matchedTrack) {
     return (
       <VideoTrack
-        trackRef={activeTrackRef}
+        trackRef={matchedTrack}
         style={style}
         objectFit="cover"
       />
@@ -280,7 +324,16 @@ export default function VoiceRoomScreen() {
   const route = useRoute<RouteProp<RootStackParamList, 'VoiceRoom'>>();
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
-  const { user, followingIds, toggleFollow, updateBalances, equippedRide } = useAppStore();
+  const {
+    user,
+    rooms,
+    followingIds,
+    blockedUsers,
+    blockedUserIds,
+    toggleFollow,
+    updateBalances,
+    equippedRide,
+  } = useAppStore();
   const { enqueueGift, triggerEntrance } = useGiftStore();
   const {
     status: pkStatus,
@@ -300,13 +353,16 @@ export default function VoiceRoomScreen() {
   } = usePKStore();
 
   const hostName = route.params.hostName || 'Ananya';
-  const totalSeats = route.params.seatCount ?? 12;
+  const currentRoom = rooms.find((r) => r.id === route.params.roomId);
+  const hostUserId = currentRoom?.hostId;
+  const totalSeats = route.params.seatCount ?? currentRoom?.maxSeats ?? 12;
   const following = followingIds.includes(hostName);
 
   const isVideoRoom = route.params.category === 'Video';
   const [micMuted, setMicMuted] = useState(false);
   const [speakerOn, setSpeakerOn] = useState(true);
   const [camOn, setCamOn] = useState(true);
+  const [cameraTracks, setCameraTracks] = useState<CameraTrackRef[]>([]);
 
   // Directly use the room's video layout, no state toggle for the user.
   const videoLayout = route.params.videoLayout ?? 'solo';
@@ -321,10 +377,14 @@ export default function VoiceRoomScreen() {
   const [stageDeckVisible, setStageDeckVisible] = useState(false);
   const [selectedSeatNo, setSelectedSeatNo] = useState<number | null>(null);
   const [viewedProfile, setViewedProfile] = useState<PublicProfileData | null>(null);
+  const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
   const [penaltyWinner, setPenaltyWinner] = useState<PKWinner | null>(null);
   const [dialog, setDialog] = useState<AppDialogConfig | null>(null);
   const [chatInput, setChatInput] = useState('');
   const [mySeatNo, setMySeatNo] = useState<number | null>(null);
+  const mySeatNoRef = useRef<number | null>(null);
+  const localGuestIdRef = useRef(`guest-${Math.random().toString(36).slice(2, 8)}`);
+  const participantId = user?.id && user.id !== 'demo-user' ? user.id : localGuestIdRef.current;
   const [invitedListeners, setInvitedListeners] = useState<string[]>([]);
   const [micQueue, setMicQueue] = useState<string[]>(['Priya', 'Dev']);
   const [wallpaperIdx, setWallpaperIdx] = useState(0);
@@ -450,9 +510,10 @@ export default function VoiceRoomScreen() {
 
   useEffect(() => {
     let active = true;
+    let autoJoined = false;
     fetchLiveKitToken({
       roomId: route.params.roomId,
-      userId: user?.id ?? 'guest',
+      userId: participantId,
       userName: user?.name ?? 'Guest',
       canPublish: true,
     })
@@ -464,43 +525,58 @@ export default function VoiceRoomScreen() {
       });
 
     const socket = getSocket();
-    socket.connect();
+    void connectSocketWithAuth();
     socket.emit('room:join', { roomId: route.params.roomId, seatCount: totalSeats });
 
-    // Auto-take first available seat on room join for instant voice/video publishing
-    setTimeout(() => {
-      socket.emit('seat:action', {
-        roomId: route.params.roomId,
-        action: 'take',
-        seatNo: 1,
-        user: { id: user?.id ?? 'guest', name: user?.name ?? 'Guest', avatar: user?.avatar ?? '' }
-      });
-      setMySeatNo(1);
-      setMicMuted(false);
-    }, 400);
-
-    const onRoomJoined = (payload: { roomId: string, seats?: SeatInfo[] }) => {
-      if (payload.seats && payload.seats.length > 0) {
-        setSeats(payload.seats);
-      }
-    };
-
-    const onSeatUpdate = (payload: SeatInfo[]) => {
-      setSeats(payload);
-      const me = payload.find(s => s.userId === user?.id);
+    const applySeats = (seatList: SeatInfo[]) => {
+      setSeats(seatList);
+      const me = seatList.find((s) => s.userId === participantId);
       if (!me) {
+        mySeatNoRef.current = null;
         setMySeatNo(null);
         setMicMuted(true);
       } else {
+        mySeatNoRef.current = me.seatNo;
         setMySeatNo(me.seatNo);
         setMicMuted(me.muted);
       }
     };
 
-    const onChat = (payload: { user: string; text: string }) => {
+    const onRoomJoined = (payload: { roomId: string; seats?: SeatInfo[] }) => {
+      if (!payload.seats || payload.seats.length === 0) return;
+      applySeats(payload.seats);
+      if (!autoJoined) {
+        autoJoined = true;
+        const alreadySeated = payload.seats.some((s) => s.userId === participantId);
+        const seat1 = payload.seats[0];
+        if (!alreadySeated && seat1 && !seat1.userId && !seat1.locked) {
+          socket.emit('seat:join', {
+            roomId: route.params.roomId,
+            seatNo: 1,
+            user: {
+              id: participantId,
+              name: user?.name ?? 'Guest',
+              avatar: user?.avatar ?? '',
+            },
+          });
+        }
+      }
+    };
+
+    const onSeatUpdate = (payload: SeatInfo[]) => {
+      applySeats(payload);
+    };
+
+    const onChat = (payload: { user: string; userId?: string; text: string }) => {
       setMessages((prev) => [
         ...prev.slice(-30),
-        { id: `sock-${Date.now()}`, user: payload.user, text: payload.text, kind: 'chat' },
+        {
+          id: `sock-${Date.now()}`,
+          user: payload.user,
+          userId: payload.userId,
+          text: payload.text,
+          kind: 'chat',
+        },
       ]);
     };
 
@@ -513,7 +589,7 @@ export default function VoiceRoomScreen() {
       multiplier?: number;
       ledger?: { host_points?: number; lucky_bonus?: number };
     }) => {
-      if (payload.senderId === user?.id) return;
+      if (payload.senderId === participantId || payload.senderId === user?.id) return;
       const hostPoints = payload.ledger?.host_points ?? Math.floor((payload.coins * 75) / 100);
       const luckyBonus = payload.ledger?.lucky_bonus ?? 0;
       enqueueGift({
@@ -545,6 +621,20 @@ export default function VoiceRoomScreen() {
       setPenaltyWinner(payload.winner);
     };
 
+    const onPKInvite = (payload: { fromName?: string }) => {
+      if (payload?.fromName) {
+        setMessages((prev) => [
+          ...prev.slice(-30),
+          {
+            id: `pk-inv-${Date.now()}`,
+            user: 'PK Arena',
+            text: `${payload.fromName} started a PK Battle challenge!`,
+            kind: 'system',
+          },
+        ]);
+      }
+    };
+
     const onGiftError = (payload: { message?: string }) => {
       if (payload?.message) {
         setDialog({
@@ -563,9 +653,16 @@ export default function VoiceRoomScreen() {
     socket.on('gift:error', onGiftError);
     socket.on('pk:update', onPKUpdate);
     socket.on('pk:ended', onPKEnded);
+    socket.on('pk:invite', onPKInvite);
 
     return () => {
       active = false;
+      if (mySeatNoRef.current !== null) {
+        socket.emit('seat:leave', {
+          roomId: route.params.roomId,
+          seatNo: mySeatNoRef.current,
+        });
+      }
       socket.off('room:joined', onRoomJoined);
       socket.off('seat:update', onSeatUpdate);
       socket.off('chat:message', onChat);
@@ -573,10 +670,11 @@ export default function VoiceRoomScreen() {
       socket.off('gift:error', onGiftError);
       socket.off('pk:update', onPKUpdate);
       socket.off('pk:ended', onPKEnded);
+      socket.off('pk:invite', onPKInvite);
       socket.disconnect();
       resetPK();
     };
-  }, [route.params.roomId, user?.id, user?.name, enqueueGift, syncPK, resetPK, updateBalances]);
+  }, [route.params.roomId, participantId, totalSeats, user?.id, user?.name, user?.avatar, enqueueGift, syncPK, resetPK, updateBalances]);
 
   const spawnReaction = (emoji: string) => {
     const id = `p-${Date.now()}-${Math.random()}`;
@@ -586,7 +684,7 @@ export default function VoiceRoomScreen() {
 
   const handleSeatPress = (seat: SeatInfo) => {
     if (seat.seatNo === mySeatNo) {
-      getSocket().emit('seat:action', { roomId: route.params.roomId, action: 'leave', seatNo: seat.seatNo });
+      getSocket().emit('seat:leave', { roomId: route.params.roomId, seatNo: seat.seatNo });
       return;
     }
 
@@ -595,29 +693,36 @@ export default function VoiceRoomScreen() {
       return;
     }
 
-    getSocket().emit('seat:action', {
+    getSocket().emit('seat:join', {
       roomId: route.params.roomId,
-      action: 'take',
       seatNo: seat.seatNo,
-      user: { id: user?.id ?? 'guest', name: user?.name ?? 'You', avatar: user?.avatar ?? '' }
+      user: { id: participantId, name: user?.name ?? 'You', avatar: user?.avatar ?? '' },
     });
   };
 
   const toggleSeatLock = (seatNo: number) => {
-    const seat = seats.find(s => s.seatNo === seatNo);
+    const seat = seats.find((s) => s.seatNo === seatNo);
     if (!seat) return;
-    getSocket().emit('seat:action', { roomId: route.params.roomId, action: seat.locked ? 'unlock' : 'lock', seatNo });
+    getSocket().emit('seat:lock', {
+      roomId: route.params.roomId,
+      seatNo,
+      locked: !seat.locked,
+    });
   };
 
   const toggleSeatMute = (seatNo: number) => {
-    const seat = seats.find(s => s.seatNo === seatNo);
+    const seat = seats.find((s) => s.seatNo === seatNo);
     if (!seat) return;
-    getSocket().emit('seat:action', { roomId: route.params.roomId, action: seat.muted ? 'unmute' : 'mute', seatNo });
+    getSocket().emit('seat:mute', {
+      roomId: route.params.roomId,
+      seatNo,
+      muted: !seat.muted,
+    });
   };
 
   const removeFromSeat = (seatNo: number) => {
     if (seatNo === 1) return;
-    getSocket().emit('seat:action', { roomId: route.params.roomId, action: 'leave', seatNo });
+    getSocket().emit('seat:leave', { roomId: route.params.roomId, seatNo });
     setSelectedSeatNo(null);
   };
 
@@ -633,11 +738,10 @@ export default function VoiceRoomScreen() {
       });
       return;
     }
-    getSocket().emit('seat:action', {
+    getSocket().emit('seat:join', {
       roomId: route.params.roomId,
-      action: 'take',
       seatNo: openSeat.seatNo,
-      user: { id: `user-${Date.now()}`, name: requester, avatar: '' }
+      user: { id: `user-${Date.now()}`, name: requester, avatar: '' },
     });
     setMicQueue((prev) => prev.filter((item) => item !== requester));
     setMessages((prev) => [
@@ -663,11 +767,10 @@ export default function VoiceRoomScreen() {
       });
       return;
     }
-    getSocket().emit('seat:action', {
+    getSocket().emit('seat:join', {
       roomId: route.params.roomId,
-      action: 'take',
       seatNo: openSeat.seatNo,
-      user: { id: `user-${Date.now()}`, name: listenerName, avatar: '' }
+      user: { id: `user-${Date.now()}`, name: listenerName, avatar: '' },
     });
     setInvitedListeners((prev) => [...prev, listenerName]);
     setMessages((prev) => [
@@ -684,7 +787,11 @@ export default function VoiceRoomScreen() {
   const toggleMic = () => {
     if (mySeatNo !== null) {
       const nextMuted = !micMuted;
-      getSocket().emit('seat:action', { roomId: route.params.roomId, action: nextMuted ? 'mute' : 'unmute', seatNo: mySeatNo });
+      getSocket().emit('seat:mute', {
+        roomId: route.params.roomId,
+        seatNo: mySeatNo,
+        muted: nextMuted,
+      });
     }
   };
 
@@ -700,13 +807,19 @@ export default function VoiceRoomScreen() {
       });
       return;
     }
-    const msg = { roomId: route.params.roomId, user: user?.name ?? 'Guest', text: trimmed };
+    const msg = {
+      roomId: route.params.roomId,
+      user: user?.name ?? 'Guest',
+      userId: user?.id,
+      text: trimmed,
+    };
     getSocket().emit('chat:message', msg);
     setMessages((prev) => [
       ...prev.slice(-30),
       {
         id: String(Date.now()),
         user: msg.user,
+        userId: msg.userId,
         vipBadge: user?.vipDaysLeft ? 'VIP 4' : undefined,
         text: msg.text,
         kind: 'chat',
@@ -764,6 +877,7 @@ export default function VoiceRoomScreen() {
       {
         id: `gift-${Date.now()}`,
         user: user?.name ?? 'Guest',
+        userId: user?.id,
         text: `sent ${giftLabel} x${combo} to ${recipient}${
           multiplier > 1 ? ` (${multiplier}x Lucky +${luckyBonus}!)` : ''
         }`,
@@ -784,6 +898,11 @@ export default function VoiceRoomScreen() {
     } else {
       startLocalPK(isVideoRoom ? 'video' : 'voice', undefined, hostName);
       getSocket().emit('pk:start', { roomId: route.params.roomId });
+      void notifyPkInviteApi({
+        targetName: opponentName || 'Opponent',
+        roomId: route.params.roomId,
+        roomTitle: route.params.title,
+      });
     }
   };
 
@@ -861,13 +980,18 @@ export default function VoiceRoomScreen() {
             connect
             options={LIVEKIT_ROOM_OPTIONS}
             audio={LIVEKIT_AUDIO_OPTIONS}
-            video={{ resolution: isVideoRoom ? VideoPresets.h720 : VideoPresets.h90 }}
+            video={isVideoRoom ? { resolution: VideoPresets.h720 } : false}
             onError={(err) => {
               console.error('LiveKit Error:', err);
               setLkToken(null);
             }}
           >
-            <LiveKitMediaSync muted={micMuted} isVideoRoom={isVideoRoom} camOn={camOn} />
+            <LiveKitMediaSync
+              muted={micMuted || mySeatNo === null}
+              isVideoRoom={isVideoRoom}
+              camOn={camOn && mySeatNo !== null}
+            />
+            <LiveKitTrackBridge onTracksChange={setCameraTracks} />
           </LiveKitRoom>
         ) : null}
 
@@ -883,13 +1007,25 @@ export default function VoiceRoomScreen() {
           <View style={styles.hostLeft}>
             <TouchableOpacity
               style={styles.hostAvatar}
-              onPress={() => setViewedProfile({ name: hostName, avatar: SEAT_AVATARS[0] })}
+              onPress={() =>
+                setViewedProfile({
+                  name: hostName,
+                  userId: hostUserId,
+                  avatar: currentRoom?.hostAvatar || SEAT_AVATARS[0],
+                })
+              }
             >
-              <SeatAvatar uri={SEAT_AVATARS[0]} label={hostName} isSpeaking={Math.random() > 0.8} />
+              <SeatAvatar uri={currentRoom?.hostAvatar || SEAT_AVATARS[0]} label={hostName} isSpeaking={Boolean(seats[0]?.speaking)} />
             </TouchableOpacity>
             <TouchableOpacity
               style={{ flexShrink: 1, minWidth: 0 }}
-              onPress={() => setViewedProfile({ name: hostName, avatar: SEAT_AVATARS[0] })}
+              onPress={() =>
+                setViewedProfile({
+                  name: hostName,
+                  userId: hostUserId,
+                  avatar: currentRoom?.hostAvatar || SEAT_AVATARS[0],
+                })
+              }
             >
               <Text style={styles.roomTitle} numberOfLines={1}>
                 {route.params.title}
@@ -899,7 +1035,7 @@ export default function VoiceRoomScreen() {
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
-              onPress={() => toggleFollow(hostName)}
+              onPress={() => toggleFollow(hostName, hostUserId)}
               style={[styles.followPill, following && styles.followingPill]}
             >
               <Text style={[styles.followText, following && { color: '#CBD5E1' }]}>
@@ -909,6 +1045,22 @@ export default function VoiceRoomScreen() {
           </View>
 
           <View style={styles.topRight}>
+            <TouchableOpacity
+              style={styles.topIconBtn}
+              onPress={() =>
+                setReportTarget({
+                  label: 'Room',
+                  roomId: route.params.roomId,
+                  targetName: hostName,
+                  targetUserId: hostUserId,
+                })
+              }
+              hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
+              accessibilityRole="button"
+              accessibilityLabel="Report room"
+            >
+              <Flag size={13} color="#F87171" />
+            </TouchableOpacity>
             <TouchableOpacity
               style={styles.topIconBtn}
               onPress={() => setStageDeckVisible(true)}
@@ -1002,7 +1154,14 @@ export default function VoiceRoomScreen() {
               <View style={[styles.videoSplitRow, isShort && { height: 124 }]}>
                 <View style={styles.videoTile}>
                   {camOn ? (
-                    <LiveVideoTile fallbackUri={SEAT_AVATARS[0]} camOn={camOn} style={styles.videoFeedImg} />
+                    <LiveVideoTile
+                      fallbackUri={SEAT_AVATARS[0]}
+                      camOn={camOn}
+                      style={styles.videoFeedImg}
+                      cameraTracks={cameraTracks}
+                      participantId={seats[0]?.userId}
+                      isLocalSeat={mySeatNo === 1 || seats[0]?.userId === participantId}
+                    />
                   ) : (
                     <View style={styles.camOffBox}>
                       <VideoOff size={22} color="#64748B" />
@@ -1045,7 +1204,14 @@ export default function VoiceRoomScreen() {
                 </View>
 
                 <View style={styles.videoTile}>
-                  <LiveVideoTile fallbackUri={SEAT_AVATARS[1]} camOn={camOn} style={styles.videoFeedImg} />
+                  <LiveVideoTile
+                    fallbackUri={SEAT_AVATARS[1]}
+                    camOn
+                    style={styles.videoFeedImg}
+                    cameraTracks={cameraTracks}
+                    participantId={seats[1]?.userId}
+                    fallbackRemote
+                  />
                   <LinearGradient
                     colors={['rgba(5,6,10,0.55)', 'transparent', 'rgba(5,6,10,0.88)']}
                     style={StyleSheet.absoluteFillObject}
@@ -1250,13 +1416,20 @@ export default function VoiceRoomScreen() {
                 onPress={() => handleSeatPress(seats[0])}
                 style={[styles.soloCamFrame, isShort && { height: 150 }]}
               >
-                {camOn ? (
-                  <LiveVideoTile fallbackUri={SEAT_AVATARS[0]} camOn={camOn} style={styles.videoFeedImg} />
-                ) : (
+                {mySeatNo === 1 && !camOn ? (
                   <View style={styles.camOffBox}>
                     <VideoOff size={26} color="#64748B" />
                     <Text style={styles.camOffText}>Host camera paused</Text>
                   </View>
+                ) : (
+                  <LiveVideoTile
+                    fallbackUri={seats[0]?.avatar || SEAT_AVATARS[0]}
+                    camOn={mySeatNo === 1 ? camOn : true}
+                    style={styles.videoFeedImg}
+                    cameraTracks={cameraTracks}
+                    participantId={seats[0]?.userId}
+                    isLocalSeat={mySeatNo === 1 || seats[0]?.userId === participantId}
+                  />
                 )}
                 <LinearGradient
                   colors={['rgba(5,6,10,0.45)', 'transparent', 'rgba(5,6,10,0.9)']}
@@ -1277,13 +1450,20 @@ export default function VoiceRoomScreen() {
                   onPress={() => handleSeatPress(seats[0])}
                   style={[styles.panelMainCam, isShort && { height: 112 }]}
                 >
-                  {camOn ? (
-                    <LiveVideoTile fallbackUri={SEAT_AVATARS[0]} camOn={camOn} style={styles.videoFeedImg} />
-                  ) : (
+                  {mySeatNo === 1 && !camOn ? (
                     <View style={styles.camOffBox}>
                       <VideoOff size={22} color="#64748B" />
                       <Text style={styles.camOffText}>Camera off</Text>
                     </View>
+                  ) : (
+                    <LiveVideoTile
+                      fallbackUri={seats[0]?.avatar || SEAT_AVATARS[0]}
+                      camOn={mySeatNo === 1 ? camOn : true}
+                      style={styles.videoFeedImg}
+                      cameraTracks={cameraTracks}
+                      participantId={seats[0]?.userId}
+                      isLocalSeat={mySeatNo === 1 || seats[0]?.userId === participantId}
+                    />
                   )}
                   <LinearGradient
                     colors={['transparent', 'rgba(5,6,10,0.88)']}
@@ -1295,38 +1475,50 @@ export default function VoiceRoomScreen() {
                   </View>
                 </TouchableOpacity>
                 <View style={styles.panelGuestRow}>
-                  {seats.slice(1, 4).map((seat, idx) => (
-                    <TouchableOpacity
-                      key={seat.seatNo}
-                      activeOpacity={0.85}
-                      onPress={() => handleSeatPress(seat)}
-                      style={styles.panelGuestTile}
-                    >
-                      {seat.userId ? (
-                        <>
-                          <Image
-                            source={{ uri: seat.avatar || SEAT_AVATARS[(idx + 1) % SEAT_AVATARS.length] }}
-                            style={styles.videoFeedImg}
-                            resizeMode="cover"
-                          />
-                          <LinearGradient
-                            colors={['transparent', 'rgba(5,6,10,0.88)']}
-                            style={StyleSheet.absoluteFillObject}
-                          />
-                          <View style={styles.videoBottomMeta}>
-                            <Text style={styles.videoGuestName} numberOfLines={1}>
-                              {seat.seatNo === mySeatNo ? 'You' : seat.userName}
-                            </Text>
+                  {seats.slice(1, 4).map((seat, idx) => {
+                    const isMe = seat.seatNo === mySeatNo;
+                    return (
+                      <TouchableOpacity
+                        key={seat.seatNo}
+                        activeOpacity={0.85}
+                        onPress={() => handleSeatPress(seat)}
+                        style={styles.panelGuestTile}
+                      >
+                        {seat.userId ? (
+                          <>
+                            {isMe && !camOn ? (
+                              <View style={styles.camOffBox}>
+                                <VideoOff size={16} color="#64748B" />
+                              </View>
+                            ) : (
+                              <LiveVideoTile
+                                fallbackUri={seat.avatar || SEAT_AVATARS[(idx + 1) % SEAT_AVATARS.length]}
+                                camOn={isMe ? camOn : true}
+                                style={styles.videoFeedImg}
+                                cameraTracks={cameraTracks}
+                                participantId={seat.userId}
+                                isLocalSeat={isMe}
+                              />
+                            )}
+                            <LinearGradient
+                              colors={['transparent', 'rgba(5,6,10,0.88)']}
+                              style={StyleSheet.absoluteFillObject}
+                            />
+                            <View style={styles.videoBottomMeta}>
+                              <Text style={styles.videoGuestName} numberOfLines={1}>
+                                {isMe ? 'You' : seat.userName}
+                              </Text>
+                            </View>
+                          </>
+                        ) : (
+                          <View style={styles.joinCamBox}>
+                            <Video size={14} color="#F5D08A" />
+                            <Text style={styles.joinCamText}>+ Join</Text>
                           </View>
-                        </>
-                      ) : (
-                        <View style={styles.joinCamBox}>
-                          <Video size={14} color="#F5D08A" />
-                          <Text style={styles.joinCamText}>+ Join</Text>
-                        </View>
-                      )}
-                    </TouchableOpacity>
-                  ))}
+                        )}
+                      </TouchableOpacity>
+                    );
+                  })}
                 </View>
               </View>
             ) : (
@@ -1343,16 +1535,19 @@ export default function VoiceRoomScreen() {
                     >
                       {seat.userId ? (
                         <>
-                          {isHost && !camOn ? (
+                          {isMe && !camOn ? (
                             <View style={styles.camOffBox}>
                               <VideoOff size={18} color="#64748B" />
                               <Text style={styles.camOffText}>Cam off</Text>
                             </View>
                           ) : (
-                            <Image
-                              source={{ uri: seat.avatar || SEAT_AVATARS[idx % SEAT_AVATARS.length] }}
+                            <LiveVideoTile
+                              fallbackUri={seat.avatar || SEAT_AVATARS[idx % SEAT_AVATARS.length]}
+                              camOn={isMe ? camOn : true}
                               style={styles.videoFeedImg}
-                              resizeMode="cover"
+                              cameraTracks={cameraTracks}
+                              participantId={seat.userId}
+                              isLocalSeat={isMe}
                             />
                           )}
                           <LinearGradient
@@ -1501,7 +1696,13 @@ export default function VoiceRoomScreen() {
             onContentSizeChange={() => chatScrollRef.current?.scrollToEnd({ animated: true })}
             showsVerticalScrollIndicator={false}
           >
-            {messages.map((m) => (
+            {messages
+              .filter(
+                (m) =>
+                  !blockedUsers.includes(m.user) &&
+                  !(m.userId && blockedUserIds.includes(m.userId)),
+              )
+              .map((m) => (
               <View
                 key={m.id}
                 style={[
@@ -1989,8 +2190,15 @@ export default function VoiceRoomScreen() {
                         style={styles.actionBtn}
                         onPress={() => {
                           const target = selectedSeat.userName;
+                          const targetUserId = isUuid(selectedSeat.userId)
+                            ? selectedSeat.userId
+                            : undefined;
                           setSelectedSeatNo(null);
-                          setViewedProfile({ name: target, avatar: selectedSeat.avatar || SEAT_AVATARS[0] });
+                          setViewedProfile({
+                            name: target,
+                            userId: targetUserId,
+                            avatar: selectedSeat.avatar || SEAT_AVATARS[0],
+                          });
                         }}
                       >
                         <User size={16} color="#F5D08A" />
@@ -2027,6 +2235,30 @@ export default function VoiceRoomScreen() {
                           {selectedSeat.muted ? 'Unmute Mic' : 'Mute Mic'}
                         </Text>
                       </TouchableOpacity>
+
+                      {selectedSeat.seatNo !== mySeatNo ? (
+                        <TouchableOpacity
+                          style={[styles.actionBtn, styles.dangerBtn]}
+                          onPress={() => {
+                            const targetName = selectedSeat.userName;
+                            const targetUserId = isUuid(selectedSeat.userId)
+                              ? selectedSeat.userId
+                              : undefined;
+                            setSelectedSeatNo(null);
+                            setReportTarget({
+                              label: targetName,
+                              targetName,
+                              targetUserId,
+                              roomId: route.params.roomId,
+                            });
+                          }}
+                        >
+                          <Flag size={16} color="#F87171" />
+                          <Text style={[styles.actionBtnText, { color: '#F87171' }]}>
+                            Report or Block {selectedSeat.userName}
+                          </Text>
+                        </TouchableOpacity>
+                      ) : null}
 
                       {selectedSeat.seatNo !== 1 ? (
                         <TouchableOpacity
@@ -2138,6 +2370,22 @@ export default function VoiceRoomScreen() {
           onSendGift={(recipient) => {
             setGiftRecipient(recipient);
             setGiftModalVisible(true);
+          }}
+        />
+
+        <ReportModal
+          visible={!!reportTarget}
+          target={reportTarget}
+          onClose={() => setReportTarget(null)}
+          onSubmitted={(blockedToo) => {
+            setDialog({
+              title: blockedToo ? 'Reported & Blocked' : 'Report Submitted',
+              message: blockedToo
+                ? 'Our safety team has received your report and blocked this user.'
+                : 'Thank you. Our moderation team will review this report.',
+              tone: 'info',
+              confirmLabel: 'OK',
+            });
           }}
         />
 

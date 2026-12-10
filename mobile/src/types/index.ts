@@ -13,12 +13,14 @@ export type VideoLayoutMode = 'solo' | 'grid' | 'panel';
 
 export interface Room {
   id: string;
+  hostId?: string;
   title: string;
   lang: AppLanguage;
   host: string;
   listeners: number;
   category: RoomCategory;
   videoLayout?: VideoLayoutMode;
+  maxSeats?: number;
   isFamilyOnly?: boolean;
   coverImage?: string;
   hostAvatar?: string;
@@ -52,6 +54,7 @@ export interface GiftEvent {
 export interface ChatMessage {
   id: string;
   user: string;
+  userId?: string;
   vipBadge?: string;
   text: string;
   kind: 'chat' | 'gift' | 'system';
