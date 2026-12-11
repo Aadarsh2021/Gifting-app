@@ -77,22 +77,55 @@ const BET_CHIPS = [
 ];
 
 const LUDO_PLAYERS = [
-  { id: 'you', name: 'You', color: '#34D399' },
-  { id: 'kabir', name: 'Kabir', color: '#F472B6' },
-  { id: 'simran', name: 'Simran', color: '#F5D08A' },
-  { id: 'riya', name: 'Riya', color: '#818CF8' },
+  { id: 'you', name: 'You', color: '#22C55E', light: 'rgba(34,197,94,0.22)', border: 'rgba(34,197,94,0.55)' },
+  { id: 'kabir', name: 'Kabir', color: '#3B82F6', light: 'rgba(59,130,246,0.22)', border: 'rgba(59,130,246,0.55)' },
+  { id: 'riya', name: 'Riya', color: '#F59E0B', light: 'rgba(245,158,11,0.22)', border: 'rgba(245,158,11,0.55)' },
+  { id: 'simran', name: 'Simran', color: '#EF4444', light: 'rgba(239,68,68,0.22)', border: 'rgba(239,68,68,0.55)' },
+] as const;
+
+const LUDO_GOAL = 57;
+
+// 52-cell main track (clockwise). Index matches backend toTrackIdx.
+const LUDO_TRACK: readonly [number, number][] = [
+  [6, 1], [6, 2], [6, 3], [6, 4], [6, 5],
+  [5, 6], [4, 6], [3, 6], [2, 6], [1, 6], [0, 6],
+  [0, 7],
+  [0, 8], [1, 8], [2, 8], [3, 8], [4, 8], [5, 8],
+  [6, 9], [6, 10], [6, 11], [6, 12], [6, 13], [6, 14],
+  [7, 14],
+  [8, 14], [8, 13], [8, 12], [8, 11], [8, 10], [8, 9],
+  [9, 8], [10, 8], [11, 8], [12, 8], [13, 8], [14, 8],
+  [14, 7],
+  [14, 6], [13, 6], [12, 6], [11, 6], [10, 6], [9, 6],
+  [8, 5], [8, 4], [8, 3], [8, 2], [8, 1], [8, 0],
+  [7, 0],
+  [6, 0],
 ];
 
-const LUDO_GOAL = 20;
-
-const TRACK_CELLS: readonly [number, number][] = [
-  [0, 2], [0, 3], [0, 4],
-  [1, 4], [2, 4], [2, 5], [2, 6],
-  [3, 6], [4, 6], [4, 5], [4, 4],
-  [5, 4], [6, 4], [6, 3], [6, 2],
-  [5, 2], [4, 2], [4, 1], [4, 0],
-  [3, 0],
+const LUDO_HOME_STRETCH: readonly (readonly [number, number][])[] = [
+  [[7, 1], [7, 2], [7, 3], [7, 4], [7, 5], [7, 6]], // p0
+  [[1, 7], [2, 7], [3, 7], [4, 7], [5, 7], [6, 7]], // p1
+  [[7, 13], [7, 12], [7, 11], [7, 10], [7, 9], [7, 8]], // p2
+  [[13, 7], [12, 7], [11, 7], [10, 7], [9, 7], [8, 7]], // p3
 ];
+
+const LUDO_BASES: readonly (readonly [number, number][])[] = [
+  [[2, 2], [2, 3], [3, 2], [3, 3]],       // p0 top-left
+  [[2, 11], [2, 12], [3, 11], [3, 12]],   // p1 top-right
+  [[11, 11], [11, 12], [12, 11], [12, 12]], // p2 bottom-right
+  [[11, 2], [11, 3], [12, 2], [12, 3]],   // p3 bottom-left
+];
+
+const LUDO_SAFE_TRACK = new Set([0, 8, 13, 21, 26, 34, 39, 47]);
+const LUDO_START_TRACK = [0, 13, 26, 39] as const;
+
+function ludoCellForPlayer(pIdx: number, pos: number): [number, number] {
+  if (pos <= 0) return LUDO_BASES[pIdx][0];
+  if (pos >= LUDO_GOAL) return [7, 7];
+  if (pos >= 52) return LUDO_HOME_STRETCH[pIdx][Math.min(5, pos - 52)] as [number, number];
+  const trackIdx = (pos - 1 + pIdx * 13) % 52;
+  return LUDO_TRACK[trackIdx] as [number, number];
+}
 
 const PIP_POSITIONS: Record<number, readonly [number, number][]> = {
   1: [[50, 50]],
@@ -634,10 +667,20 @@ export default function GreedyGameModal({ visible, roomId, initialGame, onClose 
     const myRoll = 1 + Math.floor(Math.random() * 6);
     setLastRoll(myRoll);
 
-    const next = ludoPos.map((pos, idx) => {
+    const next = [...ludoPos];
+    const safe = new Set([0, 8, 13, 21, 26, 34, 39, 47]);
+    const toTrack = (pIdx: number, pos: number) => (pos >= 1 && pos <= 51 ? (pos - 1 + pIdx * 13) % 52 : -1);
+    for (let idx = 0; idx < next.length; idx += 1) {
       const step = idx === 0 ? myRoll : 1 + Math.floor(Math.random() * 6);
-      return Math.min(LUDO_GOAL, pos + step);
-    });
+      const candidate = next[idx] + step;
+      if (candidate <= LUDO_GOAL) next[idx] = candidate;
+      const landed = toTrack(idx, next[idx]);
+      if (landed !== -1 && !safe.has(landed)) {
+        for (let other = 0; other < next.length; other += 1) {
+          if (other !== idx && toTrack(other, next[other]) === landed) next[other] = 0;
+        }
+      }
+    }
     setLudoPos(next);
 
     const winnerIdx = next.findIndex((p) => p >= LUDO_GOAL);
@@ -1080,104 +1123,73 @@ export default function GreedyGameModal({ visible, roomId, initialGame, onClose 
                 <View style={styles.ludoTop}>
                   <View style={styles.ludoTitleWrap}>
                     <Dices size={14} color="#F5D08A" />
-                    <Text style={styles.ludoTitle}>Party Ludo • 3.6x Pot</Text>
+                    <Text style={styles.ludoTitle}>Real Ludo • 3.6x Pot</Text>
                     <View style={[styles.ludoTurnPill, ludoActive && styles.ludoTurnPillActive]}>
                       <Text style={[styles.ludoTurnText, ludoActive && { color: '#05060A' }]}>
                         {ludoActive ? 'LIVE' : 'READY'}
                       </Text>
                     </View>
                   </View>
-                  <TouchableOpacity
-                    onPress={startOrRollLudo}
-                    disabled={spinning}
-                    style={styles.ludoRollChip}
-                    activeOpacity={0.85}
-                  >
+                  <TouchableOpacity onPress={startOrRollLudo} disabled={spinning} style={styles.ludoRollChip} activeOpacity={0.85}>
                     <DiceFace value={lastRoll ?? 6} size={22} />
                     <Text style={styles.ludoRollTag}>{lastRoll ? `+${lastRoll}` : 'ROLL'}</Text>
                   </TouchableOpacity>
                 </View>
 
-                <View style={styles.ludoGrid}>
-                  {Array.from({ length: 7 }, (_, r) => (
-                    <View key={r} style={styles.ludoGridRow}>
-                      {Array.from({ length: 7 }, (_, c) => {
-                        const isTL = r < 2 && c < 2;
-                        const isTR = r < 2 && c > 4;
-                        const isBL = r > 4 && c < 2;
-                        const isBR = r > 4 && c > 4;
-                        const isCenter = r === 3 && c === 3;
-                        const trackIdx = TRACK_CELLS.findIndex(
-                          ([tr, tc]) => tr === r && tc === c,
-                        );
-                        const isSafeTile = trackIdx === 0 || trackIdx === 5 || trackIdx === 10 || trackIdx === 15;
+                <View style={styles.ludoGrid15}>
+                  {Array.from({ length: 15 }, (_, r) => (
+                    <View key={r} style={styles.ludoGridRow15}>
+                      {Array.from({ length: 15 }, (_, c) => {
+                        const isCenter = r >= 6 && r <= 8 && c >= 6 && c <= 8 && !(r === 7 && c === 7);
+                        const isHomeCenter = r === 7 && c === 7;
+                        const inP0Home = r >= 0 && r <= 5 && c >= 0 && c <= 5;
+                        const inP1Home = r >= 0 && r <= 5 && c >= 9 && c <= 14;
+                        const inP2Home = r >= 9 && r <= 14 && c >= 9 && c <= 14;
+                        const inP3Home = r >= 9 && r <= 14 && c >= 0 && c <= 5;
+                        const isBaseCell = (inP0Home && ((r === 2 || r === 3) && (c === 2 || c === 3))) ||
+                          (inP1Home && ((r === 2 || r === 3) && (c === 11 || c === 12))) ||
+                          (inP2Home && ((r === 11 || r === 12) && (c === 11 || c === 12))) ||
+                          (inP3Home && ((r === 11 || r === 12) && (c === 2 || c === 3)));
+                        const trackIdx = LUDO_TRACK.findIndex(([tr, tc]) => tr === r && tc === c);
+                        const stretchIdx = LUDO_HOME_STRETCH.findIndex((stretch) => stretch.some(([sr, sc]) => sr === r && sc === c));
+                        const isSafe = trackIdx >= 0 && LUDO_SAFE_TRACK.has(trackIdx);
+                        const isStart = trackIdx >= 0 && LUDO_START_TRACK.includes(trackIdx as any);
 
-                        const pawnsHere = LUDO_PLAYERS.filter((_, pIdx) => {
-                          const pos = ludoPos[pIdx];
-                          if (pos >= LUDO_GOAL) return isCenter;
-                          if (pos === 0) {
-                            return (
-                              (pIdx === 0 && r === 0 && c === 0) ||
-                              (pIdx === 1 && r === 0 && c === 6) ||
-                              (pIdx === 2 && r === 6 && c === 0) ||
-                              (pIdx === 3 && r === 6 && c === 6)
-                            );
-                          }
-                          return trackIdx === (pos - 1 + pIdx * 5) % TRACK_CELLS.length;
-                        });
+                        let bg = '#111827';
+                        let border = 'rgba(255,255,255,0.04)';
+                        if (inP0Home) { bg = LUDO_PLAYERS[0].light; border = LUDO_PLAYERS[0].border; }
+                        if (inP1Home) { bg = LUDO_PLAYERS[1].light; border = LUDO_PLAYERS[1].border; }
+                        if (inP2Home) { bg = LUDO_PLAYERS[2].light; border = LUDO_PLAYERS[2].border; }
+                        if (inP3Home) { bg = LUDO_PLAYERS[3].light; border = LUDO_PLAYERS[3].border; }
+                        if (trackIdx >= 0) { bg = 'rgba(255,255,255,0.08)'; border = 'rgba(255,255,255,0.08)'; }
+                        if (stretchIdx === 0) { bg = 'rgba(34,197,94,0.35)'; border = LUDO_PLAYERS[0].border; }
+                        if (stretchIdx === 1) { bg = 'rgba(59,130,246,0.35)'; border = LUDO_PLAYERS[1].border; }
+                        if (stretchIdx === 2) { bg = 'rgba(245,158,11,0.35)'; border = LUDO_PLAYERS[2].border; }
+                        if (stretchIdx === 3) { bg = 'rgba(239,68,68,0.35)'; border = LUDO_PLAYERS[3].border; }
+                        if (isStart && trackIdx === 0) bg = 'rgba(34,197,94,0.55)';
+                        if (isStart && trackIdx === 13) bg = 'rgba(59,130,246,0.55)';
+                        if (isStart && trackIdx === 26) bg = 'rgba(245,158,11,0.55)';
+                        if (isStart && trackIdx === 39) bg = 'rgba(239,68,68,0.55)';
+                        if (isCenter) { bg = 'rgba(245,208,138,0.28)'; border = 'rgba(245,208,138,0.55)'; }
+                        if (isHomeCenter) { bg = '#FDE68A'; border = '#F5D08A'; }
 
-                        let cellBg = 'rgba(255,255,255,0.03)';
-                        let cornerBorder: string | undefined;
-                        if (isTL) {
-                          cellBg = 'rgba(52,211,153,0.22)';
-                          cornerBorder = 'rgba(52,211,153,0.55)';
-                        } else if (isTR) {
-                          cellBg = 'rgba(244,114,182,0.22)';
-                          cornerBorder = 'rgba(244,114,182,0.4)';
-                        } else if (isBL) {
-                          cellBg = 'rgba(245,208,138,0.22)';
-                          cornerBorder = 'rgba(245,208,138,0.4)';
-                        } else if (isBR) {
-                          cellBg = 'rgba(129,140,248,0.22)';
-                          cornerBorder = 'rgba(129,140,248,0.4)';
-                        } else if (isCenter) {
-                          cellBg = 'rgba(245,208,138,0.34)';
-                        } else if (isSafeTile) {
-                          cellBg = 'rgba(245,208,138,0.12)';
-                        } else if (trackIdx >= 0) {
-                          cellBg = 'rgba(255,255,255,0.09)';
-                        }
+                        const pawnsHere = LUDO_PLAYERS.map((pl, pIdx) => {
+                          const [pr, pc] = ludoCellForPlayer(pIdx, ludoPos[pIdx]);
+                          return pr === r && pc === c ? pl : null;
+                        }).filter(Boolean) as typeof LUDO_PLAYERS[number][];
 
                         return (
-                          <View
-                            key={`${r}-${c}`}
-                            style={[
-                              styles.ludoCell,
-                              {
-                                width: ludoCellSize,
-                                height: ludoCellSize,
-                                backgroundColor: cellBg,
-                                ...(cornerBorder ? { borderColor: cornerBorder } : {}),
-                              },
-                              isCenter && styles.ludoCenterCell,
-                            ]}
-                          >
-                            {isCenter && pawnsHere.length === 0 ? (
-                              <Crown size={13} color="#FDE68A" />
-                            ) : isSafeTile && pawnsHere.length === 0 ? (
-                              <Text style={styles.ludoSafeStar}>★</Text>
+                          <View key={`${r}-${c}`} style={[styles.ludoCell15, { backgroundColor: bg, borderColor: border }]}>
+                            {isHomeCenter ? <Crown size={10} color="#7C2D12" /> : null}
+                            {!isHomeCenter && isSafe ? <Text style={styles.ludoSafeStar}>★</Text> : null}
+                            {isBaseCell && pawnsHere.length === 0 ? <View style={[styles.baseDot, { backgroundColor: inP0Home ? LUDO_PLAYERS[0].color : inP1Home ? LUDO_PLAYERS[1].color : inP2Home ? LUDO_PLAYERS[2].color : LUDO_PLAYERS[3].color }]} /> : null}
+                            {pawnsHere.length > 0 ? (
+                              <View style={styles.pawnCluster}>
+                                {pawnsHere.map((p) => (
+                                  <View key={p.id} style={[styles.pawnDot, { backgroundColor: p.color }]} />
+                                ))}
+                              </View>
                             ) : null}
-                            {r === 0 && c === 1 && ludoEmote ? (
-                              <Text style={styles.ludoCornerEmote}>{ludoEmote}</Text>
-                            ) : null}
-                            <View style={styles.pawnCluster}>
-                              {pawnsHere.map((p) => (
-                                <View
-                                  key={p.id}
-                                  style={[styles.pawnDot, { backgroundColor: p.color }]}
-                                />
-                              ))}
-                            </View>
                           </View>
                         );
                       })}
@@ -1188,14 +1200,7 @@ export default function GreedyGameModal({ visible, roomId, initialGame, onClose 
                 <View style={styles.ludoEmoteRow}>
                   <Text style={styles.ludoEmoteHint}>Quick Emote:</Text>
                   {(['🔥', '😂', '🍀', '⚡'] as const).map((em) => (
-                    <TouchableOpacity
-                      key={em}
-                      style={styles.ludoEmoteBtn}
-                      onPress={() => {
-                        setLudoEmote(em);
-                        setTimeout(() => setLudoEmote(null), 1400);
-                      }}
-                    >
+                    <TouchableOpacity key={em} style={styles.ludoEmoteBtn} onPress={() => { setLudoEmote(em); setTimeout(() => setLudoEmote(null), 1400); }}>
                       <Text style={{ fontSize: 13 }}>{em}</Text>
                     </TouchableOpacity>
                   ))}
@@ -1211,9 +1216,7 @@ export default function GreedyGameModal({ visible, roomId, initialGame, onClose 
                         <View key={pl.id} style={styles.ludoLegendItem}>
                           <View style={styles.ludoLegendTop}>
                             <View style={[styles.legendDot, { backgroundColor: pl.color }]} />
-                            <Text style={styles.ludoSteps} numberOfLines={1}>
-                              {isLeading ? '👑 ' : ''}{pl.name} {ludoPos[idx]}/{LUDO_GOAL}
-                            </Text>
+                            <Text style={styles.ludoSteps} numberOfLines={1}>{isLeading ? '👑 ' : ''}{pl.name} {ludoPos[idx]}/{LUDO_GOAL}</Text>
                           </View>
                           <View style={styles.ludoBarTrack}>
                             <View style={[styles.ludoBarFill, { width: `${pct}%`, backgroundColor: pl.color }]} />
@@ -1226,9 +1229,7 @@ export default function GreedyGameModal({ visible, roomId, initialGame, onClose 
 
                 <View style={styles.ludoFoot}>
                   <Trophy size={12} color="#F5D08A" />
-                  <Text style={styles.ludoFootText}>
-                    First to Center wins +{Math.floor(bet * 3.6).toLocaleString()} Coins
-                  </Text>
+                  <Text style={styles.ludoFootText}>Capture on unsafe tiles • Reach center to win +{Math.floor(bet * 3.6).toLocaleString()} Coins</Text>
                 </View>
               </View>
             )}
@@ -1530,24 +1531,30 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.full,
   },
   ludoRollTag: { color: '#F5D08A', fontSize: 12, fontWeight: '800' },
-  ludoGrid: {
+  ludoGrid15: {
     alignSelf: 'center',
-    gap: 3,
-    padding: 6,
-    borderRadius: 12,
-    backgroundColor: '#11131D',
+    gap: 1,
+    padding: 4,
+    borderRadius: 10,
+    backgroundColor: '#0B1020',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.07)',
+    borderColor: 'rgba(255,255,255,0.08)',
   },
-  ludoGridRow: { flexDirection: 'row', gap: 3 },
-  ludoCell: {
-    borderRadius: 6,
+  ludoGridRow15: { flexDirection: 'row', gap: 1 },
+  ludoCell15: {
+    width: 16,
+    height: 16,
+    borderRadius: 3,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.05)',
+    borderWidth: 0.5,
   },
-  ludoCenterCell: { borderColor: '#F5D08A', borderWidth: 1.5 },
+  baseDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    opacity: 0.85,
+  },
   pawnCluster: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -1556,10 +1563,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   pawnDot: {
-    width: 9,
-    height: 9,
-    borderRadius: 4.5,
-    borderWidth: 1.5,
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    borderWidth: 1,
     borderColor: '#FFFFFF',
   },
   ludoLegendRow: {
