@@ -44,8 +44,24 @@ import { fetchLiveKitToken, notifyDmApi } from '../services/api';
 import { AudioSession, LiveKitRoom, VideoTrack, useLocalParticipant, useRoomContext, useTracks } from '../services/livekit';
 import { connectSocketWithAuth, getSocket } from '../services/socket';
 import { ENV } from '../config/env';
-import { Track } from 'livekit-client';
+import { RoomOptions, Track } from 'livekit-client';
 import type { TrackReference } from '@livekit/components-react';
+
+const CALL_ROOM_OPTIONS: RoomOptions = {
+  adaptiveStream: true,
+  dynacast: true,
+  publishDefaults: {
+    simulcast: false, // CRITICAL: Disable multi-layer simulcast for 1v1 calls to prevent HW encoder freeze
+    videoEncoding: {
+      maxBitrate: 1_200_000,
+      maxFramerate: 24,
+    },
+    audioPreset: {
+      maxBitrate: 32_000,
+    },
+    dtx: true,
+  },
+};
 
 function CallMediaBridge({
   muted,
@@ -81,7 +97,6 @@ function CallMediaBridge({
         ? 'default'
         : 'earpiece';
     void AudioSession.selectAudioOutput(outDevice).catch(() => undefined);
-    void AudioSession.setDefaultRemoteAudioTrackVolume(speakerOn ? 1 : 0).catch(() => undefined);
 
     if (room?.remoteParticipants) {
       room.remoteParticipants.forEach((participant) => {
@@ -90,8 +105,8 @@ function CallMediaBridge({
             setVolume?: (v: number) => void;
             mediaStreamTrack?: { enabled: boolean };
           } | undefined;
-          if (track?.setVolume) track.setVolume(speakerOn ? 1 : 0);
-          if (track?.mediaStreamTrack) track.mediaStreamTrack.enabled = speakerOn;
+          if (track?.setVolume) track.setVolume(1);
+          if (track?.mediaStreamTrack) track.mediaStreamTrack.enabled = true;
         });
       });
     }
@@ -104,28 +119,47 @@ function CallMediaBridge({
       echoCancellation: true,
       autoGainControl: true,
     });
-    const facingMode = frontCamera ? 'user' : 'environment';
-    const camPub = localParticipant.getTrackPublication(Track.Source.Camera);
-    if (videoEnabled && camPub?.track && prevFrontRef.current !== frontCamera) {
-      const localTrack = camPub.track as unknown as {
-        restartTrack?: (opts: { facingMode: 'user' | 'environment' }) => Promise<void>;
-      };
-      if (typeof localTrack.restartTrack === 'function') {
-        void localTrack.restartTrack({ facingMode }).catch(() => {
-          void localParticipant.setCameraEnabled(false).then(() =>
-            localParticipant.setCameraEnabled(true, { facingMode }),
-          );
-        });
+    const micPub = localParticipant.getTrackPublication(Track.Source.Microphone);
+    if (micPub?.track) {
+      if (muted) {
+        void micPub.track.mute();
       } else {
-        void localParticipant.setCameraEnabled(false).then(() =>
-          localParticipant.setCameraEnabled(true, { facingMode }),
-        );
+        void micPub.track.unmute();
       }
-    } else {
-      void localParticipant.setCameraEnabled(videoEnabled, { facingMode });
     }
-    prevFrontRef.current = frontCamera;
-  }, [localParticipant, muted, videoEnabled, frontCamera]);
+  }, [localParticipant, muted]);
+
+  useEffect(() => {
+    if (!localParticipant) return;
+    const facingMode = frontCamera ? 'user' : 'environment';
+
+    const syncCamera = async () => {
+      try {
+        if (localParticipant.isCameraEnabled !== videoEnabled) {
+          await localParticipant.setCameraEnabled(videoEnabled, { facingMode });
+        } else if (prevFrontRef.current !== frontCamera && videoEnabled) {
+          const camPub = localParticipant.getTrackPublication(Track.Source.Camera);
+          const localTrack = camPub?.track as unknown as {
+            restartTrack?: (opts: { facingMode: 'user' | 'environment' }) => Promise<void>;
+          } | undefined;
+          if (typeof localTrack?.restartTrack === 'function') {
+            await localTrack.restartTrack({ facingMode }).catch(async () => {
+              await localParticipant.setCameraEnabled(false);
+              await localParticipant.setCameraEnabled(true, { facingMode });
+            });
+          } else {
+            await localParticipant.setCameraEnabled(false);
+            await localParticipant.setCameraEnabled(true, { facingMode });
+          }
+        }
+      } catch (err) {
+        console.warn('[CallMediaBridge] Camera sync warning:', err);
+      }
+      prevFrontRef.current = frontCamera;
+    };
+
+    void syncCamera();
+  }, [localParticipant, videoEnabled, frontCamera]);
 
   useEffect(() => {
     const published = tracks.filter((t) => Boolean(t?.publication?.track));
@@ -437,8 +471,64 @@ export default function ChatScreen() {
   useEffect(() => {
     if (callMode === 'voice' && callTracks.some((t) => !t.participant.isLocal)) {
       setCallMode('video');
+      // Privacy Fix: Keep local camera OFF until local user manually enables it!
     }
   }, [callMode, callTracks]);
+
+  // 1v1 Call Signalling Listeners for Caller & Recipient Sync
+  useEffect(() => {
+    if (!callRoomId || !callTarget) return;
+    const socket = getSocket();
+
+    const onAccepted = (payload: { callRoomId?: string }) => {
+      if (!payload?.callRoomId || payload.callRoomId === callRoomId) {
+        setCallState('connected');
+        if (user && callRoomId) {
+          void fetchLiveKitToken({
+            roomId: callRoomId,
+            userId: user.id,
+            userName: user.name,
+            canPublish: true,
+          }).then((token) => setCallLkToken(token));
+        }
+      }
+    };
+
+    const onEndedOrRejected = (payload: { callRoomId?: string }) => {
+      if (!payload?.callRoomId || payload.callRoomId === callRoomId) {
+        endCurrentCall(false);
+      }
+    };
+
+    socket.on('call:accepted', onAccepted);
+    socket.on('call:ended', onEndedOrRejected);
+    socket.on('call:rejected', onEndedOrRejected);
+
+    return () => {
+      socket.off('call:accepted', onAccepted);
+      socket.off('call:ended', onEndedOrRejected);
+      socket.off('call:rejected', onEndedOrRejected);
+    };
+  }, [callRoomId, callTarget, user, endCurrentCall]);
+
+  useEffect(() => {
+    if (!callStatusEvent || !callRoomId) return;
+    if (callStatusEvent.callRoomId === callRoomId) {
+      if (callStatusEvent.status === 'accepted') {
+        setCallState('connected');
+        if (user && callRoomId) {
+          void fetchLiveKitToken({
+            roomId: callRoomId,
+            userId: user.id,
+            userName: user.name,
+            canPublish: true,
+          }).then((token) => setCallLkToken(token));
+        }
+      } else if (callStatusEvent.status === 'rejected' || callStatusEvent.status === 'ended') {
+        endCurrentCall(false);
+      }
+    }
+  }, [callStatusEvent, callRoomId, user, endCurrentCall]);
 
   useEffect(() => {
     if (!callTarget || callState !== 'connected') return;
@@ -1056,6 +1146,7 @@ export default function ChatScreen() {
               serverUrl={ENV.LIVEKIT_URL}
               token={callLkToken}
               connect
+              options={CALL_ROOM_OPTIONS}
               audioVolume={callSpeaker ? 1 : 0}
               audio={{
                 noiseSuppression: true,
@@ -1095,6 +1186,7 @@ export default function ChatScreen() {
                     trackRef={mainTrack}
                     style={styles.remoteVideoBg}
                     objectFit="cover"
+                    mirror={mainTrack?.participant?.isLocal ? callFrontCamera : false}
                   />
                 ) : (
                   <Image
@@ -1146,6 +1238,7 @@ export default function ChatScreen() {
                             trackRef={pipTrack}
                             style={styles.selfPipImg}
                             objectFit="cover"
+                            mirror={pipTrack?.participant?.isLocal ? callFrontCamera : false}
                           />
                         ) : (
                           <Image
@@ -1181,11 +1274,17 @@ export default function ChatScreen() {
                 >
                   <View style={[styles.callControls, { marginTop: 0 }, isCompact && { gap: 12 }]}>
                     <TouchableOpacity
-                      style={[styles.callCtrlBtn, callMuted && styles.callCtrlActive]}
+                      style={[
+                        styles.callCtrlBtn,
+                        callMuted && { backgroundColor: 'rgba(239, 68, 68, 0.25)', borderColor: '#EF4444', borderWidth: 1 },
+                      ]}
                       onPress={() => setCallMuted((m) => !m)}
+                      activeOpacity={0.8}
                     >
-                      {callMuted ? <MicOff size={20} color="#F8FAFC" /> : <Mic size={20} color="#F8FAFC" />}
-                      <Text style={styles.callCtrlLabel}>{callMuted ? 'Muted' : 'Mic'}</Text>
+                      {callMuted ? <MicOff size={20} color="#EF4444" /> : <Mic size={20} color="#F8FAFC" />}
+                      <Text style={[styles.callCtrlLabel, callMuted && { color: '#EF4444', fontWeight: '800' }]}>
+                        {callMuted ? 'Mic Off' : 'Mute'}
+                      </Text>
                     </TouchableOpacity>
 
                     <TouchableOpacity
@@ -1273,15 +1372,15 @@ export default function ChatScreen() {
                     </TouchableOpacity>
 
                     <TouchableOpacity
-                      style={styles.callCtrlBtn}
-                      onPress={() => {
-                        setCallMode('video');
-                        setCallCameraOn(true);
-                      }}
-                    >
-                      <Video size={20} color="#F8FAFC" />
-                      <Text style={styles.callCtrlLabel}>Video</Text>
-                    </TouchableOpacity>
+                    style={styles.callCtrlBtn}
+                    onPress={() => {
+                      setCallMode('video');
+                      setCallCameraOn(true);
+                    }}
+                  >
+                    <Video size={20} color="#F8FAFC" />
+                    <Text style={styles.callCtrlLabel}>Video</Text>
+                  </TouchableOpacity>
 
                     <TouchableOpacity
                       style={[styles.callCtrlBtn, callSpeaker && styles.callCtrlActive]}

@@ -264,26 +264,34 @@ async function uploadToCloudinary(
   folderPath: string,
   resourceType: 'image' | 'video' | 'raw' = 'image',
 ): Promise<string | null> {
-  if (!ENV.CLOUDINARY_CLOUD_NAME || !ENV.CLOUDINARY_UPLOAD_PRESET) {
+  const cloudName = (ENV.CLOUDINARY_CLOUD_NAME || '').replace(/^["']|["']$/g, '').trim();
+  const uploadPreset = (ENV.CLOUDINARY_UPLOAD_PRESET || '').replace(/^["']|["']$/g, '').trim();
+
+  if (!cloudName || !uploadPreset) {
     return null; // Fallback to Supabase Storage
   }
 
   try {
     const formData = new FormData();
     formData.append('file', fileOrBlob as any);
-    formData.append('upload_preset', ENV.CLOUDINARY_UPLOAD_PRESET);
+    formData.append('upload_preset', uploadPreset);
     formData.append('folder', folderPath);
 
-    const endpoint = `https://api.cloudinary.com/v1_1/${ENV.CLOUDINARY_CLOUD_NAME}/${resourceType}/upload`;
+    const endpoint = `https://api.cloudinary.com/v1_1/${cloudName}/${resourceType}/upload`;
     const res = await fetch(endpoint, {
       method: 'POST',
       body: formData,
     });
 
-    if (!res.ok) return null;
+    if (!res.ok) {
+      const errTxt = await res.text();
+      console.warn('[Cloudinary] Upload response:', res.status, errTxt);
+      return null;
+    }
     const json = await res.json();
     return json.secure_url || null;
-  } catch {
+  } catch (err) {
+    console.warn('[Cloudinary] Upload error, using Supabase fallback:', err);
     return null;
   }
 }

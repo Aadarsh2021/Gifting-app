@@ -275,23 +275,32 @@ function LiveKitMediaSync({
       autoGainControl: true,
     };
     const micPub = localParticipant.getTrackPublication(Track.Source.Microphone);
-    if (!muted && micPub?.track && prevNoiseRef.current !== aiNoiseCancel) {
+    if (muted) {
+      void localParticipant.setMicrophoneEnabled(false);
+      if (micPub?.track) void micPub.track.mute();
+    } else if (micPub?.track && prevNoiseRef.current !== aiNoiseCancel) {
       const localTrack = micPub.track as unknown as {
         restartTrack?: (opts: typeof captureOpts) => Promise<void>;
       };
       if (typeof localTrack.restartTrack === 'function') {
         void localTrack.restartTrack(captureOpts).catch(() => {
-          void localParticipant.setMicrophoneEnabled(false).then(() =>
-            localParticipant.setMicrophoneEnabled(true, captureOpts),
-          );
+          void localParticipant.setMicrophoneEnabled(false).then(() => {
+            void localParticipant.setMicrophoneEnabled(true, captureOpts);
+            if (micPub?.track) void micPub.track.unmute();
+          });
         });
       } else {
-        void localParticipant.setMicrophoneEnabled(false).then(() =>
-          localParticipant.setMicrophoneEnabled(true, captureOpts),
-        );
+        void localParticipant.setMicrophoneEnabled(false).then(() => {
+          void localParticipant.setMicrophoneEnabled(true, captureOpts);
+          if (micPub?.track) void micPub.track.unmute();
+        });
       }
     } else {
       void localParticipant.setMicrophoneEnabled(!muted, captureOpts);
+      if (micPub?.track) {
+        if (muted) void micPub.track.mute();
+        else void micPub.track.unmute();
+      }
     }
     prevNoiseRef.current = aiNoiseCancel;
 
@@ -2250,13 +2259,18 @@ export default function VoiceRoomScreen() {
           <View style={styles.dockLeft}>
             <TouchableOpacity
               onPress={toggleMic}
-              style={[styles.iconCircle, !micMuted && { backgroundColor: '#F5D08A' }]}
+              style={[
+                styles.iconCircle,
+                micMuted
+                  ? { backgroundColor: 'rgba(239, 68, 68, 0.25)', borderColor: '#EF4444', borderWidth: 1 }
+                  : { backgroundColor: '#F5D08A' },
+              ]}
               hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
               accessibilityRole="button"
               accessibilityLabel={micMuted ? 'Unmute microphone' : 'Mute microphone'}
             >
               {micMuted ? (
-                <MicOff size={17} color="#F8FAFC" />
+                <MicOff size={17} color="#EF4444" />
               ) : (
                 <Mic size={17} color="#05060A" />
               )}

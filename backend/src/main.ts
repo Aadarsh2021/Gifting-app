@@ -2066,6 +2066,7 @@ io.on('connection', (socket) => {
       mode: 'voice' | 'video';
     }) => {
       if (!payload?.targetUserId || !payload?.callRoomId) return;
+      socket.join(payload.callRoomId);
       io.to(`user:${payload.targetUserId}`).emit('call:incoming', {
         callRoomId: payload.callRoomId,
         callerUserId: authedUserId,
@@ -2079,19 +2080,30 @@ io.on('connection', (socket) => {
   socket.on(
     'call:accept',
     (payload: { callRoomId: string; callerUserId: string }) => {
-      if (!payload?.callerUserId || !payload?.callRoomId) return;
-      io.to(`user:${payload.callerUserId}`).emit('call:accepted', {
+      if (!payload?.callRoomId) return;
+      socket.join(payload.callRoomId);
+      if (payload.callerUserId) {
+        io.to(`user:${payload.callerUserId}`).emit('call:accepted', {
+          callRoomId: payload.callRoomId,
+          responderUserId: authedUserId,
+        });
+      }
+      io.to(payload.callRoomId).emit('call:accepted', {
         callRoomId: payload.callRoomId,
-        responderUserId: authedUserId,
       });
     },
   );
 
   socket.on(
     'call:reject',
-    (payload: { callRoomId: string; targetUserId: string }) => {
-      if (!payload?.targetUserId || !payload?.callRoomId) return;
-      io.to(`user:${payload.targetUserId}`).emit('call:rejected', {
+    (payload: { callRoomId: string; targetUserId?: string }) => {
+      if (!payload?.callRoomId) return;
+      if (payload.targetUserId) {
+        io.to(`user:${payload.targetUserId}`).emit('call:rejected', {
+          callRoomId: payload.callRoomId,
+        });
+      }
+      io.to(payload.callRoomId).emit('call:rejected', {
         callRoomId: payload.callRoomId,
       });
     },
@@ -2099,9 +2111,14 @@ io.on('connection', (socket) => {
 
   socket.on(
     'call:end',
-    (payload: { callRoomId: string; targetUserId: string }) => {
-      if (!payload?.targetUserId || !payload?.callRoomId) return;
-      io.to(`user:${payload.targetUserId}`).emit('call:ended', {
+    (payload: { callRoomId: string; targetUserId?: string }) => {
+      if (!payload?.callRoomId) return;
+      if (payload.targetUserId) {
+        io.to(`user:${payload.targetUserId}`).emit('call:ended', {
+          callRoomId: payload.callRoomId,
+        });
+      }
+      io.to(payload.callRoomId).emit('call:ended', {
         callRoomId: payload.callRoomId,
       });
     },
