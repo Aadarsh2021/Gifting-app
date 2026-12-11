@@ -148,7 +148,7 @@ function GoLiveLauncher() {
   const [coverIdx, setCoverIdx] = useState(0);
   const [isFamilyOnly, setIsFamilyOnly] = useState(false);
 
-  const launchRoom = ({
+  const launchRoom = async ({
     roomId,
     title: roomTitle,
     category: roomCat,
@@ -160,7 +160,7 @@ function GoLiveLauncher() {
   }: GoLivePayload) => {
     const hostName = user?.name || 'You';
     const hostAvatar = user?.avatar || 'https://i.pravatar.cc/120?u=indigo-you';
-    void createRoom({
+    await createRoom({
       id: roomId,
       title: roomTitle,
       lang: roomLang,
@@ -187,7 +187,7 @@ function GoLiveLauncher() {
 
   const handleGoLive = () => {
     const roomId = `room-${Math.floor(1000 + Math.random() * 9000)}`;
-    launchRoom({
+    void launchRoom({
       roomId,
       title: title.trim() || 'Midnight Music & Chill',
       category,
