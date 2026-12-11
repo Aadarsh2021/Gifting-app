@@ -134,8 +134,9 @@ export default function GiftTrayModal({
       return;
     }
 
+    const isOnlineUser = Boolean(user.id && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(user.id));
     const multiplier =
-      selectedGift.isLucky && Math.random() > 0.65
+      !isOnlineUser && selectedGift.isLucky && Math.random() > 0.65
         ? Math.floor(2 + Math.random() * (selectedGift.maxMultiplier - 1))
         : 1;
     const luckyBonus = multiplier > 1 ? Math.floor(totalCost * 0.25 * multiplier) : 0;
@@ -155,9 +156,12 @@ export default function GiftTrayModal({
       coins: totalCost,
       luckyBonus,
       multiplier,
+      pkSide: pkModeActive ? activeOption?.pkSide : undefined,
+      pkSquadIdx: pkModeActive ? activeOption?.fourWayIdx : undefined,
     });
 
-    updateBalances(-totalCost + luckyBonus, hostPoints);
+    const isSelfGift = !allSeats && recipientName === user.name;
+    updateBalances(-totalCost + luckyBonus, isSelfGift ? hostPoints : 0);
     addTransaction({
       title: `Gift: ${giftLabel} x${combo} -> ${recipientName}`,
       amount: `-${totalCost.toLocaleString()} Coins${luckyBonus > 0 ? ` (+${luckyBonus} Lucky)` : ''}`,

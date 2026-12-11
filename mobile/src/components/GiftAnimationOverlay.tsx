@@ -372,13 +372,26 @@ export default function GiftAnimationOverlay() {
     ]).start();
 
     if (isCar || isJet || isCastle || resolvedFullScreen) {
-      // SVGA / Full-screen animations have their own internal paths.
-      // Do not apply artificial 3D skewing. Just slide/fade them in gracefully.
-      slideXAnim.setValue(0);
-      riseYAnim.setValue(0);
+      // Smooth scale-pop & gentle float so both SVGA/Lottie and 3D SVG fallback look crisp
+      slideXAnim.setValue(isVehicleGift ? -40 : 0);
+      riseYAnim.setValue(18);
       rotYProg.setValue(0);
       rotXProg.setValue(0);
       rotZProg.setValue(0);
+      Animated.parallel([
+        Animated.spring(slideXAnim, {
+          toValue: 0,
+          friction: 6,
+          tension: 70,
+          useNativeDriver: true,
+        }),
+        Animated.timing(riseYAnim, {
+          toValue: -8,
+          duration: durationMs - 250,
+          easing: Easing.out(Easing.quad),
+          useNativeDriver: true,
+        }),
+      ]).start();
     } else {
       // Normal & Lucky gifts (if fallback to static artwork): 3D turntable swing + gentle levitation
       slideXAnim.setValue(0);
@@ -568,7 +581,7 @@ export default function GiftAnimationOverlay() {
           style={[
             styles.comboToast,
             {
-              top: Math.max(insets.top + (vipEntrance ? 106 : 50), 60),
+              top: Math.max(insets.top + (vipEntrance ? 136 : 86), 92),
               transform: [{ translateX: comboSlide }],
             },
           ]}
@@ -637,15 +650,35 @@ export default function GiftAnimationOverlay() {
           ) : null}
 
           {resolvedFullScreen && resolvedAnimUrl ? (
-            <View style={StyleSheet.absoluteFillObject} pointerEvents="none">
-              <GiftMediaPlayer
-                giftId={gid}
-                animationType={resolvedAnimType}
-                animationUrl={resolvedAnimUrl}
-                size={artworkSize}
-                isFullScreen
-              />
-              <View style={[styles.bannerCard, styles.bannerCardMega, styles.bannerCardMegaAbsolute]}>
+            <View style={styles.megaFullWrap} pointerEvents="none">
+              <Animated.View
+                style={[
+                  styles.megaMediaBox,
+                  {
+                    transform: [
+                      { translateX: slideXAnim },
+                      { translateY: riseYAnim },
+                      { scale: scaleAnim },
+                    ],
+                  },
+                ]}
+              >
+                <GiftMediaPlayer
+                  giftId={gid}
+                  animationType={resolvedAnimType}
+                  animationUrl={resolvedAnimUrl}
+                  size={artworkSize}
+                  isFullScreen
+                />
+              </Animated.View>
+              <View
+                style={[
+                  styles.bannerCard,
+                  styles.bannerCardMega,
+                  styles.bannerCardMegaAbsolute,
+                  { bottom: Math.max(insets.bottom + 110, 125) },
+                ]}
+              >
                 <Text style={styles.overlayTitle} numberOfLines={1}>
                   {activeFullGift.senderName} sent {cleanLabel(activeFullGift.name)}
                   {(activeFullGift.comboCount ?? 1) > 1 ? ` x${activeFullGift.comboCount}` : ''}
@@ -909,7 +942,20 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 10,
     paddingHorizontal: 20,
+    paddingBottom: 70,
     zIndex: 15,
+  },
+  megaFullWrap: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingBottom: 70,
+  },
+  megaMediaBox: {
+    width: '100%',
+    height: '72%',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   stageOverlayMega: {
     backgroundColor: 'rgba(5, 6, 10, 0.62)',

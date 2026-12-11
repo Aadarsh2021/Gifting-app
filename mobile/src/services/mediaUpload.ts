@@ -1,6 +1,19 @@
-import { Platform } from 'react-native';
+import { NativeModules, Platform } from 'react-native';
 import { supabase } from './supabase';
 import { ENV } from '../config/env';
+
+function getNativeImagePicker(): any | null {
+  try {
+    const hasNative =
+      Boolean((globalThis as { expo?: { modules?: Record<string, unknown> } })?.expo?.modules?.ExponentImagePicker) ||
+      Boolean(NativeModules?.ExponentImagePicker);
+    if (!hasNative) return null;
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    return require('expo-image-picker');
+  } catch {
+    return null;
+  }
+}
 
 export type MediaFolder = 'avatars' | 'moments' | 'covers' | 'audio';
 
@@ -64,10 +77,12 @@ export async function pickAndUploadImage(
     }
 
     // Native (Android / iOS) via expo-image-picker
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const ImagePicker = require('expo-image-picker');
+    const ImagePicker = getNativeImagePicker();
     if (!ImagePicker?.launchImageLibraryAsync) {
-      return { url: null, error: 'Image picker unavailable. Rebuild dev client to enable gallery.' };
+      return {
+        url: null,
+        error: 'Gallery module not in this APK. Run a fresh Android dev build (`npx eas build -p android --profile development`) to enable photo uploads.',
+      };
     }
 
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -99,12 +114,16 @@ export async function pickAndUploadImage(
     }
 
     // Try Cloudinary 25GB Free Storage First
-    const cUrl = await uploadToCloudinary(blob, `${userId}/${folder}`, 'image');
+    const mimeType = asset.mimeType || 'image/jpeg';
+    const ext = mimeType.split('/')[1] || 'jpg';
+    const cUrl = await uploadToCloudinary(
+      { uri, type: mimeType, name: `upload-${Date.now()}.${ext}` },
+      `${userId}/${folder}`,
+      'image',
+    );
     if (cUrl) return { url: cUrl };
 
     // Fallback: Supabase Storage
-    const mimeType = asset.mimeType || 'image/jpeg';
-    const ext = mimeType.split('/')[1] || 'jpg';
     const path = `${userId}/${folder}/${Date.now()}.${ext}`;
 
     const { error: uploadError } = await supabase.storage
@@ -174,41 +193,31 @@ export async function pickAndUploadAudio(
       return { url: data.publicUrl, durationSec: estSec };
     }
 
-    // Native Document or File Picker fallback
+    // Native Media Picker via expo-image-picker (requires fresh Dev Build APK)
     let fileUri: string | null = null;
-    let mimeType = 'audio/mpeg';
+    let mimeType = 'video/mp4';
 
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const DocumentPicker = require('expo-document-picker');
-      if (DocumentPicker?.getDocumentAsync) {
-        const docRes = await DocumentPicker.getDocumentAsync({
-          type: 'audio/*',
-          copyToCacheDirectory: true,
-        });
-        if (!docRes.canceled && docRes.assets?.[0]?.uri) {
-          fileUri = docRes.assets[0].uri;
-          mimeType = docRes.assets[0].mimeType || 'audio/mpeg';
-        }
-      }
-    } catch {
-      // Document picker fallback
+    const ImagePicker = getNativeImagePicker();
+    if (!ImagePicker?.launchImageLibraryAsync) {
+      return {
+        url: null,
+        durationSec: 0,
+        error: 'Media picker module not in this APK. Run a fresh Android dev build (`npx eas build -p android --profile development`) to enable uploads.',
+      };
     }
 
-    if (!fileUri) {
-      // Fallback Image/Media Picker
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const ImagePicker = require('expo-image-picker');
-      if (ImagePicker?.launchImageLibraryAsync) {
-        const result = await ImagePicker.launchImageLibraryAsync({
-          mediaTypes: ['audios', 'videos'],
-          quality: 0.8,
-        });
-        if (!result.canceled && result.assets?.[0]?.uri) {
-          fileUri = result.assets[0].uri;
-          mimeType = result.assets[0].mimeType || 'audio/mpeg';
-        }
-      }
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm?.granted) {
+      return { url: null, durationSec: 0, error: 'Media permission is required to upload.' };
+    }
+
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['videos'],
+      quality: 0.8,
+    });
+    if (!result.canceled && result.assets?.[0]?.uri) {
+      fileUri = result.assets[0].uri;
+      mimeType = result.assets[0].mimeType || 'video/mp4';
     }
 
     if (!fileUri) {
@@ -229,11 +238,15 @@ export async function pickAndUploadAudio(
     const estSec = Math.min(MAX_AUDIO_DURATION_SEC, Math.max(5, Math.round(blob.size / 16000)));
 
     // Try Cloudinary First
-    const cUrl = await uploadToCloudinary(blob, `${userId}/audio`, 'video');
+    const ext = mimeType.split('/')[1] || 'mp4';
+    const cUrl = await uploadToCloudinary(
+      { uri: fileUri, type: mimeType, name: `audio-${Date.now()}.${ext}` },
+      `${userId}/audio`,
+      'video',
+    );
     if (cUrl) return { url: cUrl, durationSec: estSec };
 
     // Fallback: Supabase Storage
-    const ext = mimeType.split('/')[1] || 'mp3';
     const path = `${userId}/audio/${Date.now()}.${ext}`;
 
     const { error: uploadError } = await supabase.storage
@@ -260,7 +273,7 @@ export async function pickAndUploadAudio(
  * Provides 25GB Free Storage + Automatic WebP Image Optimization.
  */
 async function uploadToCloudinary(
-  fileOrBlob: Blob | File,
+  fileOrBlob: Blob | File | { uri: string; type: string; name: string },
   folderPath: string,
   resourceType: 'image' | 'video' | 'raw' = 'image',
 ): Promise<string | null> {

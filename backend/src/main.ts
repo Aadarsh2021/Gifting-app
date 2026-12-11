@@ -1054,6 +1054,7 @@ async function handleDeleteAccount(req: Request, res: Response) {
           seat.avatar = '';
           seat.muted = true;
           seat.speaking = false;
+          void persistSeatToSupabase(roomId, seat);
           changed = true;
         }
       }
@@ -1420,6 +1421,7 @@ app.get('/api/leaderboard', async (req, res) => {
     period,
     topHosts,
     topGifters,
+    topFamilies: [],
   });
 });
 
@@ -1534,21 +1536,31 @@ const roomThemesByRoom = new Map<string, string>();
 const roomGamesByRoom = new Map<string, RoomGameRound>();
 
 const GREEDY_OPTIONS = [
-  { id: 0, label: 'Mango', mult: 5 },
-  { id: 1, label: 'Cherry', mult: 5 },
-  { id: 2, label: 'Apple', mult: 5 },
-  { id: 3, label: 'Lemon', mult: 5 },
-  { id: 4, label: 'Crown', mult: 10 },
-  { id: 5, label: 'Diamond', mult: 15 },
-  { id: 6, label: 'Pizza', mult: 25 },
-  { id: 7, label: 'Royal Car', mult: 45 },
+  { id: 0, label: 'Mango', mult: 5, weightBps: 1988 },
+  { id: 1, label: 'Cherry', mult: 5, weightBps: 1988 },
+  { id: 2, label: 'Apple', mult: 5, weightBps: 1987 },
+  { id: 3, label: 'Lemon', mult: 5, weightBps: 1987 },
+  { id: 4, label: 'Crown', mult: 10, weightBps: 900 },
+  { id: 5, label: 'Diamond', mult: 15, weightBps: 600 },
+  { id: 6, label: 'Pizza', mult: 25, weightBps: 350 },
+  { id: 7, label: 'Royal Car', mult: 45, weightBps: 200 },
 ];
 
 const DICE_OPTIONS = [
-  { id: 1, label: 'Small (1-3)', mult: 2 },
-  { id: 2, label: 'Big (4-6)', mult: 2 },
-  { id: 3, label: 'Lucky 7', mult: 5 },
+  { id: 1, label: 'Small (1-3)', mult: 2, weightBps: 4500 },
+  { id: 2, label: 'Big (4-6)', mult: 2, weightBps: 4500 },
+  { id: 3, label: 'Lucky 7', mult: 5, weightBps: 1000 },
 ];
+
+function pickWeightedOption<T extends { weightBps: number }>(catalog: readonly T[]): T {
+  const totalWeight = catalog.reduce((sum, item) => sum + item.weightBps, 0);
+  let roll = crypto.randomInt(0, totalWeight);
+  for (const item of catalog) {
+    if (roll < item.weightBps) return item;
+    roll -= item.weightBps;
+  }
+  return catalog[0];
+}
 
 // Phase 2: Multi-User Socket.io Sync (JWT authenticated when Supabase is configured)
 io.use(async (socket, next) => {
@@ -1616,6 +1628,14 @@ async function endHostLiveRooms(hostUserId: string): Promise<void> {
     pkSessions.delete(roomId);
     roomGamesByRoom.delete(roomId);
     micRequestsByRoom.delete(roomId);
+    roomThemesByRoom.delete(roomId);
+    if (supabase) {
+      void supabase
+        .from('room_seats')
+        .update({ user_id: null, user_name: null, avatar_url: null, is_muted: true })
+        .eq('room_id', roomId)
+        .then(() => undefined, () => undefined);
+    }
     io.to(roomId).emit('room:ended', { roomId });
   }
 }
@@ -1637,7 +1657,7 @@ io.on('connection', (socket) => {
     if (supabase) {
       void supabase
         .from('rooms')
-        .update({ listeners_count: Math.max(1, count) })
+        .update({ listeners_count: count })
         .eq('id', roomId)
         .then(() => undefined, () => undefined);
     }
@@ -1655,6 +1675,7 @@ io.on('connection', (socket) => {
           seat.avatar = '';
           seat.muted = true;
           seat.speaking = false;
+          void persistSeatToSupabase(roomId, seat);
           changed = true;
         }
       }
@@ -1719,15 +1740,24 @@ io.on('connection', (socket) => {
   socket.on('room:end', async ({ roomId }: { roomId: string }) => {
     if (!roomId) return;
     if (!isRoomHostOrUnowned(roomId, authedUserId)) return;
+    const hadMemoryRoom = roomHostIds.has(roomId);
     roomHostIds.delete(roomId);
     roomSeats.delete(roomId);
     pkSessions.delete(roomId);
     roomGamesByRoom.delete(roomId);
     micRequestsByRoom.delete(roomId);
+    roomThemesByRoom.delete(roomId);
     if (supabase) {
-      void supabase.from('rooms').update({ is_live: false }).eq('id', roomId);
+      await supabase.from('rooms').update({ is_live: false }).eq('id', roomId);
+      void supabase
+        .from('room_seats')
+        .update({ user_id: null, user_name: null, avatar_url: null, is_muted: true })
+        .eq('room_id', roomId)
+        .then(() => undefined, () => undefined);
     }
-    io.to(roomId).emit('room:ended', { roomId });
+    if (hadMemoryRoom || !authedUserId) {
+      io.to(roomId).emit('room:ended', { roomId });
+    }
     if (authedUserId) {
       void endHostLiveRooms(authedUserId);
     }
@@ -1875,7 +1905,32 @@ io.on('connection', (socket) => {
       coins?: number;
       luckyBonus?: number;
       multiplier?: number;
+      pkSide?: 'red' | 'blue';
+      pkSquadIdx?: number;
     }) => {
+      const applyGiftPkScore = (appliedCoins: number) => {
+        const session = pkSessions.get(payload.roomId);
+        if (!session || session.status !== 'running' || appliedCoins <= 0) return;
+        const hasSquad =
+          typeof payload.pkSquadIdx === 'number' &&
+          payload.pkSquadIdx >= 0 &&
+          payload.pkSquadIdx < 4;
+        if (!hasSquad && payload.pkSide !== 'red' && payload.pkSide !== 'blue') return;
+
+        const secondsLeft = Math.max(0, Math.ceil((session.endsAt - Date.now()) / 1000));
+        const is2xBuff = secondsLeft <= 30;
+        if (hasSquad && payload.pkSquadIdx !== undefined) {
+          session.fourWayScores[payload.pkSquadIdx] += appliedCoins;
+        }
+        if (payload.pkSide === 'blue') session.blueScore += appliedCoins;
+        else session.redScore += appliedCoins;
+
+        io.to(payload.roomId).emit('pk:update', {
+          ...session,
+          secondsLeft,
+          is2xBuff,
+        });
+      };
       const gift = GIFT_CATALOG[Number(payload.giftId)];
       if (!gift) {
         socket.emit('gift:error', { message: 'Unknown gift selected' });
@@ -1949,6 +2004,7 @@ io.on('connection', (socket) => {
             multiplier: authoritativeMultiplier,
             ledger: data,
           });
+          applyGiftPkScore(authoritativeCoins);
           return;
         }
 
@@ -1972,6 +2028,7 @@ io.on('connection', (socket) => {
           multiplier: authoritativeMultiplier,
           ledger: { status: 'ok', host_points: hostPoints, lucky_bonus: authoritativeLuckyBonus },
         });
+        applyGiftPkScore(authoritativeCoins);
         return;
       }
 
@@ -1984,6 +2041,7 @@ io.on('connection', (socket) => {
         multiplier: authoritativeMultiplier,
         ledger: { status: 'ok', host_points: hostPoints, lucky_bonus: authoritativeLuckyBonus },
       });
+      applyGiftPkScore(authoritativeCoins);
     },
   );
 
@@ -2286,7 +2344,7 @@ io.on('connection', (socket) => {
       }
 
       if (supabase && isUuid(authedUserId)) {
-        const { error } = await supabase.rpc('play_room_game_atomic', {
+        const { data: betData, error } = await supabase.rpc('play_room_game_atomic', {
           p_user_id: authedUserId,
           p_bet: betAmount,
           p_payout: 0,
@@ -2295,6 +2353,10 @@ io.on('connection', (socket) => {
         if (error) {
           socket.emit('room:game:error', { message: error.message });
           return;
+        }
+        const updatedCoins = Number(((betData || {}) as { coins?: number }).coins ?? NaN);
+        if (Number.isFinite(updatedCoins)) {
+          socket.emit('room:game:balance', { coins: updatedCoins });
         }
       }
 
@@ -2324,7 +2386,7 @@ setInterval(async () => {
     if (secondsLeft <= 0) {
       round.status = 'resolved';
       const catalog = round.gameType === 'dice' ? DICE_OPTIONS : GREEDY_OPTIONS;
-      const winningOpt = catalog[crypto.randomInt(0, catalog.length)];
+      const winningOpt = pickWeightedOption(catalog);
       const winners: { userId: string; userName: string; payout: number }[] = [];
 
       for (const bet of round.bets) {
@@ -2332,12 +2394,16 @@ setInterval(async () => {
           const payout = bet.amount * winningOpt.mult;
           winners.push({ userId: bet.userId, userName: bet.userName, payout });
           if (supabase && isUuid(bet.userId)) {
-            await supabase.rpc('play_room_game_atomic', {
+            const { data: winData } = await supabase.rpc('play_room_game_atomic', {
               p_user_id: bet.userId,
               p_bet: 0,
               p_payout: payout,
               p_idempotency_key: `win-${round.roundId}-${bet.userId}-${crypto.randomUUID()}`,
             });
+            const winCoins = Number(((winData || {}) as { coins?: number }).coins ?? NaN);
+            if (Number.isFinite(winCoins)) {
+              io.to(`user:${bet.userId}`).emit('room:game:balance', { coins: winCoins, payout });
+            }
           }
           void pushGameTicker({
             userId: bet.userId,

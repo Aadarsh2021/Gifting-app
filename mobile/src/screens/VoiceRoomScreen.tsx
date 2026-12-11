@@ -786,9 +786,23 @@ export default function VoiceRoomScreen() {
       multiplier?: number;
       ledger?: { host_points?: number; lucky_bonus?: number };
     }) => {
-      if (payload.senderId === participantId || payload.senderId === user?.id) return;
-      const hostPoints = payload.ledger?.host_points ?? Math.floor((payload.coins * 75) / 100);
       const luckyBonus = payload.ledger?.lucky_bonus ?? 0;
+      if (payload.senderId === participantId || payload.senderId === user?.id) {
+        if (luckyBonus > 0) {
+          updateBalances(luckyBonus, 0);
+          setMessages((prev) => [
+            ...prev.slice(-30),
+            {
+              id: `rx-lucky-${Date.now()}`,
+              user: 'Lucky Bonus',
+              text: `You won ${payload.multiplier ?? 2}x Lucky (+${luckyBonus.toLocaleString()} Coins)!`,
+              kind: 'system',
+            },
+          ]);
+        }
+        return;
+      }
+      const hostPoints = payload.ledger?.host_points ?? Math.floor((payload.coins * 75) / 100);
       const recipientLabel = payload.allSeats
         ? 'All Seats'
         : payload.receiverId || hostName;
@@ -829,7 +843,12 @@ export default function VoiceRoomScreen() {
           kind: 'gift',
         },
       ]);
-      if (!payload.receiverId || payload.receiverId === user?.id || payload.receiverId === user?.name) {
+      if (
+        !payload.allSeats &&
+        payload.receiverId &&
+        (payload.receiverId === user?.id ||
+          (payload.receiverId === user?.name && payload.senderId !== user?.id))
+      ) {
         updateBalances(0, hostPoints);
       }
     };
@@ -1011,7 +1030,6 @@ export default function VoiceRoomScreen() {
       socket.off('mic:queue', onMicQueue);
       socket.off('mic:resolved', onMicResolved);
       socket.off('room:ended', onRoomEnded);
-      socket.disconnect();
       resetPK();
     };
   }, [route.params.roomId, participantId, totalSeats, user?.id, user?.name, user?.avatar, enqueueGift, syncPK, resetPK, updateBalances]);
@@ -1234,12 +1252,6 @@ export default function VoiceRoomScreen() {
         const targetIdx = selectedOption?.fourWayIdx ?? state.fourWayTargetIdx;
         state.setFourWayTarget(targetIdx);
         boostFourWaySquad(targetIdx, applied);
-        getSocket().emit('pk:score', {
-          roomId: route.params.roomId,
-          side: targetIdx === 0 ? 'red' : 'blue',
-          delta: totalCost,
-          squadIdx: targetIdx,
-        });
       } else {
         const targetSide = selectedOption?.pkSide === 'blue' ? 'blue' : 'red';
         if (targetSide === 'blue') {
@@ -1247,11 +1259,6 @@ export default function VoiceRoomScreen() {
         } else {
           state.syncPK({ redScore: state.redScore + applied });
         }
-        getSocket().emit('pk:score', {
-          roomId: route.params.roomId,
-          side: targetSide,
-          delta: totalCost,
-        });
       }
     }
     setMessages((prev) => [

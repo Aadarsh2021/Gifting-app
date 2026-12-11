@@ -142,6 +142,9 @@ export async function getGoogleOAuthUrl(redirectTo: string): Promise<string> {
     options: {
       redirectTo,
       skipBrowserRedirect: true,
+      queryParams: {
+        prompt: 'select_account',
+      },
     },
   });
   if (error || !data?.url) throw error ?? new Error('Could not start Google sign-in');

@@ -16,18 +16,8 @@ interface Props {
 const hasViewManager = (name: string) =>
   Boolean(UIManager.getViewManagerConfig && UIManager.getViewManagerConfig(name));
 
-let SvgaPlayerNative: React.ComponentType<any> | null = null;
-let SvgaCacheNative: { preload?: (items: string[]) => Promise<void> } | null = null;
-try {
-  // Nitro/native SVGA view — only mount if native binary includes it
-  if (hasViewManager('SvgaPlayer') || hasViewManager('SvgaPlayerView')) {
-    const mod = require('@dasimems/react-native-svga');
-    SvgaPlayerNative = mod.SvgaPlayer ?? null;
-    SvgaCacheNative = mod.SvgaCache ?? null;
-  }
-} catch {
-  SvgaPlayerNative = null;
-}
+const SvgaPlayerNative: React.ComponentType<any> | null = null;
+const SvgaCacheNative: { preload?: (items: string[]) => Promise<void> } | null = null;
 
 let LottieNative: React.ComponentType<any> | null = null;
 try {
@@ -154,8 +144,8 @@ export default function GiftMediaPlayer({
   }
 
   return (
-    <View style={[styles.fallbackWrap, style]} pointerEvents="none">
-      <Gift3DArtwork giftId={giftId} size={size} />
+    <View style={[styles.fallbackWrap, isFullScreen && styles.fullCenter, style]} pointerEvents="none">
+      <Gift3DArtwork giftId={giftId} size={isFullScreen ? Math.round(size * 1.15) : size} />
     </View>
   );
 }
@@ -166,6 +156,13 @@ const styles = StyleSheet.create({
     height: '100%',
   },
   fallbackWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fullCenter: {
+    flex: 1,
+    width: '100%',
+    height: '100%',
     alignItems: 'center',
     justifyContent: 'center',
   },

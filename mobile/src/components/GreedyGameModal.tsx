@@ -217,16 +217,23 @@ export default function GreedyGameModal({ visible, roomId, onClose }: Props) {
         });
       }
     };
+    const onRoomGameBalance = (payload: { coins?: number }) => {
+      if (active && typeof payload?.coins === 'number' && Number.isFinite(payload.coins)) {
+        updateProfile({ coins: payload.coins });
+      }
+    };
     socket.on('game:ticker', onTicker);
     socket.on('room:game:state', onRoomGameState);
     socket.on('room:game:result', onRoomGameResult);
     socket.on('room:game:error', onRoomGameError);
+    socket.on('room:game:balance', onRoomGameBalance);
     return () => {
       active = false;
       socket.off('game:ticker', onTicker);
       socket.off('room:game:state', onRoomGameState);
       socket.off('room:game:result', onRoomGameResult);
       socket.off('room:game:error', onRoomGameError);
+      socket.off('room:game:balance', onRoomGameBalance);
     };
   }, [visible, user?.id, updateBalances]);
 

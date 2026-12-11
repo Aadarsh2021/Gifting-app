@@ -186,10 +186,11 @@ export default function WalletScreen() {
   } = useAppStore();
   const { triggerEntrance } = useGiftStore();
 
-  const [activeTab, setActiveTab] = useState<ProfileTab>('Wallet');
+  const [activeTab, setActiveTab] = useState<ProfileTab>('Profile');
   const [vipVisible, setVipVisible] = useState(false);
   const [rechargeVisible, setRechargeVisible] = useState(false);
   const [settingsVisible, setSettingsVisible] = useState(false);
+  const [editProfileVisible, setEditProfileVisible] = useState(false);
   const [themeModalVisible, setThemeModalVisible] = useState(false);
   const [txVisible, setTxVisible] = useState(false);
   const [referralVisible, setReferralVisible] = useState(false);
@@ -220,6 +221,7 @@ export default function WalletScreen() {
   });
   const [remotePhotos, setRemotePhotos] = useState<string[] | null>(null);
   const [wardrobeFilter, setWardrobeFilter] = useState<WardrobeFilter>('all');
+  const [wardrobeCategory, setWardrobeCategory] = useState<'frames' | 'rides' | 'bubbles' | 'waves'>('frames');
   const [bodyWrapY, setBodyWrapY] = useState(0);
   const [earningsY, setEarningsY] = useState(0);
 
@@ -333,12 +335,16 @@ export default function WalletScreen() {
     { emoji: '🏎️', name: 'Sports Car', count: String(giftWallCounts.car) },
   ];
 
-  const openSettings = () => {
+  const openEditProfile = () => {
     setDraftName(user?.name || 'Indigo User');
     setDraftCity(user?.city || 'Mumbai, IN');
     setDraftLang(user?.language || 'Hindi');
     setDraftBio(bio);
     setDraftVibes(vibeTags);
+    setEditProfileVisible(true);
+  };
+
+  const openSettings = () => {
     setSettingsVisible(true);
   };
 
@@ -359,7 +365,7 @@ export default function WalletScreen() {
       language: draftLang,
     });
     updateBioAndVibes(draftBio, draftVibes);
-    setSettingsVisible(false);
+    setEditProfileVisible(false);
   };
 
   const handleCopyId = () => {
@@ -600,6 +606,15 @@ export default function WalletScreen() {
           <View style={styles.headerBtns}>
             <TouchableOpacity
               style={styles.iconBtn}
+              onPress={openPublicPreview}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              accessibilityRole="button"
+              accessibilityLabel="Preview public profile"
+            >
+              <Eye size={16} color="#CBD5E1" />
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.iconBtn}
               onPress={() => setTxVisible(true)}
               hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
               accessibilityRole="button"
@@ -612,7 +627,7 @@ export default function WalletScreen() {
               onPress={openSettings}
               hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
               accessibilityRole="button"
-              accessibilityLabel="Edit profile and settings"
+              accessibilityLabel="Settings"
             >
               <Settings size={16} color="#CBD5E1" />
             </TouchableOpacity>
@@ -675,7 +690,7 @@ export default function WalletScreen() {
               <Text style={[styles.profileName, isCompact && { fontSize: 19 }]} numberOfLines={1}>
                 {displayName}
               </Text>
-              <TouchableOpacity onPress={openSettings} style={styles.editPill}>
+              <TouchableOpacity onPress={openEditProfile} style={styles.editPill}>
                 <Edit3 size={11} color="#CBD5E1" />
                 <Text style={styles.editPillText}>Edit</Text>
               </TouchableOpacity>
@@ -722,7 +737,7 @@ export default function WalletScreen() {
 
         {/* Clean Underline Tabs */}
         <View style={[styles.tabBar, { paddingHorizontal: horizontalPad }]}>
-          {(['Wallet', 'Wardrobe', 'Profile'] as const).map((tab) => {
+          {(['Profile', 'Wallet', 'Wardrobe'] as const).map((tab) => {
             const active = activeTab === tab;
             return (
               <TouchableOpacity
@@ -1016,47 +1031,68 @@ export default function WalletScreen() {
                   <Text style={styles.payoutSettled}>History →</Text>
                 </TouchableOpacity>
               </View>
-
-              {/* Account Utility List */}
-              <View style={styles.menuCard}>
-                <TouchableOpacity style={styles.menuRow} onPress={() => setVipVisible(true)}>
-                  <View style={styles.menuLeft}>
-                    <Crown size={16} color="#F5D08A" />
-                    <Text style={styles.menuTitle}>VIP &amp; Vanity ID</Text>
-                  </View>
-                  <View style={styles.menuRight}>
-                    <Text style={styles.menuSub}>{user?.vipDaysLeft ?? 30}d left</Text>
-                    <ChevronRight size={16} color="#64748B" />
-                  </View>
-                </TouchableOpacity>
-
-                <TouchableOpacity style={styles.menuRow} onPress={() => setKycVisible(true)}>
-                  <View style={styles.menuLeft}>
-                    <ShieldCheck size={16} color="#34D399" />
-                    <Text style={styles.menuTitle}>Selfie KYC &amp; Safety</Text>
-                  </View>
-                  <View style={styles.menuRight}>
-                    <Text style={[styles.menuSub, { color: '#34D399' }]}>
-                      {user?.kycStatus === 'verified' ? 'Verified' : 'Verify'}
-                    </Text>
-                    <ChevronRight size={16} color="#64748B" />
-                  </View>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[styles.menuRow, { borderBottomWidth: 0 }]}
-                  onPress={deleteAccount}
-                >
-                  <View style={styles.menuLeft}>
-                    <Trash2 size={16} color="#F87171" />
-                    <Text style={[styles.menuTitle, { color: '#F87171' }]}>Delete account</Text>
-                  </View>
-                  <ChevronRight size={16} color="#64748B" />
-                </TouchableOpacity>
-              </View>
             </>
           ) : activeTab === 'Wardrobe' ? (
             <View style={styles.wardrobeWrap}>
+              {/* Competitor-Style Live Equipped Look Showcase */}
+              <LinearGradient
+                colors={['rgba(129,140,248,0.14)', 'rgba(245,208,138,0.08)', '#11131D']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.wardrobeShowcaseCard}
+              >
+                <View style={styles.wardrobeShowcaseLeft}>
+                  <LinearGradient colors={activeFrameColors} style={styles.wardrobeShowcaseRing}>
+                    <View style={styles.wardrobeShowcaseInner}>
+                      {user?.avatar && !avatarFailed ? (
+                        <Image source={{ uri: user.avatar }} style={styles.avatarImg} resizeMode="cover" />
+                      ) : (
+                        <Text style={styles.wardrobeShowcaseInitial}>{displayName.slice(0, 2).toUpperCase()}</Text>
+                      )}
+                    </View>
+                  </LinearGradient>
+                  <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+                    <Text style={styles.wardrobeShowcaseTitle} numberOfLines={1}>
+                      {FRAME_CONFIG[equippedFrame]?.name ?? 'Royal Gold'} Look
+                    </Text>
+                    <Text style={styles.wardrobeShowcaseSub} numberOfLines={1}>
+                      Ride: {equippedRide} · Wave: {MIC_WAVE_CONFIG.find((w) => w.id === equippedMicWave)?.name ?? 'Aurora'}
+                    </Text>
+                  </View>
+                </View>
+                <TouchableOpacity style={styles.previewRideBtn} onPress={previewRideEntrance}>
+                  <Play size={11} color="#05060A" />
+                  <Text style={styles.previewRideText}>Preview</Text>
+                </TouchableOpacity>
+              </LinearGradient>
+
+              {/* Category Sub-Tabs (Frames / Rides / Bubbles / Mic Waves) */}
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.wardrobeCatRow}
+              >
+                {([
+                  { id: 'frames', label: 'Frames' },
+                  { id: 'rides', label: 'Entry Rides' },
+                  { id: 'bubbles', label: 'Bubbles' },
+                  { id: 'waves', label: 'Mic Waves' },
+                ] as const).map((cat) => {
+                  const active = wardrobeCategory === cat.id;
+                  return (
+                    <TouchableOpacity
+                      key={cat.id}
+                      onPress={() => setWardrobeCategory(cat.id)}
+                      style={[styles.wardrobeCatChip, active && styles.wardrobeCatChipActive]}
+                    >
+                      <Text style={[styles.wardrobeCatText, active && styles.wardrobeCatTextActive]}>
+                        {cat.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+
               {/* Owned / Shop Filter + Coin Balance */}
               <View style={styles.wardrobeFilterRow}>
                 <View style={styles.wardrobeFilterPills}>
@@ -1091,7 +1127,7 @@ export default function WalletScreen() {
               </View>
 
               {/* Avatar Frames */}
-              {(() => {
+              {wardrobeCategory === 'frames' && (() => {
                 const items = (Object.keys(FRAME_CONFIG) as AvatarFrameId[]).filter((id) => {
                   const owned = ownedFrames.includes(id);
                   if (wardrobeFilter === 'owned') return owned;
@@ -1100,7 +1136,6 @@ export default function WalletScreen() {
                 });
                 return (
                   <View style={styles.wardrobeSection}>
-                    <Text style={styles.wardrobeTitle}>Avatar frames</Text>
                     {items.length === 0 ? (
                       <Text style={styles.wardrobeEmptyText}>
                         {wardrobeFilter === 'shop' ? 'All avatar frames owned!' : 'No frames owned yet.'}
@@ -1125,7 +1160,13 @@ export default function WalletScreen() {
                                 <Text style={styles.validityText}>{cfg.validity}</Text>
                               </View>
                               <LinearGradient colors={cfg.colors} style={styles.framePreviewRing}>
-                                <View style={styles.framePreviewCore} />
+                                <View style={styles.framePreviewCore}>
+                                  {user?.avatar && !avatarFailed ? (
+                                    <Image source={{ uri: user.avatar }} style={styles.avatarImg} resizeMode="cover" />
+                                  ) : (
+                                    <Text style={styles.framePreviewInitial}>{displayName.slice(0, 1).toUpperCase()}</Text>
+                                  )}
+                                </View>
                               </LinearGradient>
                               <Text style={styles.wardrobeItemName} numberOfLines={1}>
                                 {cfg.name}
@@ -1150,7 +1191,7 @@ export default function WalletScreen() {
               })()}
 
               {/* Entry Rides */}
-              {(() => {
+              {wardrobeCategory === 'rides' && (() => {
                 const items = RIDE_CONFIG.filter((r) => {
                   const owned = ownedRides.includes(r.id);
                   if (wardrobeFilter === 'owned') return owned;
@@ -1159,13 +1200,6 @@ export default function WalletScreen() {
                 });
                 return (
                   <View style={styles.wardrobeSection}>
-                    <View style={styles.wardrobeHeaderRow}>
-                      <Text style={styles.wardrobeTitle}>Entry rides</Text>
-                      <TouchableOpacity style={styles.previewRideBtn} onPress={previewRideEntrance}>
-                        <Play size={11} color="#05060A" />
-                        <Text style={styles.previewRideText}>Preview</Text>
-                      </TouchableOpacity>
-                    </View>
                     {items.length === 0 ? (
                       <Text style={styles.wardrobeEmptyText}>
                         {wardrobeFilter === 'shop' ? 'All entry rides owned!' : 'No rides owned yet.'}
@@ -1226,7 +1260,7 @@ export default function WalletScreen() {
               })()}
 
               {/* Chat Bubbles */}
-              {(() => {
+              {wardrobeCategory === 'bubbles' && (() => {
                 const items = BUBBLE_CONFIG.filter((b) => {
                   const owned = ownedChatBubbles.includes(b.id);
                   if (wardrobeFilter === 'owned') return owned;
@@ -1235,10 +1269,6 @@ export default function WalletScreen() {
                 });
                 return (
                   <View style={styles.wardrobeSection}>
-                    <View style={styles.wardrobeHeaderRow}>
-                      <Text style={styles.wardrobeTitle}>Chat bubbles</Text>
-                      <MessageCircle size={15} color="#94A3B8" />
-                    </View>
                     {items.length === 0 ? (
                       <Text style={styles.wardrobeEmptyText}>
                         {wardrobeFilter === 'shop' ? 'All chat bubbles owned!' : 'No chat bubbles owned yet.'}
@@ -1294,7 +1324,7 @@ export default function WalletScreen() {
               })()}
 
               {/* Mic Waves / Seat Rings */}
-              {(() => {
+              {wardrobeCategory === 'waves' && (() => {
                 const items = MIC_WAVE_CONFIG.filter((w) => {
                   const owned = ownedMicWaves.includes(w.id);
                   if (wardrobeFilter === 'owned') return owned;
@@ -1303,10 +1333,6 @@ export default function WalletScreen() {
                 });
                 return (
                   <View style={styles.wardrobeSection}>
-                    <View style={styles.wardrobeHeaderRow}>
-                      <Text style={styles.wardrobeTitle}>Mic waves &amp; seat rings</Text>
-                      <Radio size={15} color="#94A3B8" />
-                    </View>
                     {items.length === 0 ? (
                       <Text style={styles.wardrobeEmptyText}>
                         {wardrobeFilter === 'shop' ? 'All mic waves owned!' : 'No mic waves owned yet.'}
@@ -1358,24 +1384,78 @@ export default function WalletScreen() {
             </View>
           ) : (
             <View style={styles.galleryWrap}>
-              {/* Preview Public Profile CTA */}
-              <TouchableOpacity
-                activeOpacity={0.88}
-                style={styles.previewPublicBtn}
-                onPress={openPublicPreview}
-              >
-                <View style={styles.previewPublicLeft}>
-                  <Eye size={16} color="#05060A" />
-                  <Text style={styles.previewPublicText}>Preview Public Profile</Text>
-                </View>
-                <ChevronRight size={16} color="#05060A" />
-              </TouchableOpacity>
+              {/* 2-Column Showcase Row (Club/Family + CP Partner) */}
+              <View style={styles.showcaseRow}>
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  style={styles.showcaseCard}
+                  onPress={() => setVipVisible(true)}
+                >
+                  <View style={styles.showcaseTop}>
+                    <View style={styles.familyBadge}>
+                      <Shield size={16} color="#F5D08A" />
+                    </View>
+                    <ChevronRight size={15} color="#64748B" />
+                  </View>
+                  <Text style={styles.showcaseTitle} numberOfLines={1}>
+                    {familyName || 'Join Club'}
+                  </Text>
+                  <Text style={styles.showcaseSub} numberOfLines={1}>
+                    {familyName
+                      ? joinedClubRoom
+                        ? `${joinedClubRoom.listeners} live`
+                        : 'Active Club'
+                      : 'VIP & Squads'}
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  style={styles.showcaseCard}
+                  onPress={() =>
+                    cpPartner
+                      ? setViewedProfile({ name: cpPartner.name, avatar: cpPartner.avatar })
+                      : setListModal('following')
+                  }
+                >
+                  <View style={styles.showcaseTop}>
+                    <View style={styles.familyBadge}>
+                      <Heart size={16} color="#FB7185" />
+                    </View>
+                    {cpPartner ? (
+                      <TouchableOpacity
+                        onPress={() =>
+                          setDialog({
+                            title: 'Unbind CP?',
+                            message: `Remove CP bond with ${cpPartner.name}?`,
+                            tone: 'danger',
+                            cancelLabel: 'Cancel',
+                            confirmLabel: 'Unbind',
+                            onConfirm: breakCpBond,
+                          })
+                        }
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      >
+                        <Text style={styles.unbindMiniText}>Unbind</Text>
+                      </TouchableOpacity>
+                    ) : (
+                      <ChevronRight size={15} color="#64748B" />
+                    )}
+                  </View>
+                  <Text style={styles.showcaseTitle} numberOfLines={1}>
+                    {cpPartner ? `${cpPartner.name}` : 'CP Partner'}
+                  </Text>
+                  <Text style={styles.showcaseSub} numberOfLines={1}>
+                    {cpPartner ? `Lv.${cpPartner.level} · ${cpPartner.ringName}` : 'Tap to pair'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
 
               {/* Bio & Vibe Tags */}
               <View style={styles.bioCard}>
                 <View style={styles.wardrobeHeaderRow}>
                   <Text style={styles.wardrobeTitle}>About &amp; Vibes</Text>
-                  <TouchableOpacity style={styles.editPill} onPress={openSettings}>
+                  <TouchableOpacity style={styles.editPill} onPress={openEditProfile}>
                     <Edit3 size={11} color="#CBD5E1" />
                     <Text style={styles.editPillText}>Edit</Text>
                   </TouchableOpacity>
@@ -1437,78 +1517,6 @@ export default function WalletScreen() {
                   ))}
                 </View>
               </View>
-
-              {/* Family */}
-              <TouchableOpacity
-                activeOpacity={0.85}
-                style={styles.familyCard}
-                onPress={() => setVipVisible(true)}
-              >
-                <View style={styles.familyLeft}>
-                  <View style={styles.familyBadge}>
-                    <Shield size={18} color="#F5D08A" />
-                  </View>
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={styles.familyTitle} numberOfLines={1}>
-                      {familyName || 'Join a Club / Family'}
-                    </Text>
-                    <Text style={styles.familySub} numberOfLines={1}>
-                      {familyName
-                        ? joinedClubRoom
-                          ? `${joinedClubRoom.listeners} live · ${joinedClubRoom.lang} · Active Club`
-                          : 'Club Member · Tap for VIP & perks'
-                        : 'Tap to unlock VIP perks & squad rooms'}
-                    </Text>
-                  </View>
-                </View>
-                <ChevronRight size={18} color="#64748B" />
-              </TouchableOpacity>
-
-              {/* CP Partner */}
-              <TouchableOpacity
-                activeOpacity={0.85}
-                style={styles.familyCard}
-                onPress={() =>
-                  cpPartner
-                    ? setViewedProfile({ name: cpPartner.name, avatar: cpPartner.avatar })
-                    : setListModal('following')
-                }
-              >
-                <View style={styles.familyLeft}>
-                  <View style={styles.familyBadge}>
-                    <Heart size={18} color="#FB7185" />
-                  </View>
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={styles.familyTitle} numberOfLines={1}>
-                      {cpPartner ? `${cpPartner.name} (CP Lv.${cpPartner.level})` : 'No CP partner'}
-                    </Text>
-                    <Text style={styles.familySub} numberOfLines={1}>
-                      {cpPartner
-                        ? `${cpPartner.ringName} · ${cpPartner.cpPoints.toLocaleString()} pts`
-                        : 'Open a user profile to propose CP'}
-                    </Text>
-                  </View>
-                </View>
-                {cpPartner ? (
-                  <TouchableOpacity
-                    onPress={() =>
-                      setDialog({
-                        title: 'Unbind CP?',
-                        message: `Remove CP bond with ${cpPartner.name}?`,
-                        tone: 'danger',
-                        cancelLabel: 'Cancel',
-                        confirmLabel: 'Unbind',
-                        onConfirm: breakCpBond,
-                      })
-                    }
-                    style={styles.unfollowBtn}
-                  >
-                    <Text style={styles.unfollowText}>Unbind</Text>
-                  </TouchableOpacity>
-                ) : (
-                  <ChevronRight size={18} color="#64748B" />
-                )}
-              </TouchableOpacity>
 
               {/* Highlights Photo Grid */}
               <View style={styles.wardrobeSection}>
@@ -1574,12 +1582,12 @@ export default function WalletScreen() {
       <VipPerksModal visible={vipVisible} onClose={() => setVipVisible(false)} />
       <CoinRechargeModal visible={rechargeVisible} onClose={() => setRechargeVisible(false)} />
 
-      {/* Settings & Edit Profile Modal */}
+      {/* Dedicated Edit Profile Modal */}
       <Modal
-        visible={settingsVisible}
+        visible={editProfileVisible}
         transparent
         animationType="slide"
-        onRequestClose={() => setSettingsVisible(false)}
+        onRequestClose={() => setEditProfileVisible(false)}
       >
         <KeyboardAvoidingView
           style={styles.backdrop}
@@ -1600,7 +1608,7 @@ export default function WalletScreen() {
             <View style={styles.sheetHeader}>
               <Text style={styles.sheetTitle}>Edit profile</Text>
               <TouchableOpacity
-                onPress={() => setSettingsVisible(false)}
+                onPress={() => setEditProfileVisible(false)}
                 style={styles.closeBtn}
                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
               >
@@ -1688,27 +1696,133 @@ export default function WalletScreen() {
               </View>
             </ScrollView>
 
-            <TouchableOpacity
-              style={[styles.saveBtn, { backgroundColor: '#11131D', borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)', marginBottom: 8 }]}
-              onPress={() => setThemeModalVisible(true)}
-            >
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, justifyContent: 'center' }}>
-                <Palette size={16} color="#CBD5E1" />
-                <Text style={[styles.saveBtnText, { color: '#CBD5E1' }]}>Change App Theme</Text>
-              </View>
-            </TouchableOpacity>
-
-            <TouchableOpacity style={styles.saveBtn} onPress={saveProfile}>
+            <TouchableOpacity style={[styles.saveBtn, { marginTop: 12 }]} onPress={saveProfile}>
               <Text style={styles.saveBtnText}>Save changes</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity style={styles.logoutBtn} onPress={resetToAuth}>
-              <LogOut size={15} color="#F87171" />
-              <Text style={styles.logoutText}>Log out</Text>
             </TouchableOpacity>
           </View>
           {sheetDialog ? <AppDialogCard {...sheetDialog} onClose={() => setSheetDialog(null)} /> : null}
         </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Dedicated App Settings Modal */}
+      <Modal
+        visible={settingsVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setSettingsVisible(false)}
+      >
+        <View style={styles.backdrop}>
+          <View
+            style={[
+              styles.sheet,
+              {
+                maxWidth: modalMaxWidth,
+                maxHeight: Math.min(Math.round(height * 0.8), 520),
+                paddingHorizontal: horizontalPad,
+                paddingBottom: Math.max(insets.bottom + 16, 24),
+              },
+            ]}
+          >
+            <View style={styles.handle} />
+            <View style={styles.sheetHeader}>
+              <Text style={styles.sheetTitle}>Settings</Text>
+              <TouchableOpacity
+                onPress={() => setSettingsVisible(false)}
+                style={styles.closeBtn}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <X size={16} color={COLORS.textSecondary} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
+              <View style={styles.menuCard}>
+                <TouchableOpacity
+                  style={styles.menuRow}
+                  onPress={() => {
+                    setSettingsVisible(false);
+                    openEditProfile();
+                  }}
+                >
+                  <View style={styles.menuLeft}>
+                    <Edit3 size={16} color="#CBD5E1" />
+                    <Text style={styles.menuTitle}>Edit Profile</Text>
+                  </View>
+                  <ChevronRight size={16} color="#64748B" />
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.menuRow}
+                  onPress={() => {
+                    setSettingsVisible(false);
+                    setThemeModalVisible(true);
+                  }}
+                >
+                  <View style={styles.menuLeft}>
+                    <Palette size={16} color="#818CF8" />
+                    <Text style={styles.menuTitle}>App Theme</Text>
+                  </View>
+                  <ChevronRight size={16} color="#64748B" />
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.menuRow}
+                  onPress={() => {
+                    setSettingsVisible(false);
+                    setVipVisible(true);
+                  }}
+                >
+                  <View style={styles.menuLeft}>
+                    <Crown size={16} color="#F5D08A" />
+                    <Text style={styles.menuTitle}>VIP &amp; Vanity ID</Text>
+                  </View>
+                  <View style={styles.menuRight}>
+                    <Text style={styles.menuSub}>{user?.vipDaysLeft ?? 30}d left</Text>
+                    <ChevronRight size={16} color="#64748B" />
+                  </View>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.menuRow}
+                  onPress={() => {
+                    setSettingsVisible(false);
+                    setKycVisible(true);
+                  }}
+                >
+                  <View style={styles.menuLeft}>
+                    <ShieldCheck size={16} color="#34D399" />
+                    <Text style={styles.menuTitle}>Selfie KYC &amp; Safety</Text>
+                  </View>
+                  <View style={styles.menuRight}>
+                    <Text style={[styles.menuSub, { color: '#34D399' }]}>
+                      {user?.kycStatus === 'verified' ? 'Verified' : 'Verify'}
+                    </Text>
+                    <ChevronRight size={16} color="#64748B" />
+                  </View>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.menuRow, { borderBottomWidth: 0 }]}
+                  onPress={() => {
+                    setSettingsVisible(false);
+                    deleteAccount();
+                  }}
+                >
+                  <View style={styles.menuLeft}>
+                    <Trash2 size={16} color="#F87171" />
+                    <Text style={[styles.menuTitle, { color: '#F87171' }]}>Delete account</Text>
+                  </View>
+                  <ChevronRight size={16} color="#64748B" />
+                </TouchableOpacity>
+              </View>
+
+              <TouchableOpacity style={styles.logoutBtn} onPress={resetToAuth}>
+                <LogOut size={15} color="#F87171" />
+                <Text style={styles.logoutText}>Log out</Text>
+              </TouchableOpacity>
+            </ScrollView>
+          </View>
+        </View>
       </Modal>
 
       {/* Transaction Ledger Modal */}
@@ -2393,8 +2507,51 @@ const styles = StyleSheet.create({
     gap: 7,
   },
   wardrobeCardActive: { borderColor: 'rgba(245,208,138,0.55)', backgroundColor: 'rgba(245,208,138,0.08)' },
-  framePreviewRing: { width: 46, height: 46, borderRadius: 23, padding: 3, alignItems: 'center', justifyContent: 'center' },
-  framePreviewCore: { width: '100%', height: '100%', borderRadius: 20, backgroundColor: '#11131D' },
+  framePreviewRing: { width: 48, height: 48, borderRadius: 24, padding: 3, alignItems: 'center', justifyContent: 'center' },
+  framePreviewCore: { width: '100%', height: '100%', borderRadius: 21, backgroundColor: '#11131D', overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
+  framePreviewInitial: { color: '#F8FAFC', fontSize: 16, fontWeight: '800' },
+  wardrobeShowcaseCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    padding: 12,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: 'rgba(245,208,138,0.22)',
+  },
+  wardrobeShowcaseLeft: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1, minWidth: 0 },
+  wardrobeShowcaseRing: { width: 46, height: 46, borderRadius: 23, padding: 2.5 },
+  wardrobeShowcaseInner: { width: '100%', height: '100%', borderRadius: 21, backgroundColor: '#11131D', overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
+  wardrobeShowcaseInitial: { color: '#F8FAFC', fontSize: 15, fontWeight: '800' },
+  wardrobeShowcaseTitle: { color: '#F8FAFC', fontSize: 13.5, fontWeight: '800' },
+  wardrobeShowcaseSub: { color: '#94A3B8', fontSize: 11.5, fontWeight: '600' },
+  wardrobeCatRow: { gap: 8 },
+  wardrobeCatChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: RADIUS.full,
+    backgroundColor: '#11131D',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+  },
+  wardrobeCatChipActive: { backgroundColor: '#F5D08A', borderColor: '#F5D08A' },
+  wardrobeCatText: { color: '#94A3B8', fontSize: 12, fontWeight: '700' },
+  wardrobeCatTextActive: { color: '#05060A', fontWeight: '900' },
+  showcaseRow: { flexDirection: 'row', gap: 10 },
+  showcaseCard: {
+    flex: 1,
+    backgroundColor: '#11131D',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.06)',
+    padding: 12,
+    gap: 6,
+  },
+  showcaseTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  showcaseTitle: { color: '#F8FAFC', fontSize: 13.5, fontWeight: '800' },
+  showcaseSub: { color: '#94A3B8', fontSize: 11.5, fontWeight: '600' },
+  unbindMiniText: { color: '#F87171', fontSize: 11, fontWeight: '800' },
   rideIconCircle: {
     width: 46,
     height: 46,
