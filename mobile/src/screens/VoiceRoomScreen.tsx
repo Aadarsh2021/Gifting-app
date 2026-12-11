@@ -464,7 +464,9 @@ export default function VoiceRoomScreen() {
   const totalSeats = route.params.seatCount ?? currentRoom?.maxSeats ?? 12;
   const following = followingIds.includes(hostName);
 
-  const isVideoRoom = route.params.category === 'Video';
+  const roomCategory = route.params.category ?? currentRoom?.category ?? 'Party';
+  const isVideoRoom = roomCategory === 'Video';
+  const isGameRoom = roomCategory === 'Game';
   const [micMuted, setMicMuted] = useState(false);
   const [speakerOn, setSpeakerOn] = useState(true);
   const [aiNoiseCancel, setAiNoiseCancel] = useState(true);
@@ -478,6 +480,13 @@ export default function VoiceRoomScreen() {
   const [giftModalVisible, setGiftModalVisible] = useState(false);
   const [giftRecipient, setGiftRecipient] = useState<string>(hostName);
   const [gameModalVisible, setGameModalVisible] = useState(false);
+  const [selectedStageGame, setSelectedStageGame] = useState<'Greedy' | 'Dice' | 'Ludo'>('Greedy');
+  const [stageRoundState, setStageRoundState] = useState<{
+    secondsLeft: number;
+    totalPool: number;
+    betsCount: number;
+    lastResultText?: string;
+  } | null>(null);
   const [listenersVisible, setListenersVisible] = useState(false);
   const [programVisible, setProgramVisible] = useState(false);
   const [micQueueVisible, setMicQueueVisible] = useState(false);
@@ -585,16 +594,16 @@ export default function VoiceRoomScreen() {
   }, [buffPulse, is2xBuff]);
 
   useEffect(() => {
-    if (route.params.category === 'PK') {
+    if (roomCategory === 'PK') {
       startLocalPK('video', undefined, hostName);
     }
-  }, [route.params.category, startLocalPK, hostName]);
+  }, [roomCategory, startLocalPK, hostName]);
 
   useEffect(() => {
-    if (route.params.category === 'Game') {
+    if (roomCategory === 'Game') {
       setGameModalVisible(true);
     }
-  }, [route.params.category]);
+  }, [roomCategory]);
 
   useEffect(() => {
     if (pkStatus !== 'running') return;
@@ -974,6 +983,56 @@ export default function VoiceRoomScreen() {
       }
     };
 
+    const onRoomGameState = (state: {
+      roundId: string;
+      gameType: string;
+      secondsLeft: number;
+      betsCount: number;
+      totalPool: number;
+    }) => {
+      if (!active || !state) return;
+      setStageRoundState((prev) => ({
+        secondsLeft: state.secondsLeft,
+        totalPool: state.totalPool,
+        betsCount: state.betsCount,
+        lastResultText: prev?.lastResultText,
+      }));
+    };
+
+    const onRoomGameResult = (payload: {
+      roundId?: string;
+      gameType?: 'greedy' | 'dice';
+      winningOption?: { id: number; label: string; mult: number };
+      winners?: { userId: string; userName: string; payout: number }[];
+    }) => {
+      if (!active || !payload?.winningOption) return;
+      const winOpt = payload.winningOption;
+      const gameLabel = payload.gameType === 'dice' ? '🎲 Dice Round' : '🎡 Greedy Round';
+      const winnersList = (payload.winners || [])
+        .slice(0, 3)
+        .map((w) => `${w.userName} (+${w.payout.toLocaleString()})`)
+        .join(', ');
+      setStageRoundState({
+        secondsLeft: 0,
+        totalPool: 0,
+        betsCount: 0,
+        lastResultText: winnersList
+          ? `${winOpt.label} (${winOpt.mult}x) • ${winnersList}`
+          : `${winOpt.label} (${winOpt.mult}x) • Next round open!`,
+      });
+      setMessages((prev) => [
+        ...prev.slice(-45),
+        {
+          id: `rg-${payload.roundId || Date.now()}`,
+          user: 'Room Game',
+          text: winnersList
+            ? `${gameLabel}: ${winOpt.label} (${winOpt.mult}x) • Winners: ${winnersList}`
+            : `${gameLabel}: ${winOpt.label} (${winOpt.mult}x) • Next round ready!`,
+          kind: 'system',
+        },
+      ]);
+    };
+
     const onRoomEnded = (payload: { roomId?: string }) => {
       if (payload?.roomId && payload.roomId !== route.params.roomId) return;
       if (!active || isRoomHost) return;
@@ -1003,6 +1062,8 @@ export default function VoiceRoomScreen() {
     socket.on('seat:reaction', onSeatReaction);
     socket.on('mic:queue', onMicQueue);
     socket.on('mic:resolved', onMicResolved);
+    socket.on('room:game:state', onRoomGameState);
+    socket.on('room:game:result', onRoomGameResult);
     socket.on('room:ended', onRoomEnded);
 
     const heartbeatTimer = isRoomHost
@@ -1035,6 +1096,8 @@ export default function VoiceRoomScreen() {
       socket.off('seat:reaction', onSeatReaction);
       socket.off('mic:queue', onMicQueue);
       socket.off('mic:resolved', onMicResolved);
+      socket.off('room:game:state', onRoomGameState);
+      socket.off('room:game:result', onRoomGameResult);
       socket.off('room:ended', onRoomEnded);
       resetPK();
     };
@@ -1436,6 +1499,7 @@ export default function VoiceRoomScreen() {
                 {route.params.title}
               </Text>
               <Text style={styles.roomSub} numberOfLines={1}>
+                {isGameRoom ? '🎮 Game Room • ' : ''}
                 {route.params.roomId} • {activeBgm === 'Off' ? 'Clean Audio' : `♪ ${activeBgm}`}
               </Text>
             </TouchableOpacity>
@@ -2032,6 +2096,75 @@ export default function VoiceRoomScreen() {
           </View>
         ) : null}
 
+        {/* Dedicated Game Room Stage */}
+        {isGameRoom && pkStatus !== 'running' ? (
+          <LinearGradient
+            colors={['#0E2926', '#161332', '#0B0D16']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.gameStageCard}
+          >
+            <View style={styles.gameStageTopRow}>
+              <View style={styles.gameStageBadge}>
+                <Gamepad2 size={11} color="#05060A" />
+                <Text style={styles.gameStageBadgeText}>LIVE GAME ARENA</Text>
+              </View>
+              <View style={styles.gameStageLivePill}>
+                <View style={styles.gameStageLiveDot} />
+                <Text style={styles.gameStageLiveText}>
+                  {stageRoundState && stageRoundState.secondsLeft > 0
+                    ? `⏱ ${stageRoundState.secondsLeft}s • Pot 🪙 ${stageRoundState.totalPool.toLocaleString()}`
+                    : '3 Tables Open'}
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.gameTableRow}>
+              {(
+                [
+                  { id: 'Greedy', emoji: '🎡', title: 'Greedy Wheel', mult: 'Up to 10x', accent: '#F5D08A' },
+                  { id: 'Dice', emoji: '🎲', title: 'Lucky Dice', mult: '1.9x Payout', accent: '#34D399' },
+                  { id: 'Ludo', emoji: '♟️', title: 'Party Ludo', mult: '3.6x Pot', accent: '#F472B6' },
+                ] as const
+              ).map((tbl) => (
+                <TouchableOpacity
+                  key={tbl.id}
+                  activeOpacity={0.88}
+                  onPress={() => {
+                    setSelectedStageGame(tbl.id);
+                    setGameModalVisible(true);
+                  }}
+                  style={[styles.gameTableTile, { borderColor: `${tbl.accent}45` }]}
+                >
+                  <Text style={{ fontSize: 22 }}>{tbl.emoji}</Text>
+                  <Text style={styles.gameTableTitle} numberOfLines={1}>{tbl.title}</Text>
+                  <View style={[styles.gameTableMultPill, { backgroundColor: `${tbl.accent}20` }]}>
+                    <Text style={[styles.gameTableMultText, { color: tbl.accent }]}>{tbl.mult}</Text>
+                  </View>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <View style={styles.gameStageBottomRow}>
+              <Text style={styles.gameStageSub} numberOfLines={1}>
+                {stageRoundState?.lastResultText
+                  ? `Last: ${stageRoundState.lastResultText}`
+                  : 'Hop on mic & tap any table to bet with the room'}
+              </Text>
+              <TouchableOpacity
+                onPress={() => setGameModalVisible(true)}
+                activeOpacity={0.9}
+                style={styles.gameStagePlayBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Open game arena"
+              >
+                <Gamepad2 size={13} color="#05060A" />
+                <Text style={styles.gameStagePlayText}>Enter Table</Text>
+              </TouchableOpacity>
+            </View>
+          </LinearGradient>
+        ) : null}
+
         {/* Responsive Mic Seat Grid */}
         {(!isVideoRoom && pkStatus !== 'running') || (pkStatus === 'running' && pkMode === 'voice') ? (
           <ScrollView
@@ -2432,6 +2565,7 @@ export default function VoiceRoomScreen() {
         <GreedyGameModal
           visible={gameModalVisible}
           roomId={route.params.roomId}
+          initialGame={selectedStageGame}
           onClose={() => setGameModalVisible(false)}
         />
         <PenaltyWheelModal
@@ -3077,6 +3211,112 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(245,208,138,0.28)',
     gap: 8,
+  },
+  gameStageCard: {
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: 'rgba(52,211,153,0.4)',
+  },
+  gameStageTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  gameStageLivePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(5,6,10,0.65)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: RADIUS.full,
+  },
+  gameStageLiveDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#34D399',
+  },
+  gameStageLiveText: {
+    color: '#E2E8F0',
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  gameTableRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  gameTableTile: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(13,15,24,0.82)',
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingVertical: 9,
+    paddingHorizontal: 6,
+  },
+  gameTableTitle: {
+    color: '#F8FAFC',
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+  gameTableMultPill: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: RADIUS.full,
+  },
+  gameTableMultText: {
+    fontSize: 9.5,
+    fontWeight: '900',
+  },
+  gameStageBottomRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  gameStageBadge: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#34D399',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADIUS.full,
+  },
+  gameStageBadgeText: {
+    color: '#05060A',
+    fontSize: 9.5,
+    fontWeight: '900',
+    letterSpacing: 0.4,
+  },
+  gameStageSub: {
+    flex: 1,
+    color: '#CBD5E1',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  gameStagePlayBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#F5D08A',
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    borderRadius: RADIUS.full,
+  },
+  gameStagePlayText: {
+    color: '#05060A',
+    fontSize: 12,
+    fontWeight: '900',
   },
   pkHeaderRow: {
     flexDirection: 'row',

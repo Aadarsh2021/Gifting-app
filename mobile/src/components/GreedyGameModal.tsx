@@ -12,15 +12,17 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { G, Path, Circle, Text as SvgText, Polygon } from 'react-native-svg';
-import { Coins, Crown, Dices, Sparkles, Trophy, X } from 'lucide-react-native';
+import { Coins, Crown, Dices, Plus, Sparkles, Trophy, X } from 'lucide-react-native';
 import { LinearGradient } from './LinearGradient';
 import { RADIUS } from '../theme/tokens';
 import { useAppStore } from '../store/useAppStore';
 import { AppDialogCard, AppDialogConfig } from './AppDialog';
+import CoinRechargeModal from './CoinRechargeModal';
 import { playRoomGame } from '../services/api';
 import { isUuid } from '../services/supabase';
 import { getSocket } from '../services/socket';
 import { ENV } from '../config/env';
+import { triggerGiftFeedback } from '../services/giftAudio';
 
 function formatCompactCoins(coins: number): string {
   if (coins >= 1_000_000_000) return `${(coins / 1_000_000_000).toFixed(1).replace(/\.0$/, '')}B`;
@@ -32,6 +34,7 @@ function formatCompactCoins(coins: number): string {
 interface WheelSlice {
   id: number;
   name: string;
+  emoji: string;
   short: string;
   multiplier: number;
   winChance: number;
@@ -39,21 +42,23 @@ interface WheelSlice {
 }
 
 const GREEDY_SLICES: WheelSlice[] = [
-  { id: 0, name: 'Pizza', short: '2x', multiplier: 2, winChance: 47.5, color: '#3730A3' },
-  { id: 1, name: 'Chai', short: '2x', multiplier: 2, winChance: 47.5, color: '#0F766E' },
-  { id: 2, name: 'Crown', short: '10x', multiplier: 10, winChance: 9.5, color: '#B45309' },
-  { id: 3, name: 'Burger', short: '2x', multiplier: 2, winChance: 47.5, color: '#5B21B6' },
-  { id: 4, name: 'Trophy', short: '5x', multiplier: 5, winChance: 19, color: '#9D174D' },
-  { id: 5, name: 'Donut', short: '2x', multiplier: 2, winChance: 47.5, color: '#1E40AF' },
-  { id: 6, name: 'Gem', short: '5x', multiplier: 5, winChance: 19, color: '#86198F' },
-  { id: 7, name: 'Fire', short: '2x', multiplier: 2, winChance: 47.5, color: '#065F46' },
+  { id: 0, name: 'Pizza', emoji: '🍕', short: '2x', multiplier: 2, winChance: 47.5, color: '#3730A3' },
+  { id: 1, name: 'Chai', emoji: '☕', short: '2x', multiplier: 2, winChance: 47.5, color: '#0F766E' },
+  { id: 2, name: 'Crown', emoji: '👑', short: '10x', multiplier: 10, winChance: 9.5, color: '#B45309' },
+  { id: 3, name: 'Burger', emoji: '🍔', short: '2x', multiplier: 2, winChance: 47.5, color: '#5B21B6' },
+  { id: 4, name: 'Trophy', emoji: '🏆', short: '5x', multiplier: 5, winChance: 19, color: '#9D174D' },
+  { id: 5, name: 'Donut', emoji: '🍩', short: '2x', multiplier: 2, winChance: 47.5, color: '#1E40AF' },
+  { id: 6, name: 'Gem', emoji: '💎', short: '5x', multiplier: 5, winChance: 19, color: '#86198F' },
+  { id: 7, name: 'Fire', emoji: '🔥', short: '2x', multiplier: 2, winChance: 47.5, color: '#065F46' },
 ];
 
 const GREEDY_TIERS = [
-  { label: '2x Food', sliceIndices: [0, 1, 3, 5, 7], multiplier: 2, winChance: 47.5, odds: '47.5%' },
-  { label: '5x Star', sliceIndices: [4, 6], multiplier: 5, winChance: 19, odds: '19%' },
-  { label: '10x Crown', sliceIndices: [2], multiplier: 10, winChance: 9.5, odds: '9.5%' },
+  { label: 'Food', emoji: '🍕', sliceIndices: [0, 1, 3, 5, 7], multiplier: 2, winChance: 47.5, odds: '47.5%', accent: '#34D399' },
+  { label: 'Star', emoji: '🏆', sliceIndices: [4, 6], multiplier: 5, winChance: 19, odds: '19%', accent: '#F472B6' },
+  { label: 'Crown', emoji: '👑', sliceIndices: [2], multiplier: 10, winChance: 9.5, odds: '9.5%', accent: '#F5D08A' },
 ];
+
+const RIM_BULBS = Array.from({ length: 16 }, (_, i) => i);
 
 interface GameTickerItem {
   id: string;
@@ -63,7 +68,13 @@ interface GameTickerItem {
   game?: string;
 }
 
-const BET_AMOUNTS = [10, 50, 100, 500];
+const BET_CHIPS = [
+  { amount: 10, label: '10', color: '#34D399' },
+  { amount: 50, label: '50', color: '#38BDF8' },
+  { amount: 100, label: '100', color: '#A855F7' },
+  { amount: 500, label: '500', color: '#F59E0B' },
+  { amount: 1000, label: '1K', color: '#FB7185' },
+];
 
 const LUDO_PLAYERS = [
   { id: 'you', name: 'You', color: '#34D399' },
@@ -120,14 +131,15 @@ function DiceFace({ value, size = 64 }: { value: number; size?: number }) {
 interface Props {
   visible: boolean;
   roomId?: string;
+  initialGame?: 'Greedy' | 'Dice' | 'Ludo';
   onClose: () => void;
 }
 
-export default function GreedyGameModal({ visible, roomId, onClose }: Props) {
+export default function GreedyGameModal({ visible, roomId, initialGame, onClose }: Props) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const { user, updateProfile, updateBalances, addTransaction } = useAppStore();
-  const [game, setGame] = useState<'Greedy' | 'Dice' | 'Ludo'>('Greedy');
+  const [game, setGame] = useState<'Greedy' | 'Dice' | 'Ludo'>(initialGame ?? 'Greedy');
   const [bet, setBet] = useState<number>(50);
   const [greedyPick, setGreedyPick] = useState<number>(0);
   const [dicePick, setDicePick] = useState<'Even' | 'Odd'>('Even');
@@ -140,6 +152,17 @@ export default function GreedyGameModal({ visible, roomId, onClose }: Props) {
   const [ludoPos, setLudoPos] = useState<number[]>([0, 0, 0, 0]);
   const [lastRoll, setLastRoll] = useState<number | null>(null);
   const [liveTicker, setLiveTicker] = useState<GameTickerItem[]>([]);
+  const [greedyHistory, setGreedyHistory] = useState<WheelSlice[]>([
+    GREEDY_SLICES[0],
+    GREEDY_SLICES[4],
+    GREEDY_SLICES[1],
+    GREEDY_SLICES[2],
+    GREEDY_SLICES[6],
+  ]);
+  const [diceHistory, setDiceHistory] = useState<number[]>([6, 3, 4, 1, 6]);
+  const [ledTick, setLedTick] = useState(0);
+  const [rechargeOpen, setRechargeOpen] = useState(false);
+  const [ludoEmote, setLudoEmote] = useState<string | null>(null);
   const [roomRound, setRoomRound] = useState<{
     roundId: string;
     gameType: string;
@@ -152,12 +175,30 @@ export default function GreedyGameModal({ visible, roomId, onClose }: Props) {
   const wheelDegRef = useRef(0);
   const wheelSpinAnim = useRef(new Animated.Value(0)).current;
   const diceSpinAnim = useRef(new Animated.Value(0)).current;
+  const resultPopAnim = useRef(new Animated.Value(1)).current;
   const spinTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const isCompact = width < 360;
   const isShort = height < 660;
   const wheelSize = isCompact || isShort ? 156 : 184;
   const ludoCellSize = isCompact ? 24 : 28;
+
+  useEffect(() => {
+    if (visible && initialGame) {
+      setGame(initialGame);
+    }
+  }, [visible, initialGame]);
+
+  useEffect(() => {
+    if (!result?.won) return;
+    resultPopAnim.setValue(0.86);
+    Animated.spring(resultPopAnim, {
+      toValue: 1,
+      friction: 5,
+      tension: 120,
+      useNativeDriver: true,
+    }).start();
+  }, [result, resultPopAnim]);
 
   useEffect(() => {
     if (!visible) return;
@@ -187,25 +228,72 @@ export default function GreedyGameModal({ visible, roomId, onClose }: Props) {
       setRoomRound(state);
     };
     const onRoomGameResult = (payload: {
+      gameType?: 'greedy' | 'dice';
       winningOption: { id: number; label: string; mult: number };
       winners: { userId: string; userName: string; payout: number }[];
     }) => {
-      if (!active) return;
+      if (!active || !payload?.winningOption) return;
       setRoomRound(null);
       const myWin = payload.winners?.find((w) => w.userId === user?.id);
-      if (myWin) {
-        updateBalances(myWin.payout, 0);
-        setResult({
-          won: true,
-          text: `Room Round Winner: ${payload.winningOption.label} (${payload.winningOption.mult}x)! You won +${myWin.payout} Coins!`,
-        });
-      } else {
-        const names = (payload.winners || []).map((w) => w.userName).slice(0, 3).join(', ');
-        setResult({
-          won: false,
-          text: `Room Round: ${payload.winningOption.label} (${payload.winningOption.mult}x)${names ? ` • Winners: ${names}` : ''}`,
-        });
+      const names = (payload.winners || []).map((w) => w.userName).slice(0, 3).join(', ');
+
+      const finishAnnouncement = () => {
+        if (!active) return;
+        if (myWin) {
+          updateBalances(myWin.payout, 0);
+          void triggerGiftFeedback(payload.winningOption.mult >= 5);
+          setResult({
+            won: true,
+            text: `Room Round Winner: ${payload.winningOption.label} (${payload.winningOption.mult}x)! You won +${myWin.payout.toLocaleString()} Coins!`,
+          });
+        } else {
+          setResult({
+            won: false,
+            text: `Room Round: ${payload.winningOption.label} (${payload.winningOption.mult}x)${names ? ` • Winners: ${names}` : ''}`,
+          });
+        }
+      };
+
+      if (payload.gameType === 'dice') {
+        const isOdd = payload.winningOption.id === 2;
+        const pool = isOdd ? [1, 3, 5] : [2, 4, 6];
+        const rolled = pool[Math.floor(Math.random() * pool.length)];
+        diceSpinAnim.setValue(0);
+        Animated.timing(diceSpinAnim, {
+          toValue: 1,
+          duration: 650,
+          easing: Easing.out(Easing.back(1.2)),
+          useNativeDriver: true,
+        }).start();
+        spinTimerRef.current = setTimeout(() => {
+          spinTimerRef.current = null;
+          setRolledFace(rolled);
+          setDiceHistory((prev) => [rolled, ...prev].slice(0, 8));
+          finishAnnouncement();
+        }, 680);
+        return;
       }
+
+      const tier = GREEDY_TIERS[payload.winningOption.id] ?? GREEDY_TIERS[0];
+      const landingIdx = tier.sliceIndices[Math.floor(Math.random() * tier.sliceIndices.length)] ?? 0;
+      const sliceAngle = 360 / GREEDY_SLICES.length;
+      const landingCenterDeg = landingIdx * sliceAngle + sliceAngle / 2;
+      const targetMod = (360 - landingCenterDeg) % 360;
+      const currentMod = wheelDegRef.current % 360;
+      const delta = (targetMod - currentMod + 360) % 360;
+      const nextDeg = wheelDegRef.current + 360 * 3 + delta;
+      wheelDegRef.current = nextDeg;
+      Animated.timing(wheelSpinAnim, {
+        toValue: nextDeg,
+        duration: 1650,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }).start();
+      spinTimerRef.current = setTimeout(() => {
+        spinTimerRef.current = null;
+        setGreedyHistory((prev) => [GREEDY_SLICES[landingIdx], ...prev].slice(0, 8));
+        finishAnnouncement();
+      }, 1700);
     };
     const onRoomGameError = (payload: { message?: string }) => {
       if (active && payload?.message) {
@@ -236,6 +324,25 @@ export default function GreedyGameModal({ visible, roomId, onClose }: Props) {
       socket.off('room:game:balance', onRoomGameBalance);
     };
   }, [visible, user?.id, updateBalances]);
+
+  useEffect(() => {
+    if (!visible) return;
+    const t = setInterval(() => {
+      setLedTick((prev) => (prev + 1) % 2);
+    }, spinning ? 180 : 650);
+    return () => clearInterval(t);
+  }, [visible, spinning]);
+
+  useEffect(() => {
+    if (!result?.won) return;
+    resultPopAnim.setValue(0.9);
+    Animated.spring(resultPopAnim, {
+      toValue: 1,
+      friction: 5,
+      tension: 120,
+      useNativeDriver: true,
+    }).start();
+  }, [result, resultPopAnim]);
 
   useEffect(() => {
     if (!visible && spinTimerRef.current) {
@@ -276,6 +383,8 @@ export default function GreedyGameModal({ visible, roomId, onClose }: Props) {
     spinTimerRef.current = setTimeout(() => {
       spinTimerRef.current = null;
       const landedSlice = GREEDY_SLICES[landingIdx];
+      setGreedyHistory((prev) => [landedSlice, ...prev].slice(0, 8));
+      if (win) void triggerGiftFeedback(landedSlice.multiplier >= 5);
       if (typeof authoritativeCoins === 'number') {
         updateProfile({ coins: authoritativeCoins });
       } else if (payout > 0) {
@@ -313,6 +422,8 @@ export default function GreedyGameModal({ visible, roomId, onClose }: Props) {
     spinTimerRef.current = setTimeout(() => {
       spinTimerRef.current = null;
       setRolledFace(rolled);
+      setDiceHistory((prev) => [rolled, ...prev].slice(0, 8));
+      if (win) void triggerGiftFeedback(false);
       const parity = rolled % 2 === 0 ? 'Even' : 'Odd';
       if (typeof authoritativeCoins === 'number') {
         updateProfile({ coins: authoritativeCoins });
@@ -587,10 +698,19 @@ export default function GreedyGameModal({ visible, roomId, onClose }: Props) {
               <Text style={styles.title}>Room Games</Text>
             </View>
             <View style={styles.headerRight}>
-              <View style={styles.balChip}>
+              <TouchableOpacity
+                onPress={() => setRechargeOpen(true)}
+                activeOpacity={0.85}
+                style={styles.balChip}
+                accessibilityRole="button"
+                accessibilityLabel="Recharge coins"
+              >
                 <Coins size={12} color="#F5D08A" />
                 <Text style={styles.balText} numberOfLines={1}>{formatCompactCoins(user?.coins ?? 0)}</Text>
-              </View>
+                <View style={styles.balPlusPill}>
+                  <Plus size={10} color="#05060A" strokeWidth={3} />
+                </View>
+              </TouchableOpacity>
               <TouchableOpacity
                 onPress={onClose}
                 style={styles.closeBtn}
@@ -624,17 +744,30 @@ export default function GreedyGameModal({ visible, roomId, onClose }: Props) {
 
           {roomId && game !== 'Ludo' ? (
             <View style={styles.roomRoundBanner}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.roomRoundTitle}>
-                  {roomRound
-                    ? `Live Room Round • ${roomRound.secondsLeft}s left`
-                    : 'Shared Room Round (20s)'}
-                </Text>
+              <View style={{ flex: 1, gap: 4 }}>
+                <View style={styles.roomRoundTopRow}>
+                  <View style={styles.liveRoundDot} />
+                  <Text style={styles.roomRoundTitle}>
+                    {roomRound
+                      ? `Live Room Round • ${roomRound.secondsLeft}s`
+                      : 'Shared Room Round (20s)'}
+                  </Text>
+                </View>
                 <Text style={styles.roomRoundSub}>
                   {roomRound
                     ? `${roomRound.betsCount} players • Pool 🪙 ${roomRound.totalPool.toLocaleString()}`
                     : 'Everyone in this room bets together!'}
                 </Text>
+                {roomRound ? (
+                  <View style={styles.roundBarTrack}>
+                    <View
+                      style={[
+                        styles.roundBarFill,
+                        { width: `${Math.min(100, Math.max(5, (roomRound.secondsLeft / 20) * 100))}%` },
+                      ]}
+                    />
+                  </View>
+                ) : null}
               </View>
               <TouchableOpacity
                 style={styles.roomRoundBtn}
@@ -706,12 +839,32 @@ export default function GreedyGameModal({ visible, roomId, onClose }: Props) {
                   )}
                 </ScrollView>
 
+                <View style={styles.historyStrip}>
+                  <Text style={styles.historyLabel}>History</Text>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                    {greedyHistory.map((h, i) => (
+                      <View
+                        key={`${h.id}-${i}`}
+                        style={[
+                          styles.historyChip,
+                          i === 0 && styles.historyChipLatest,
+                          h.multiplier >= 10 && { borderColor: 'rgba(245,208,138,0.6)', backgroundColor: 'rgba(245,208,138,0.14)' },
+                        ]}
+                      >
+                        <Text style={styles.historyChipText}>
+                          {h.emoji} {h.short}
+                        </Text>
+                      </View>
+                    ))}
+                  </ScrollView>
+                </View>
+
                 <View style={styles.wheelStage}>
                   <View style={styles.pointerWrap}>
-                    <Svg width={24} height={18} viewBox="0 0 24 18">
+                    <Svg width={26} height={20} viewBox="0 0 26 20">
                       <Polygon
-                        points="12,18 2,2 22,2"
-                        fill="#F5D08A"
+                        points="13,20 2,2 24,2"
+                        fill="#FDE68A"
                         stroke="#05060A"
                         strokeWidth={2}
                       />
@@ -724,33 +877,57 @@ export default function GreedyGameModal({ visible, roomId, onClose }: Props) {
                         cx={100}
                         cy={100}
                         r={98}
-                        fill="#0D0F18"
+                        fill="#090B12"
                         stroke="#F5D08A"
-                        strokeWidth={3.5}
+                        strokeWidth={4}
                       />
+                      {RIM_BULBS.map((b) => {
+                        const angle = (b * 360) / RIM_BULBS.length;
+                        const pos = polarToCartesian(100, 100, 94.5, angle);
+                        const lit = b % 2 === ledTick;
+                        return (
+                          <Circle
+                            key={b}
+                            cx={pos.x}
+                            cy={pos.y}
+                            r={lit ? 2.6 : 1.8}
+                            fill={lit ? '#FDE68A' : 'rgba(245,208,138,0.28)'}
+                          />
+                        );
+                      })}
                       <G>
                         {GREEDY_SLICES.map((slice, idx) => {
                           const sliceAngle = 360 / GREEDY_SLICES.length;
                           const start = idx * sliceAngle;
                           const end = start + sliceAngle;
                           const mid = start + sliceAngle / 2;
-                          const labelPos = polarToCartesian(100, 100, 62, mid);
-                          const multPos = polarToCartesian(100, 100, 42, mid);
+                          const emojiPos = polarToCartesian(100, 100, 72, mid);
+                          const labelPos = polarToCartesian(100, 100, 52, mid);
+                          const multPos = polarToCartesian(100, 100, 34, mid);
                           const isSelected = GREEDY_TIERS[greedyPick].sliceIndices.includes(idx);
 
                           return (
                             <G key={slice.id}>
                               <Path
-                                d={buildSlicePath(100, 100, 92, start, end)}
+                                d={buildSlicePath(100, 100, 89, start, end)}
                                 fill={slice.color}
-                                stroke={isSelected ? '#FDE68A' : 'rgba(255,255,255,0.22)'}
+                                stroke={isSelected ? '#FDE68A' : 'rgba(255,255,255,0.24)'}
                                 strokeWidth={isSelected ? 2.5 : 1}
                               />
+                              <SvgText
+                                x={emojiPos.x}
+                                y={emojiPos.y}
+                                fontSize={14}
+                                textAnchor="middle"
+                                alignmentBaseline="middle"
+                              >
+                                {slice.emoji}
+                              </SvgText>
                               <SvgText
                                 x={labelPos.x}
                                 y={labelPos.y}
                                 fill="#F8FAFC"
-                                fontSize={10}
+                                fontSize={8.5}
                                 fontWeight="800"
                                 textAnchor="middle"
                                 alignmentBaseline="middle"
@@ -761,7 +938,7 @@ export default function GreedyGameModal({ visible, roomId, onClose }: Props) {
                                 x={multPos.x}
                                 y={multPos.y}
                                 fill="#FDE68A"
-                                fontSize={10.5}
+                                fontSize={9.5}
                                 fontWeight="900"
                                 textAnchor="middle"
                                 alignmentBaseline="middle"
@@ -775,10 +952,10 @@ export default function GreedyGameModal({ visible, roomId, onClose }: Props) {
                       <Circle
                         cx={100}
                         cy={100}
-                        r={20}
+                        r={21}
                         fill="#F5D08A"
                         stroke="#05060A"
-                        strokeWidth={2.5}
+                        strokeWidth={3}
                       />
                       <SvgText
                         x={100}
@@ -788,53 +965,106 @@ export default function GreedyGameModal({ visible, roomId, onClose }: Props) {
                         fontWeight="900"
                         textAnchor="middle"
                       >
-                        SPIN
+                        {spinning ? '...' : 'SPIN'}
                       </SvgText>
                     </Svg>
                   </Animated.View>
+
+                  <TouchableOpacity
+                    onPress={playRound}
+                    disabled={spinning}
+                    style={styles.wheelCenterTap}
+                    accessibilityRole="button"
+                    accessibilityLabel="Spin greedy wheel"
+                  />
                 </View>
 
                 <View style={styles.optionList}>
-                  {GREEDY_TIERS.map((opt, idx) => (
-                    <TouchableOpacity
-                      key={opt.label}
-                      disabled={spinning}
-                      style={[styles.optionCard, greedyPick === idx && styles.optionSelected]}
-                      onPress={() => setGreedyPick(idx)}
-                    >
-                      <Text style={styles.optionLabel}>{opt.label}</Text>
-                      <Text style={styles.optionOdds}>Win {opt.odds}</Text>
-                    </TouchableOpacity>
-                  ))}
+                  {GREEDY_TIERS.map((opt, idx) => {
+                    const active = greedyPick === idx;
+                    return (
+                      <TouchableOpacity
+                        key={opt.label}
+                        disabled={spinning}
+                        style={[
+                          styles.optionCard,
+                          active && {
+                            borderColor: opt.accent,
+                            backgroundColor: 'rgba(245,208,138,0.12)',
+                          },
+                        ]}
+                        onPress={() => setGreedyPick(idx)}
+                      >
+                        <View style={styles.tierTopRow}>
+                          <Text style={styles.tierEmoji}>{opt.emoji}</Text>
+                          <View style={[styles.multBadge, { backgroundColor: opt.accent }]}>
+                            <Text style={styles.multBadgeText}>{opt.multiplier}X</Text>
+                          </View>
+                        </View>
+                        <Text style={styles.optionLabel}>{opt.label}</Text>
+                        <Text style={styles.optionOdds}>
+                          {opt.odds} • +{formatCompactCoins(bet * opt.multiplier)}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
                 </View>
               </View>
             ) : game === 'Dice' ? (
               <View style={styles.diceStageWrap}>
-                <Animated.View
-                  style={{
-                    transform: [{ rotate: diceRotate }, { scale: diceScale }],
-                  }}
+                <LinearGradient
+                  colors={['rgba(6,78,59,0.55)', 'rgba(13,15,24,0.95)']}
+                  style={styles.diceFeltArena}
                 >
-                  <DiceFace value={rolledFace} size={74} />
-                </Animated.View>
-                <Text style={styles.diceHint}>
-                  Last roll: {rolledFace} ({rolledFace % 2 === 0 ? 'Even' : 'Odd'})
-                </Text>
+                  <Animated.View
+                    style={{
+                      transform: [{ rotate: diceRotate }, { scale: diceScale }],
+                    }}
+                  >
+                    <DiceFace value={rolledFace} size={78} />
+                  </Animated.View>
+                  <Text style={styles.diceHint}>
+                    Last Roll: {rolledFace} • {rolledFace % 2 === 0 ? 'EVEN' : 'ODD'}
+                  </Text>
+                  <View style={styles.diceHistRow}>
+                    {diceHistory.map((d, i) => (
+                      <View
+                        key={`${d}-${i}`}
+                        style={[
+                          styles.diceHistChip,
+                          d % 2 === 0 ? styles.diceHistEven : styles.diceHistOdd,
+                          i === 0 && { borderColor: '#F5D08A', borderWidth: 1.5 },
+                        ]}
+                      >
+                        <Text style={styles.diceHistText}>{d}</Text>
+                      </View>
+                    ))}
+                  </View>
+                </LinearGradient>
 
                 <View style={styles.optionList}>
-                  {(['Even', 'Odd'] as const).map((side) => (
-                    <TouchableOpacity
-                      key={side}
-                      disabled={spinning}
-                      style={[styles.optionCard, dicePick === side && styles.optionSelected]}
-                      onPress={() => setDicePick(side)}
-                    >
-                      <Text style={styles.optionLabel}>{side} (1.9x)</Text>
-                      <Text style={styles.optionOdds}>
-                        {side === 'Even' ? 'Roll 2, 4, 6' : 'Roll 1, 3, 5'}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
+                  {(['Even', 'Odd'] as const).map((side) => {
+                    const active = dicePick === side;
+                    return (
+                      <TouchableOpacity
+                        key={side}
+                        disabled={spinning}
+                        style={[styles.optionCard, active && styles.optionSelected]}
+                        onPress={() => setDicePick(side)}
+                      >
+                        <View style={styles.tierTopRow}>
+                          <Text style={styles.tierEmoji}>{side === 'Even' ? '🎲' : '⚡'}</Text>
+                          <View style={[styles.multBadge, { backgroundColor: side === 'Even' ? '#34D399' : '#F472B6' }]}>
+                            <Text style={styles.multBadgeText}>1.9X</Text>
+                          </View>
+                        </View>
+                        <Text style={styles.optionLabel}>{side}</Text>
+                        <Text style={styles.optionOdds}>
+                          {side === 'Even' ? '2, 4, 6' : '1, 3, 5'} • Win +{formatCompactCoins(Math.floor(bet * 1.9))}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
                 </View>
               </View>
             ) : (
@@ -842,14 +1072,22 @@ export default function GreedyGameModal({ visible, roomId, onClose }: Props) {
                 <View style={styles.ludoTop}>
                   <View style={styles.ludoTitleWrap}>
                     <Dices size={14} color="#F5D08A" />
-                    <Text style={styles.ludoTitle}>Party Ludo (3.6x Pot)</Text>
-                  </View>
-                  {lastRoll ? (
-                    <View style={styles.ludoRollChip}>
-                      <DiceFace value={lastRoll} size={22} />
-                      <Text style={styles.ludoRollTag}>+{lastRoll}</Text>
+                    <Text style={styles.ludoTitle}>Party Ludo • 3.6x Pot</Text>
+                    <View style={[styles.ludoTurnPill, ludoActive && styles.ludoTurnPillActive]}>
+                      <Text style={[styles.ludoTurnText, ludoActive && { color: '#05060A' }]}>
+                        {ludoActive ? 'LIVE' : 'READY'}
+                      </Text>
                     </View>
-                  ) : null}
+                  </View>
+                  <TouchableOpacity
+                    onPress={startOrRollLudo}
+                    disabled={spinning}
+                    style={styles.ludoRollChip}
+                    activeOpacity={0.85}
+                  >
+                    <DiceFace value={lastRoll ?? 6} size={22} />
+                    <Text style={styles.ludoRollTag}>{lastRoll ? `+${lastRoll}` : 'ROLL'}</Text>
+                  </TouchableOpacity>
                 </View>
 
                 <View style={styles.ludoGrid}>
@@ -864,6 +1102,7 @@ export default function GreedyGameModal({ visible, roomId, onClose }: Props) {
                         const trackIdx = TRACK_CELLS.findIndex(
                           ([tr, tc]) => tr === r && tc === c,
                         );
+                        const isSafeTile = trackIdx === 0 || trackIdx === 5 || trackIdx === 10 || trackIdx === 15;
 
                         const pawnsHere = LUDO_PLAYERS.filter((_, pIdx) => {
                           const pos = ludoPos[pIdx];
@@ -880,12 +1119,26 @@ export default function GreedyGameModal({ visible, roomId, onClose }: Props) {
                         });
 
                         let cellBg = 'rgba(255,255,255,0.03)';
-                        if (isTL) cellBg = 'rgba(52,211,153,0.18)';
-                        else if (isTR) cellBg = 'rgba(244,114,182,0.18)';
-                        else if (isBL) cellBg = 'rgba(245,208,138,0.2)';
-                        else if (isBR) cellBg = 'rgba(129,140,248,0.2)';
-                        else if (isCenter) cellBg = 'rgba(245,208,138,0.3)';
-                        else if (trackIdx >= 0) cellBg = 'rgba(255,255,255,0.09)';
+                        let cornerBorder: string | undefined;
+                        if (isTL) {
+                          cellBg = 'rgba(52,211,153,0.22)';
+                          cornerBorder = 'rgba(52,211,153,0.55)';
+                        } else if (isTR) {
+                          cellBg = 'rgba(244,114,182,0.22)';
+                          cornerBorder = 'rgba(244,114,182,0.4)';
+                        } else if (isBL) {
+                          cellBg = 'rgba(245,208,138,0.22)';
+                          cornerBorder = 'rgba(245,208,138,0.4)';
+                        } else if (isBR) {
+                          cellBg = 'rgba(129,140,248,0.22)';
+                          cornerBorder = 'rgba(129,140,248,0.4)';
+                        } else if (isCenter) {
+                          cellBg = 'rgba(245,208,138,0.34)';
+                        } else if (isSafeTile) {
+                          cellBg = 'rgba(245,208,138,0.12)';
+                        } else if (trackIdx >= 0) {
+                          cellBg = 'rgba(255,255,255,0.09)';
+                        }
 
                         return (
                           <View
@@ -896,12 +1149,18 @@ export default function GreedyGameModal({ visible, roomId, onClose }: Props) {
                                 width: ludoCellSize,
                                 height: ludoCellSize,
                                 backgroundColor: cellBg,
+                                ...(cornerBorder ? { borderColor: cornerBorder } : {}),
                               },
                               isCenter && styles.ludoCenterCell,
                             ]}
                           >
                             {isCenter && pawnsHere.length === 0 ? (
-                              <Crown size={12} color="#F5D08A" />
+                              <Crown size={13} color="#FDE68A" />
+                            ) : isSafeTile && pawnsHere.length === 0 ? (
+                              <Text style={styles.ludoSafeStar}>★</Text>
+                            ) : null}
+                            {r === 0 && c === 1 && ludoEmote ? (
+                              <Text style={styles.ludoCornerEmote}>{ludoEmote}</Text>
                             ) : null}
                             <View style={styles.pawnCluster}>
                               {pawnsHere.map((p) => (
@@ -918,15 +1177,43 @@ export default function GreedyGameModal({ visible, roomId, onClose }: Props) {
                   ))}
                 </View>
 
-                <View style={styles.ludoLegendRow}>
-                  {LUDO_PLAYERS.map((pl, idx) => (
-                    <View key={pl.id} style={styles.ludoLegendItem}>
-                      <View style={[styles.legendDot, { backgroundColor: pl.color }]} />
-                      <Text style={styles.ludoSteps} numberOfLines={1}>
-                        {pl.name} {ludoPos[idx]}/{LUDO_GOAL}
-                      </Text>
-                    </View>
+                <View style={styles.ludoEmoteRow}>
+                  <Text style={styles.ludoEmoteHint}>Quick Emote:</Text>
+                  {(['🔥', '😂', '🍀', '⚡'] as const).map((em) => (
+                    <TouchableOpacity
+                      key={em}
+                      style={styles.ludoEmoteBtn}
+                      onPress={() => {
+                        setLudoEmote(em);
+                        setTimeout(() => setLudoEmote(null), 1400);
+                      }}
+                    >
+                      <Text style={{ fontSize: 13 }}>{em}</Text>
+                    </TouchableOpacity>
                   ))}
+                </View>
+
+                <View style={styles.ludoLegendRow}>
+                  {(() => {
+                    const maxPos = Math.max(...ludoPos);
+                    return LUDO_PLAYERS.map((pl, idx) => {
+                      const pct = Math.min(100, Math.round((ludoPos[idx] / LUDO_GOAL) * 100));
+                      const isLeading = maxPos > 0 && ludoPos[idx] === maxPos;
+                      return (
+                        <View key={pl.id} style={styles.ludoLegendItem}>
+                          <View style={styles.ludoLegendTop}>
+                            <View style={[styles.legendDot, { backgroundColor: pl.color }]} />
+                            <Text style={styles.ludoSteps} numberOfLines={1}>
+                              {isLeading ? '👑 ' : ''}{pl.name} {ludoPos[idx]}/{LUDO_GOAL}
+                            </Text>
+                          </View>
+                          <View style={styles.ludoBarTrack}>
+                            <View style={[styles.ludoBarFill, { width: `${pct}%`, backgroundColor: pl.color }]} />
+                          </View>
+                        </View>
+                      );
+                    });
+                  })()}
                 </View>
 
                 <View style={styles.ludoFoot}>
@@ -938,19 +1225,26 @@ export default function GreedyGameModal({ visible, roomId, onClose }: Props) {
               </View>
             )}
 
-            {/* Bet Selector */}
+            {/* Casino Chip Selector */}
             <View style={styles.betRow}>
-              <Text style={styles.betLabel}>Entry</Text>
-              {BET_AMOUNTS.map((amt) => {
-                const active = bet === amt;
+              <Text style={styles.betLabel}>Chip</Text>
+              {BET_CHIPS.map((chip) => {
+                const active = bet === chip.amount;
                 return (
                   <TouchableOpacity
-                    key={amt}
+                    key={chip.amount}
                     disabled={spinning || (ludoActive && game === 'Ludo')}
-                    onPress={() => setBet(amt)}
-                    style={[styles.betChip, active && styles.betChipActive]}
+                    onPress={() => setBet(chip.amount)}
+                    style={[
+                      styles.betChip,
+                      { borderColor: active ? chip.color : `${chip.color}55` },
+                      active && {
+                        backgroundColor: chip.color,
+                        transform: [{ translateY: -2 }],
+                      },
+                    ]}
                   >
-                    <Text style={[styles.betText, active && styles.betTextActive]}>{amt}</Text>
+                    <Text style={[styles.betText, active && styles.betTextActive]}>{chip.label}</Text>
                   </TouchableOpacity>
                 );
               })}
@@ -983,16 +1277,23 @@ export default function GreedyGameModal({ visible, roomId, onClose }: Props) {
           </TouchableOpacity>
 
           {result ? (
-            <View style={[styles.resultBox, result.won ? styles.resultWin : styles.resultLose]}>
+            <Animated.View
+              style={[
+                styles.resultBox,
+                result.won ? styles.resultWin : styles.resultLose,
+                result.won ? { transform: [{ scale: resultPopAnim }] } : undefined,
+              ]}
+            >
               <Text
                 style={[
                   styles.resultText,
                   { color: result.won ? '#34D399' : '#CBD5E1' },
                 ]}
               >
+                {result.won ? '🎉 ' : ''}
                 {result.text}
               </Text>
-            </View>
+            </Animated.View>
           ) : null}
 
           <Text style={styles.note}>Fair RNG odds • Coins only</Text>
@@ -1001,6 +1302,7 @@ export default function GreedyGameModal({ visible, roomId, onClose }: Props) {
         {dialog ? (
           <AppDialogCard {...dialog} onClose={() => setDialog(null)} />
         ) : null}
+        <CoinRechargeModal visible={rechargeOpen} onClose={() => setRechargeOpen(false)} />
       </View>
     </Modal>
   );
@@ -1047,6 +1349,15 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   balText: { color: '#F5D08A', fontSize: 12, fontWeight: '800', flexShrink: 1 },
+  balPlusPill: {
+    width: 15,
+    height: 15,
+    borderRadius: 7.5,
+    backgroundColor: '#F5D08A',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 2,
+  },
   closeBtn: {
     width: 30,
     height: 30,
@@ -1081,7 +1392,65 @@ const styles = StyleSheet.create({
   tickerText: { color: '#CBD5E1', fontSize: 11, fontWeight: '600' },
   wheelStage: { alignItems: 'center', justifyContent: 'center', paddingTop: 10 },
   pointerWrap: { position: 'absolute', top: 0, zIndex: 10 },
-  diceStageWrap: { alignItems: 'center', gap: 10, paddingTop: 6 },
+  wheelCenterTap: {
+    position: 'absolute',
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    zIndex: 12,
+  },
+  historyStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    width: '100%',
+    backgroundColor: '#0D0F18',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.06)',
+  },
+  historyLabel: { color: '#94A3B8', fontSize: 10.5, fontWeight: '700' },
+  historyChip: {
+    backgroundColor: '#171A26',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADIUS.full,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+  },
+  historyChipLatest: {
+    borderColor: '#34D399',
+    backgroundColor: 'rgba(52,211,153,0.12)',
+  },
+  historyChipText: { color: '#F8FAFC', fontSize: 10.5, fontWeight: '800' },
+  diceStageWrap: { alignItems: 'center', gap: 10, paddingTop: 4, width: '100%' },
+  diceFeltArena: {
+    width: '100%',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 14,
+    paddingHorizontal: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(52,211,153,0.38)',
+  },
+  diceHistRow: { flexDirection: 'row', gap: 6, flexWrap: 'wrap', justifyContent: 'center' },
+  diceHistChip: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  diceHistEven: { backgroundColor: 'rgba(52,211,153,0.2)' },
+  diceHistOdd: { backgroundColor: 'rgba(244,114,182,0.2)' },
+  diceHistText: { color: '#F8FAFC', fontSize: 11, fontWeight: '800' },
+  tierTopRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 3 },
+  tierEmoji: { fontSize: 15 },
+  multBadge: { paddingHorizontal: 6, paddingVertical: 1.5, borderRadius: RADIUS.full },
+  multBadgeText: { color: '#05060A', fontSize: 9.5, fontWeight: '900' },
   diceCube: {
     backgroundColor: '#F8FAFC',
     borderRadius: 14,
@@ -1118,6 +1487,31 @@ const styles = StyleSheet.create({
   ludoTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   ludoTitleWrap: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   ludoTitle: { color: '#F8FAFC', fontSize: 12.5, fontWeight: '800' },
+  ludoTurnPill: {
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: RADIUS.full,
+  },
+  ludoTurnPillActive: { backgroundColor: '#34D399' },
+  ludoTurnText: { color: '#94A3B8', fontSize: 9, fontWeight: '900', letterSpacing: 0.4 },
+  ludoSafeStar: { color: 'rgba(245,208,138,0.65)', fontSize: 10, fontWeight: '900' },
+  ludoCornerEmote: { position: 'absolute', fontSize: 13, zIndex: 5 },
+  ludoEmoteRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  ludoEmoteHint: { color: '#94A3B8', fontSize: 10.5, fontWeight: '700' },
+  ludoEmoteBtn: {
+    backgroundColor: '#171A26',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: RADIUS.full,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+  },
   ludoRollChip: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1163,10 +1557,17 @@ const styles = StyleSheet.create({
   ludoLegendRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    flexWrap: 'wrap',
     gap: 6,
   },
-  ludoLegendItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  ludoLegendItem: { flex: 1, gap: 4 },
+  ludoLegendTop: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  ludoBarTrack: {
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    overflow: 'hidden',
+  },
+  ludoBarFill: { height: '100%', borderRadius: 2 },
   legendDot: { width: 8, height: 8, borderRadius: 4 },
   ludoSteps: { color: '#94A3B8', fontSize: 10.5, fontWeight: '700' },
   ludoFoot: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 },
@@ -1207,6 +1608,16 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     marginBottom: 4,
   },
+  roomRoundTopRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  liveRoundDot: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: '#34D399' },
+  roundBarTrack: {
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    overflow: 'hidden',
+    marginTop: 2,
+  },
+  roundBarFill: { height: '100%', backgroundColor: '#34D399', borderRadius: 2 },
   roomRoundTitle: { color: '#FDE68A', fontSize: 12, fontWeight: '800' },
   roomRoundSub: { color: '#CBD5E1', fontSize: 10.5, fontWeight: '600', marginTop: 1 },
   roomRoundBtn: {
