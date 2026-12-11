@@ -18,6 +18,8 @@ mobile/ios/
 .idea/
 *.iml
 .vscode/
+.kilo/
+kilo.json*
 .DS_Store
 Thumbs.db
 
@@ -26,3 +28,4 @@ Thumbs.db
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+

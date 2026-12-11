@@ -240,7 +240,9 @@ export default function GreedyGameModal({ visible, roomId, initialGame, onClose 
       const finishAnnouncement = () => {
         if (!active) return;
         if (myWin) {
-          updateBalances(myWin.payout, 0);
+          if (!isUuid(user?.id)) {
+            updateBalances(myWin.payout, 0);
+          }
           void triggerGiftFeedback(payload.winningOption.mult >= 5);
           setResult({
             won: true,
@@ -781,13 +783,19 @@ export default function GreedyGameModal({ visible, roomId, initialGame, onClose 
                     });
                     return;
                   }
-                  updateBalances(-bet, 0);
+                  if (!isUuid(user.id)) {
+                    updateBalances(-bet, 0);
+                  }
                   getSocket().emit('room:game:bet', {
                     roomId,
                     gameType: game === 'Dice' ? 'dice' : 'greedy',
                     optionId: game === 'Dice' ? (dicePick === 'Even' ? 1 : 2) : greedyPick,
                     amount: bet,
                     userName: user.name,
+                  });
+                  setResult({
+                    won: false,
+                    text: `Bet placed: 🪙 ${bet.toLocaleString()} on ${game === 'Dice' ? dicePick : GREEDY_TIERS[greedyPick].label}. Waiting for round result...`,
                   });
                 }}
               >

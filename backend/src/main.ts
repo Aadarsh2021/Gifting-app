@@ -115,7 +115,7 @@ const COIN_PACKS: Record<string, { inr: number; coins: number }> = {
   p4: { inr: 999, coins: 12000 },
 };
 
-const VALID_BETS = new Set([10, 50, 100, 500]);
+const VALID_BETS = new Set([10, 50, 100, 500, 1000]);
 
 const GIFT_CATALOG: Record<number, { name: string; coinCost: number; isLucky: boolean; maxMultiplier: number }> = {
   1: { name: 'Rose', coinCost: 10, isLucky: false, maxMultiplier: 1 },
@@ -1536,20 +1536,14 @@ const roomThemesByRoom = new Map<string, string>();
 const roomGamesByRoom = new Map<string, RoomGameRound>();
 
 const GREEDY_OPTIONS = [
-  { id: 0, label: 'Mango', mult: 5, weightBps: 1988 },
-  { id: 1, label: 'Cherry', mult: 5, weightBps: 1988 },
-  { id: 2, label: 'Apple', mult: 5, weightBps: 1987 },
-  { id: 3, label: 'Lemon', mult: 5, weightBps: 1987 },
-  { id: 4, label: 'Crown', mult: 10, weightBps: 900 },
-  { id: 5, label: 'Diamond', mult: 15, weightBps: 600 },
-  { id: 6, label: 'Pizza', mult: 25, weightBps: 350 },
-  { id: 7, label: 'Royal Car', mult: 45, weightBps: 200 },
+  { id: 0, label: '2x Food', mult: 2, weightBps: 4750 },
+  { id: 1, label: '5x Star', mult: 5, weightBps: 1900 },
+  { id: 2, label: '10x Crown', mult: 10, weightBps: 950 },
 ];
 
 const DICE_OPTIONS = [
-  { id: 1, label: 'Small (1-3)', mult: 2, weightBps: 4500 },
-  { id: 2, label: 'Big (4-6)', mult: 2, weightBps: 4500 },
-  { id: 3, label: 'Lucky 7', mult: 5, weightBps: 1000 },
+  { id: 1, label: 'Even (2,4,6)', mult: 1.9, weightBps: 5000 },
+  { id: 2, label: 'Odd (1,3,5)', mult: 1.9, weightBps: 5000 },
 ];
 
 function pickWeightedOption<T extends { weightBps: number }>(catalog: readonly T[]): T {
@@ -2430,7 +2424,7 @@ setInterval(async () => {
 
       for (const bet of round.bets) {
         if (bet.optionId === winningOpt.id) {
-          const payout = bet.amount * winningOpt.mult;
+          const payout = Math.floor(bet.amount * winningOpt.mult);
           winners.push({ userId: bet.userId, userName: bet.userName, payout });
           if (supabase && isUuid(bet.userId)) {
             const { data: winData } = await supabase.rpc('play_room_game_atomic', {
