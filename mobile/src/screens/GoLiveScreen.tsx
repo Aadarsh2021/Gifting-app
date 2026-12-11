@@ -13,11 +13,11 @@ export default function GoLiveScreen() {
   const { user, createRoom } = useAppStore();
   const [title, setTitle] = useState('My Voice Party Room');
 
-  const launchRoom = () => {
-    const roomId = `room-${Math.floor(1000 + Math.random() * 9000)}`;
+  const launchRoom = async () => {
+    const roomId = `room-${Math.floor(1000 + Math.random() * 9000)}-${Date.now().toString(36).slice(-4)}`;
     const roomTitle = title.trim() || 'Voice Party Room';
     const hostName = user?.name || 'Host';
-    void createRoom({
+    await createRoom({
       id: roomId,
       title: roomTitle,
       lang: (user?.language as AppLanguage) || 'Hindi',

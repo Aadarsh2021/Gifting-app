@@ -189,9 +189,14 @@ export default function GoLiveModal({ visible, onClose, onCreate }: Props) {
                 onPress={async () => {
                   if (!user?.id || uploadingCover) return;
                   setUploadingCover(true);
-                  const res = await pickAndUploadImage(user.id, 'covers');
-                  setUploadingCover(false);
-                  if (res.url) setCoverImage(res.url);
+                  try {
+                    const res = await pickAndUploadImage(user.id, 'covers');
+                    if (res.url) setCoverImage(res.url);
+                  } catch {
+                    // ignore upload error
+                  } finally {
+                    setUploadingCover(false);
+                  }
                 }}
                 style={[styles.familyToggle, !!coverImage && styles.familyToggleActive]}
               >

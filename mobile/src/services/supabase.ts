@@ -186,7 +186,7 @@ export async function completeOAuthFromUrl(url: string) {
 
 export async function sendCallBroadcast(
   targetUserId: string,
-  event: 'call:incoming' | 'call:accepted' | 'call:rejected' | 'call:ended',
+  event: 'call:incoming' | 'call:accepted' | 'call:rejected' | 'call:ended' | 'call:video-request' | 'call:video-response',
   payload: Record<string, unknown>,
 ) {
   if (!supabase || !isUuid(targetUserId)) return;

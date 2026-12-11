@@ -80,6 +80,7 @@ function CallMediaBridge({
   const room = useRoomContext();
   const tracks = useTracks([Track.Source.Camera]) as TrackReference[];
   const prevFrontRef = useRef(frontCamera);
+  const prevTracksSigRef = useRef('');
 
   useEffect(() => {
     void AudioSession.startAudioSession();
@@ -132,30 +133,36 @@ function CallMediaBridge({
   useEffect(() => {
     if (!localParticipant) return;
     const facingMode = frontCamera ? 'user' : 'environment';
+    const frontChanged = prevFrontRef.current !== frontCamera;
+    prevFrontRef.current = frontCamera;
 
     const syncCamera = async () => {
       try {
         if (localParticipant.isCameraEnabled !== videoEnabled) {
           await localParticipant.setCameraEnabled(videoEnabled, { facingMode });
-        } else if (prevFrontRef.current !== frontCamera && videoEnabled) {
+        } else if (frontChanged && videoEnabled) {
           const camPub = localParticipant.getTrackPublication(Track.Source.Camera);
           const localTrack = camPub?.track as unknown as {
+            mediaStreamTrack?: { _switchCamera?: () => void };
             restartTrack?: (opts: { facingMode: 'user' | 'environment' }) => Promise<void>;
           } | undefined;
-          if (typeof localTrack?.restartTrack === 'function') {
+          if (Platform.OS !== 'web' && typeof localTrack?.mediaStreamTrack?._switchCamera === 'function') {
+            localTrack.mediaStreamTrack._switchCamera();
+          } else if (typeof localTrack?.restartTrack === 'function') {
             await localTrack.restartTrack({ facingMode }).catch(async () => {
               await localParticipant.setCameraEnabled(false);
+              await new Promise((r) => setTimeout(r, 150));
               await localParticipant.setCameraEnabled(true, { facingMode });
             });
           } else {
             await localParticipant.setCameraEnabled(false);
+            await new Promise((r) => setTimeout(r, 150));
             await localParticipant.setCameraEnabled(true, { facingMode });
           }
         }
       } catch (err) {
         console.warn('[CallMediaBridge] Camera sync warning:', err);
       }
-      prevFrontRef.current = frontCamera;
     };
 
     void syncCamera();
@@ -163,7 +170,16 @@ function CallMediaBridge({
 
   useEffect(() => {
     const published = tracks.filter((t) => Boolean(t?.publication?.track));
-    onTracks(published);
+    const sig = published
+      .map(
+        (t) =>
+          `${t.participant?.identity ?? ''}:${t.publication?.trackSid ?? ''}:${Boolean(t.publication?.isMuted)}`,
+      )
+      .join('|');
+    if (sig !== prevTracksSigRef.current) {
+      prevTracksSigRef.current = sig;
+      onTracks(published);
+    }
   }, [tracks, onTracks]);
 
   return null;
@@ -304,29 +320,48 @@ export default function ChatScreen() {
   const [callLkToken, setCallLkToken] = useState<string | null>(null);
   const [callTracks, setCallTracks] = useState<TrackReference[]>([]);
   const [swapCallViews, setSwapCallViews] = useState(false);
+  const [videoUpgradeRequest, setVideoUpgradeRequest] = useState(false);
+  const [awaitingVideoUpgrade, setAwaitingVideoUpgrade] = useState(false);
   const replyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dmScrollRef = useRef<ScrollView>(null);
+  const callStateRef = useRef(callState);
+  const callSecondsRef = useRef(callSeconds);
+  const callModeRef = useRef(callMode);
+  const callRoomIdRef = useRef(callRoomId);
+  const callTargetRef = useRef(callTarget);
+  callStateRef.current = callState;
+  callSecondsRef.current = callSeconds;
+  callModeRef.current = callMode;
+  callRoomIdRef.current = callRoomId;
+  callTargetRef.current = callTarget;
 
   const endCurrentCall = React.useCallback(
     (notifyPeer = true) => {
-      if (notifyPeer && callRoomId && callTarget?.partnerId) {
+      const activeRoomId = callRoomIdRef.current;
+      const activeTarget = callTargetRef.current;
+      const activeState = callStateRef.current;
+      const activeSeconds = callSecondsRef.current;
+      const activeMode = callModeRef.current;
+      const currentUser = useAppStore.getState().user;
+
+      if (notifyPeer && activeRoomId && activeTarget?.partnerId) {
         getSocket().emit('call:end', {
-          callRoomId,
-          targetUserId: callTarget.partnerId,
+          callRoomId: activeRoomId,
+          targetUserId: activeTarget.partnerId,
         });
-        void sendCallBroadcast(callTarget.partnerId, 'call:ended', {
-          callRoomId,
+        void sendCallBroadcast(activeTarget.partnerId, 'call:ended', {
+          callRoomId: activeRoomId,
         });
 
         // Persist call log entry into DM chat
         const label =
-          callState === 'connected' && callSeconds > 0
-            ? `[CALL_LOG]:${callMode}:ended:${Math.floor(callSeconds / 60)}m ${callSeconds % 60}s`
-            : `[CALL_LOG]:${callMode}:missed:0s`;
-        const targetId = callTarget.partnerId;
-        if (supabase && user && isUuid(user.id) && isUuid(targetId)) {
+          activeState === 'connected' && activeSeconds > 0
+            ? `[CALL_LOG]:${activeMode}:ended:${Math.floor(activeSeconds / 60)}m ${activeSeconds % 60}s`
+            : `[CALL_LOG]:${activeMode}:missed:0s`;
+        const targetId = activeTarget.partnerId;
+        if (supabase && currentUser && isUuid(currentUser.id) && isUuid(targetId)) {
           void supabase.from('dm_messages').insert({
-            sender_id: user.id,
+            sender_id: currentUser.id,
             receiver_id: targetId,
             text: label,
           });
@@ -335,13 +370,13 @@ export default function ChatScreen() {
           prev.map((t) =>
             t.partnerId === targetId
               ? {
-                  ...t,
-                  time: 'Now',
-                  messages: [
-                    ...t.messages,
-                    { id: `call-${Date.now()}`, fromMe: true, text: label, time: 'Now' },
-                  ],
-                }
+                ...t,
+                time: 'Now',
+                messages: [
+                  ...t.messages,
+                  { id: `call-${Date.now()}`, fromMe: true, text: label, time: 'Now' },
+                ],
+              }
               : t,
           ),
         );
@@ -351,10 +386,12 @@ export default function ChatScreen() {
       setCallLkToken(null);
       setCallTracks([]);
       setSwapCallViews(false);
+      setVideoUpgradeRequest(false);
+      setAwaitingVideoUpgrade(false);
       setActiveCallSession(null);
       setCallStatusEvent(null);
     },
-    [callRoomId, callTarget, callState, callSeconds, callMode, user, setActiveCallSession, setCallStatusEvent],
+    [setActiveCallSession, setCallStatusEvent],
   );
 
   const startCall = (target: ChatThread, mode: 'voice' | 'video') => {
@@ -369,7 +406,7 @@ export default function ChatScreen() {
     }
     const partnerId = target.partnerId;
     const myId = user?.id || 'guest';
-    const roomId = `call-${[myId, partnerId].sort().join('-')}`;
+    const roomId = `call-${[myId, partnerId].sort().join('-')}-${Date.now()}`;
     setActiveId(null);
     setCallMode(mode);
     setCallCameraOn(mode === 'video');
@@ -403,48 +440,80 @@ export default function ChatScreen() {
       canPublish: true,
     })
       .then((token) => setCallLkToken(token))
-      .catch(() => {});
+      .catch(() => { });
   };
 
-  useEffect(() => {
-    if (!activeCallSession || !user) return;
-    setActiveId(null);
-    setCallMode(activeCallSession.mode);
-    setCallCameraOn(activeCallSession.mode === 'video');
-    setCallFrontCamera(true);
-    setCallMuted(false);
-    setCallSpeaker(true);
-    setCallSeconds(0);
-    setCallState('connected');
-    setCallRoomId(activeCallSession.callRoomId);
-    setCallTarget({
-      id: `dm-${activeCallSession.partnerId}`,
-      partnerId: activeCallSession.partnerId,
-      name: activeCallSession.partnerName,
-      badge: 'Live',
-      avatar: activeCallSession.partnerAvatar || `https://i.pravatar.cc/120?u=${activeCallSession.partnerId}`,
-      online: true,
-      unread: 0,
-      time: 'Now',
-      messages: [],
-    });
+  const activeModalOpenRef = useRef(false);
+  activeModalOpenRef.current = Boolean(activeId || newChatOpen);
 
-    void fetchLiveKitToken({
-      roomId: activeCallSession.callRoomId,
-      userId: user.id,
-      userName: user.name,
-      canPublish: true,
-    })
-      .then((token) => setCallLkToken(token))
-      .catch(() => {});
-  }, [activeCallSession, user]);
+  useEffect(() => {
+    if (!activeCallSession) return;
+    const currentUser = useAppStore.getState().user;
+    if (!currentUser) return;
+    const session = activeCallSession;
+    setActiveCallSession(null);
+
+    const openSession = () => {
+      setCallMode(session.mode);
+      setCallCameraOn(session.mode === 'video');
+      setCallFrontCamera(true);
+      setCallMuted(false);
+      setCallSpeaker(true);
+      setCallSeconds(0);
+      setCallState('connected');
+      setCallRoomId(session.callRoomId);
+      setCallTarget({
+        id: `dm-${session.partnerId}`,
+        partnerId: session.partnerId,
+        name: session.partnerName,
+        badge: 'Live',
+        avatar: session.partnerAvatar || `https://i.pravatar.cc/120?u=${session.partnerId}`,
+        online: true,
+        unread: 0,
+        time: 'Now',
+        messages: [],
+      });
+
+      void fetchLiveKitToken({
+        roomId: session.callRoomId,
+        userId: currentUser.id,
+        userName: currentUser.name,
+        canPublish: true,
+      })
+        .then((token) => setCallLkToken(token))
+        .catch(() => { });
+    };
+
+    if (activeModalOpenRef.current) {
+      setActiveId(null);
+      setNewChatOpen(false);
+      setTimeout(openSession, 120);
+      return;
+    }
+    openSession();
+  }, [activeCallSession, setActiveCallSession]);
 
   useEffect(() => {
     if (!callStatusEvent || !callRoomId || callStatusEvent.callRoomId !== callRoomId) return;
-    if (callStatusEvent.status === 'accepted') {
+    const status = callStatusEvent.status;
+    setCallStatusEvent(null);
+    if (status === 'accepted') {
       setCallState('connected');
-      setCallStatusEvent(null);
-    } else if (callStatusEvent.status === 'rejected') {
+    } else if (status === 'video_request') {
+      setVideoUpgradeRequest(true);
+    } else if (status === 'video_accepted') {
+      setAwaitingVideoUpgrade(false);
+      setCallMode('video');
+      setCallCameraOn(true);
+    } else if (status === 'video_declined') {
+      setAwaitingVideoUpgrade(false);
+      setDialog({
+        title: 'Video Declined',
+        message: `${callTarget?.name || 'Partner'} chose to stay on voice call.`,
+        tone: 'info',
+        confirmLabel: 'OK',
+      });
+    } else if (status === 'rejected') {
       endCurrentCall(false);
       setDialog({
         title: 'Call Declined',
@@ -452,7 +521,7 @@ export default function ChatScreen() {
         tone: 'info',
         confirmLabel: 'OK',
       });
-    } else if (callStatusEvent.status === 'ended') {
+    } else if (status === 'ended') {
       endCurrentCall(false);
     }
   }, [callStatusEvent, callRoomId, endCurrentCall, setCallStatusEvent]);
@@ -468,13 +537,6 @@ export default function ChatScreen() {
     };
   }, []);
 
-  useEffect(() => {
-    if (callMode === 'voice' && callTracks.some((t) => !t.participant.isLocal)) {
-      setCallMode('video');
-      // Privacy Fix: Keep local camera OFF until local user manually enables it!
-    }
-  }, [callMode, callTracks]);
-
   // 1v1 Call Signalling Listeners for Caller & Recipient Sync
   useEffect(() => {
     if (!callRoomId || !callTarget) return;
@@ -483,14 +545,6 @@ export default function ChatScreen() {
     const onAccepted = (payload: { callRoomId?: string }) => {
       if (!payload?.callRoomId || payload.callRoomId === callRoomId) {
         setCallState('connected');
-        if (user && callRoomId) {
-          void fetchLiveKitToken({
-            roomId: callRoomId,
-            userId: user.id,
-            userName: user.name,
-            canPublish: true,
-          }).then((token) => setCallLkToken(token));
-        }
       }
     };
 
@@ -500,35 +554,43 @@ export default function ChatScreen() {
       }
     };
 
+    const onVideoRequest = (payload: { callRoomId?: string }) => {
+      if (!payload?.callRoomId || payload.callRoomId === callRoomId) {
+        setVideoUpgradeRequest(true);
+      }
+    };
+
+    const onVideoResponse = (payload: { callRoomId?: string; accepted?: boolean }) => {
+      if (!payload?.callRoomId || payload.callRoomId === callRoomId) {
+        setAwaitingVideoUpgrade(false);
+        if (payload?.accepted) {
+          setCallMode('video');
+          setCallCameraOn(true);
+        } else {
+          setDialog({
+            title: 'Video Declined',
+            message: `${callTarget.name} chose to stay on voice call.`,
+            tone: 'info',
+            confirmLabel: 'OK',
+          });
+        }
+      }
+    };
+
     socket.on('call:accepted', onAccepted);
     socket.on('call:ended', onEndedOrRejected);
     socket.on('call:rejected', onEndedOrRejected);
+    socket.on('call:video-request', onVideoRequest);
+    socket.on('call:video-response', onVideoResponse);
 
     return () => {
       socket.off('call:accepted', onAccepted);
       socket.off('call:ended', onEndedOrRejected);
       socket.off('call:rejected', onEndedOrRejected);
+      socket.off('call:video-request', onVideoRequest);
+      socket.off('call:video-response', onVideoResponse);
     };
-  }, [callRoomId, callTarget, user, endCurrentCall]);
-
-  useEffect(() => {
-    if (!callStatusEvent || !callRoomId) return;
-    if (callStatusEvent.callRoomId === callRoomId) {
-      if (callStatusEvent.status === 'accepted') {
-        setCallState('connected');
-        if (user && callRoomId) {
-          void fetchLiveKitToken({
-            roomId: callRoomId,
-            userId: user.id,
-            userName: user.name,
-            canPublish: true,
-          }).then((token) => setCallLkToken(token));
-        }
-      } else if (callStatusEvent.status === 'rejected' || callStatusEvent.status === 'ended') {
-        endCurrentCall(false);
-      }
-    }
-  }, [callStatusEvent, callRoomId, user, endCurrentCall]);
+  }, [callRoomId, callTarget, endCurrentCall]);
 
   useEffect(() => {
     if (!callTarget || callState !== 'connected') return;
@@ -739,13 +801,13 @@ export default function ChatScreen() {
         prev.map((t) =>
           t.id === threadId
             ? {
-                ...t,
-                time: 'Now',
-                messages: [
-                  ...t.messages,
-                  { id: `rx-${Date.now()}`, fromMe: false, text: reply, time: 'Now' },
-                ],
-              }
+              ...t,
+              time: 'Now',
+              messages: [
+                ...t.messages,
+                { id: `rx-${Date.now()}`, fromMe: false, text: reply, time: 'Now' },
+              ],
+            }
             : t,
         ),
       );
@@ -1137,7 +1199,8 @@ export default function ChatScreen() {
       <Modal
         visible={!!callTarget}
         transparent
-        animationType="fade"
+        animationType="none"
+        statusBarTranslucent
         onRequestClose={() => endCurrentCall(true)}
       >
         <View style={styles.callOverlay}>
@@ -1147,13 +1210,13 @@ export default function ChatScreen() {
               token={callLkToken}
               connect
               options={CALL_ROOM_OPTIONS}
-              audioVolume={callSpeaker ? 1 : 0}
+              audioVolume={1}
               audio={{
                 noiseSuppression: true,
                 echoCancellation: true,
                 autoGainControl: true,
               }}
-              video={callMode === 'video' && callCameraOn}
+              video={false}
             >
               <CallMediaBridge
                 muted={callMuted}
@@ -1179,160 +1242,151 @@ export default function ChatScreen() {
                   : user?.avatar || 'https://i.pravatar.cc/200?u=indigo-you';
 
                 return (
-              <View style={styles.videoStage}>
-                {/* Main Video Feed (Remote by default, Local when swapped) */}
-                {callState === 'connected' && mainTrack ? (
-                  <VideoTrack
-                    trackRef={mainTrack}
-                    style={styles.remoteVideoBg}
-                    objectFit="cover"
-                    mirror={mainTrack?.participant?.isLocal ? callFrontCamera : false}
-                  />
-                ) : (
-                  <Image
-                    source={{ uri: mainFallbackUri }}
-                    style={styles.remoteVideoBg}
-                    resizeMode="cover"
-                    blurRadius={callState === 'ringing' ? 8 : 0}
-                  />
-                )}
-                <LinearGradient
-                  colors={['rgba(5,6,10,0.75)', 'rgba(5,6,10,0.12)', 'rgba(5,6,10,0.88)']}
-                  locations={[0, 0.45, 1]}
-                  style={StyleSheet.absoluteFillObject}
-                />
-
-                {/* Top Info + Floating Tap-to-Swap PiP Preview */}
-                <View
-                  style={[
-                    styles.videoTopBar,
-                    {
-                      paddingTop: Math.max(insets.top + 12, 22),
-                      paddingHorizontal: horizontalPad,
-                    },
-                  ]}
-                >
-                  <View style={styles.videoMeta}>
-                    <Text style={styles.videoName} numberOfLines={1}>
-                      {swapCallViews ? `${user?.name || 'You'} (You)` : callTarget.name}
-                    </Text>
-                    <Text style={styles.videoTimer}>
-                      {callState === 'ringing'
-                        ? 'Video calling...'
-                        : `${String(Math.floor(callSeconds / 60)).padStart(2, '0')}:${String(callSeconds % 60).padStart(2, '0')}`}
-                    </Text>
-                  </View>
-
-                  <TouchableOpacity
-                    activeOpacity={0.9}
-                    onPress={() => setSwapCallViews((v) => !v)}
-                    style={[
-                      styles.selfPip,
-                      isCompact && { width: 80, height: 112 },
-                    ]}
-                  >
-                    {swapCallViews || callCameraOn ? (
-                      <>
-                        {callState === 'connected' && pipTrack ? (
-                          <VideoTrack
-                            trackRef={pipTrack}
-                            style={styles.selfPipImg}
-                            objectFit="cover"
-                            mirror={pipTrack?.participant?.isLocal ? callFrontCamera : false}
-                          />
-                        ) : (
-                          <Image
-                            source={{ uri: pipFallbackUri }}
-                            style={styles.selfPipImg}
-                            resizeMode="cover"
-                          />
-                        )}
-                        <View style={styles.selfPipTag}>
-                          <Text style={styles.selfPipTagText} numberOfLines={1}>
-                            {swapCallViews ? callTarget.name : callFrontCamera ? 'Front' : 'Rear'}
-                          </Text>
-                        </View>
-                      </>
+                  <View style={styles.videoStage}>
+                    {/* Main Video Feed (Remote by default, Local when swapped) */}
+                    {callState === 'connected' && mainTrack ? (
+                      <VideoTrack
+                        trackRef={mainTrack}
+                        style={styles.remoteVideoBg}
+                        objectFit="cover"
+                        zOrder={0}
+                        mirror={mainTrack?.participant?.isLocal ? callFrontCamera : false}
+                      />
                     ) : (
-                      <View style={styles.selfPipOff}>
-                        <VideoOff size={18} color="#94A3B8" />
-                        <Text style={styles.selfPipOffText}>Cam off</Text>
-                      </View>
+                      <Image
+                        source={{ uri: mainFallbackUri }}
+                        style={styles.remoteVideoBg}
+                        resizeMode="cover"
+                        blurRadius={callState === 'ringing' ? 8 : 0}
+                      />
                     )}
-                  </TouchableOpacity>
-                </View>
+                    <LinearGradient
+                      colors={['rgba(5,6,10,0.75)', 'rgba(5,6,10,0.12)', 'rgba(5,6,10,0.88)']}
+                      locations={[0, 0.45, 1]}
+                      style={StyleSheet.absoluteFillObject}
+                    />
 
-                {/* Bottom Video Controls */}
-                <View
-                  style={[
-                    styles.videoDock,
-                    {
-                      paddingBottom: Math.max(insets.bottom + 20, 28),
-                      paddingHorizontal: horizontalPad,
-                    },
-                  ]}
-                >
-                  <View style={[styles.callControls, { marginTop: 0 }, isCompact && { gap: 12 }]}>
-                    <TouchableOpacity
+                    {/* Top Info + Floating Tap-to-Swap PiP Preview */}
+                    <View
                       style={[
-                        styles.callCtrlBtn,
-                        callMuted && { backgroundColor: 'rgba(239, 68, 68, 0.25)', borderColor: '#EF4444', borderWidth: 1 },
+                        styles.videoTopBar,
+                        {
+                          paddingTop: Math.max(insets.top + 12, 22),
+                          paddingHorizontal: horizontalPad,
+                        },
                       ]}
-                      onPress={() => setCallMuted((m) => !m)}
-                      activeOpacity={0.8}
                     >
-                      {callMuted ? <MicOff size={20} color="#EF4444" /> : <Mic size={20} color="#F8FAFC" />}
-                      <Text style={[styles.callCtrlLabel, callMuted && { color: '#EF4444', fontWeight: '800' }]}>
-                        {callMuted ? 'Mic Off' : 'Mute'}
-                      </Text>
-                    </TouchableOpacity>
+                      <View style={styles.videoMeta}>
+                        <Text style={styles.videoName} numberOfLines={1}>
+                          {swapCallViews ? `${user?.name || 'You'} (You)` : callTarget.name}
+                        </Text>
+                        <Text style={styles.videoTimer}>
+                          {callState === 'ringing'
+                            ? 'Video calling...'
+                            : `${String(Math.floor(callSeconds / 60)).padStart(2, '0')}:${String(callSeconds % 60).padStart(2, '0')}`}
+                        </Text>
+                      </View>
 
-                    <TouchableOpacity
-                      style={[styles.callCtrlBtn, !callCameraOn && styles.callCtrlActive]}
-                      onPress={() => setCallCameraOn((c) => !c)}
-                    >
-                      {callCameraOn ? <Video size={20} color="#F8FAFC" /> : <VideoOff size={20} color="#F8FAFC" />}
-                      <Text style={styles.callCtrlLabel}>{callCameraOn ? 'Cam' : 'Cam off'}</Text>
-                    </TouchableOpacity>
+                      <TouchableOpacity
+                        activeOpacity={0.9}
+                        onPress={() => setSwapCallViews((v) => !v)}
+                        style={[
+                          styles.selfPip,
+                          isCompact && { width: 80, height: 112 },
+                        ]}
+                      >
+                        {swapCallViews || callCameraOn ? (
+                          <>
+                            {callState === 'connected' && pipTrack ? (
+                              <VideoTrack
+                                trackRef={pipTrack}
+                                style={styles.selfPipImg}
+                                objectFit="cover"
+                                zOrder={1}
+                                mirror={pipTrack?.participant?.isLocal ? callFrontCamera : false}
+                              />
+                            ) : (
+                              <Image
+                                source={{ uri: pipFallbackUri }}
+                                style={styles.selfPipImg}
+                                resizeMode="cover"
+                              />
+                            )}
+                            <View style={styles.selfPipTag}>
+                              <Text style={styles.selfPipTagText} numberOfLines={1}>
+                                {swapCallViews ? callTarget.name : callFrontCamera ? 'Front' : 'Rear'}
+                              </Text>
+                            </View>
+                          </>
+                        ) : (
+                          <View style={styles.selfPipOff}>
+                            <VideoOff size={18} color="#94A3B8" />
+                            <Text style={styles.selfPipOffText}>Cam off</Text>
+                          </View>
+                        )}
+                      </TouchableOpacity>
+                    </View>
 
-                    <TouchableOpacity
-                      style={styles.callCtrlBtn}
-                      onPress={() => {
-                        if (callCameraOn) {
-                          setCallFrontCamera((f) => !f);
-                        } else {
-                          setCallSpeaker((s) => !s);
-                        }
-                      }}
+                    {/* Bottom Video Controls */}
+                    <View
+                      style={[
+                        styles.videoDock,
+                        {
+                          paddingBottom: Math.max(insets.bottom + 20, 28),
+                          paddingHorizontal: horizontalPad,
+                        },
+                      ]}
                     >
-                      {callCameraOn ? (
-                        <>
+                      <View style={[styles.callControls, { marginTop: 0 }, isCompact && { gap: 12 }]}>
+                        <TouchableOpacity
+                          style={[
+                            styles.callCtrlBtn,
+                            callMuted && { backgroundColor: 'rgba(239, 68, 68, 0.25)', borderColor: '#EF4444', borderWidth: 1 },
+                          ]}
+                          onPress={() => setCallMuted((m) => !m)}
+                          activeOpacity={0.8}
+                        >
+                          {callMuted ? <MicOff size={20} color="#EF4444" /> : <Mic size={20} color="#F8FAFC" />}
+                          <Text style={[styles.callCtrlLabel, callMuted && { color: '#EF4444', fontWeight: '800' }]}>
+                            {callMuted ? 'Mic Off' : 'Mute'}
+                          </Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={[styles.callCtrlBtn, !callCameraOn && styles.callCtrlActive]}
+                          onPress={() => setCallCameraOn((c) => !c)}
+                        >
+                          {callCameraOn ? <Video size={20} color="#F8FAFC" /> : <VideoOff size={20} color="#F8FAFC" />}
+                          <Text style={styles.callCtrlLabel}>{callCameraOn ? 'Cam' : 'Cam off'}</Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={[styles.callCtrlBtn, !callCameraOn && { opacity: 0.45 }]}
+                          disabled={!callCameraOn}
+                          onPress={() => setCallFrontCamera((f) => !f)}
+                        >
                           <RefreshCw size={19} color="#F8FAFC" />
-                          <Text style={styles.callCtrlLabel}>Flip</Text>
-                        </>
-                      ) : callSpeaker ? (
-                        <>
-                          <Volume2 size={20} color="#F8FAFC" />
-                          <Text style={styles.callCtrlLabel}>Speaker</Text>
-                        </>
-                      ) : (
-                        <>
-                          <VolumeX size={20} color="#F8FAFC" />
-                          <Text style={styles.callCtrlLabel}>Earpiece</Text>
-                        </>
-                      )}
-                    </TouchableOpacity>
+                          <Text style={styles.callCtrlLabel}>{callFrontCamera ? 'Front' : 'Rear'}</Text>
+                        </TouchableOpacity>
 
-                    <TouchableOpacity
-                      style={[styles.callCtrlBtn, styles.hangupBtn]}
-                      onPress={() => endCurrentCall(true)}
-                    >
-                      <PhoneOff size={20} color="#FFFFFF" />
-                      <Text style={styles.callCtrlLabel}>End</Text>
-                    </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[styles.callCtrlBtn, callSpeaker && styles.callCtrlActive]}
+                          onPress={() => setCallSpeaker((s) => !s)}
+                        >
+                          {callSpeaker ? <Volume2 size={20} color="#F8FAFC" /> : <VolumeX size={20} color="#F8FAFC" />}
+                          <Text style={styles.callCtrlLabel}>{callSpeaker ? 'Speaker' : 'Earpiece'}</Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={[styles.callCtrlBtn, styles.hangupBtn]}
+                          onPress={() => endCurrentCall(true)}
+                        >
+                          <PhoneOff size={20} color="#FFFFFF" />
+                          <Text style={styles.callCtrlLabel}>End</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
                   </View>
-                </View>
-              </View>
                 );
               })()
             ) : (
@@ -1359,8 +1413,66 @@ export default function ChatScreen() {
                   <Text style={styles.callStatus}>
                     {callState === 'ringing'
                       ? 'Ringing...'
-                      : `${String(Math.floor(callSeconds / 60)).padStart(2, '0')}:${String(callSeconds % 60).padStart(2, '0')}`}
+                      : awaitingVideoUpgrade
+                        ? 'Requesting video switch...'
+                        : `${String(Math.floor(callSeconds / 60)).padStart(2, '0')}:${String(callSeconds % 60).padStart(2, '0')}`}
                   </Text>
+
+                  {videoUpgradeRequest ? (
+                    <View style={styles.videoUpgradeCard}>
+                      <Text style={styles.videoUpgradeTitle}>
+                        {callTarget.name} wants to switch to Video Call
+                      </Text>
+                      <View style={styles.videoUpgradeActions}>
+                        <TouchableOpacity
+                          style={[styles.videoUpgradeBtn, styles.videoUpgradeDecline]}
+                          onPress={() => {
+                            setVideoUpgradeRequest(false);
+                            if (callRoomId) {
+                              getSocket().emit('call:video-response', {
+                                callRoomId,
+                                targetUserId: callTarget.partnerId,
+                                accepted: false,
+                              });
+                              if (callTarget.partnerId) {
+                                void sendCallBroadcast(callTarget.partnerId, 'call:video-response', {
+                                  callRoomId,
+                                  accepted: false,
+                                });
+                              }
+                            }
+                          }}
+                        >
+                          <Text style={styles.videoUpgradeBtnText}>Decline</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[styles.videoUpgradeBtn, styles.videoUpgradeAccept]}
+                          onPress={() => {
+                            setVideoUpgradeRequest(false);
+                            setCallMode('video');
+                            setCallCameraOn(true);
+                            if (callRoomId) {
+                              getSocket().emit('call:video-response', {
+                                callRoomId,
+                                targetUserId: callTarget.partnerId,
+                                accepted: true,
+                              });
+                              if (callTarget.partnerId) {
+                                void sendCallBroadcast(callTarget.partnerId, 'call:video-response', {
+                                  callRoomId,
+                                  accepted: true,
+                                });
+                              }
+                            }
+                          }}
+                        >
+                          <Text style={[styles.videoUpgradeBtnText, { color: '#05060A' }]}>
+                            Accept Video
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  ) : null}
 
                   <View style={[styles.callControls, isCompact && { gap: 12 }]}>
                     <TouchableOpacity
@@ -1372,15 +1484,28 @@ export default function ChatScreen() {
                     </TouchableOpacity>
 
                     <TouchableOpacity
-                    style={styles.callCtrlBtn}
-                    onPress={() => {
-                      setCallMode('video');
-                      setCallCameraOn(true);
-                    }}
-                  >
-                    <Video size={20} color="#F8FAFC" />
-                    <Text style={styles.callCtrlLabel}>Video</Text>
-                  </TouchableOpacity>
+                      style={[styles.callCtrlBtn, awaitingVideoUpgrade && styles.callCtrlActive]}
+                      disabled={callState !== 'connected' || awaitingVideoUpgrade}
+                      onPress={() => {
+                        if (!callRoomId || callState !== 'connected') return;
+                        setAwaitingVideoUpgrade(true);
+                        getSocket().emit('call:video-request', {
+                          callRoomId,
+                          targetUserId: callTarget.partnerId,
+                          requesterName: user?.name || 'Partner',
+                        });
+                        if (callTarget.partnerId) {
+                          void sendCallBroadcast(callTarget.partnerId, 'call:video-request', {
+                            callRoomId,
+                          });
+                        }
+                      }}
+                    >
+                      <Video size={20} color="#F8FAFC" />
+                      <Text style={styles.callCtrlLabel}>
+                        {awaitingVideoUpgrade ? 'Asking...' : 'Video'}
+                      </Text>
+                    </TouchableOpacity>
 
                     <TouchableOpacity
                       style={[styles.callCtrlBtn, callSpeaker && styles.callCtrlActive]}
@@ -1685,6 +1810,32 @@ const styles = StyleSheet.create({
   callCtrlActive: { backgroundColor: '#2B324A' },
   hangupBtn: { backgroundColor: '#DC2626' },
   callCtrlLabel: { color: '#CBD5E1', fontSize: 11, fontWeight: '600' },
+  videoUpgradeCard: {
+    width: '100%',
+    backgroundColor: 'rgba(245, 208, 138, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 208, 138, 0.38)',
+    borderRadius: 16,
+    padding: 12,
+    gap: 10,
+    marginTop: 6,
+  },
+  videoUpgradeTitle: { color: '#F8FAFC', fontSize: 13, fontWeight: '700', textAlign: 'center' },
+  videoUpgradeActions: { flexDirection: 'row', gap: 10 },
+  videoUpgradeBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: RADIUS.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  videoUpgradeDecline: {
+    backgroundColor: 'rgba(255,255,255,0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.15)',
+  },
+  videoUpgradeAccept: { backgroundColor: '#F5D08A' },
+  videoUpgradeBtnText: { color: '#F8FAFC', fontSize: 12.5, fontWeight: '800' },
   videoStage: {
     flex: 1,
     width: '100%',

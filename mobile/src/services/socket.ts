@@ -22,7 +22,7 @@ export async function connectSocketWithAuth(): Promise<Socket> {
       ? (socket.auth as { token?: string }).token
       : undefined;
   socket.auth = token ? { token } : {};
-  if (socket.connected && prevToken !== token) {
+  if ((socket.connected || socket.active) && prevToken !== token) {
     socket.disconnect();
   }
   if (!socket.connected) {

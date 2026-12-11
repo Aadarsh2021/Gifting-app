@@ -290,16 +290,20 @@ export default function MomentsScreen() {
     const target = posts.find((p) => p.id === playingId);
     const maxSec = target?.durationSec ?? 20;
     const t = setInterval(() => {
-      setPlayElapsed((prev) => {
-        if (prev + 1 >= maxSec) {
-          setPlayingId(null);
-          return 0;
-        }
-        return prev + 1;
-      });
+      setPlayElapsed((prev) => prev + 1);
     }, 1000);
     return () => clearInterval(t);
   }, [playingId, posts]);
+
+  useEffect(() => {
+    if (!playingId) return;
+    const target = posts.find((p) => p.id === playingId);
+    const maxSec = target?.durationSec ?? 20;
+    if (playElapsed >= maxSec) {
+      setPlayingId(null);
+      setPlayElapsed(0);
+    }
+  }, [playingId, playElapsed, posts]);
 
   const visiblePosts = useMemo(() => {
     const unblocked = posts.filter(

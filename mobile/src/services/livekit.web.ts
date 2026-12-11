@@ -110,10 +110,13 @@ export function VideoTrack({
   trackRef,
   style,
   objectFit = 'cover',
+  mirror,
 }: {
   trackRef?: unknown;
   style?: unknown;
   objectFit?: 'cover' | 'contain';
+  mirror?: boolean;
+  zOrder?: number;
 }) {
   const flatStyle = (StyleSheet.flatten(style as never) as Record<string, unknown>) || {};
   return React.createElement(
@@ -125,6 +128,7 @@ export function VideoTrack({
         height: '100%',
         ...flatStyle,
         objectFit,
+        ...(mirror ? { transform: 'scaleX(-1)' } : {}),
       },
     },
   );

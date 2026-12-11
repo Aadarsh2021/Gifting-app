@@ -282,14 +282,14 @@ export default function GreedyGameModal({ visible, roomId, onClose }: Props) {
         updateBalances(payout, 0);
       }
       addTransaction({
-        title: win ? `Greedy ${landedSlice.name} ${option.multiplier}x Win` : `Greedy ${option.label} Bet`,
+        title: win ? `Greedy ${landedSlice.name} ${landedSlice.multiplier}x Win` : `Greedy ${option.label} Bet`,
         amount: win ? `+${payout.toLocaleString()} Coins` : `-${bet.toLocaleString()} Coins`,
         kind: win ? 'credit' : 'debit',
       });
       setResult({
         won: win,
         text: win
-          ? `Landed ${landedSlice.name} (${option.multiplier}x) • Won +${payout.toLocaleString()} Coins!`
+          ? `Landed ${landedSlice.name} (${landedSlice.multiplier}x) • Won +${payout.toLocaleString()} Coins!`
           : `Landed ${landedSlice.name} (${landedSlice.short}) • -${bet} Coins`,
       });
       setSpinning(false);

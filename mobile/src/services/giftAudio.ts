@@ -23,6 +23,9 @@ function playWebToneSequence(isMega: boolean) {
   if (!ctx) return;
 
   try {
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => undefined);
+    }
     const now = ctx.currentTime;
     const notes = isMega
       ? [523.25, 659.25, 783.99, 1046.5, 1318.51]

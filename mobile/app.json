@@ -40,6 +40,12 @@
       "expo-asset",
       "@react-native-google-signin/google-signin",
       [
+        "expo-image-picker",
+        {
+          "photosPermission": "Indigo needs photo access to update your avatar, room cover, and moments."
+        }
+      ],
+      [
         "expo-notifications",
         {
           "color": "#F5D08A"

@@ -52,20 +52,23 @@ function AlphaMp4NativePlayer({
   const TransparentVideoView = TransparentVideoMod?.TransparentVideoView;
   const useVideoPlayer = TransparentVideoMod?.useVideoPlayer;
 
-  if (!TransparentVideoView || !useVideoPlayer) {
-    onError();
-    return null;
-  }
-
-  const player = useVideoPlayer({ uri: url });
+  const player = useVideoPlayer ? useVideoPlayer({ uri: url }) : null;
 
   useEffect(() => {
+    if (!TransparentVideoView || !useVideoPlayer || !player) {
+      onError();
+      return;
+    }
     try {
-      player?.play?.();
+      player.play?.();
     } catch {
       onError();
     }
-  }, [player, onError]);
+  }, [TransparentVideoView, useVideoPlayer, player, onError]);
+
+  if (!TransparentVideoView || !player) {
+    return null;
+  }
 
   return <TransparentVideoView player={player} style={[styles.fullBox, style]} />;
 }

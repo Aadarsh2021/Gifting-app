@@ -103,7 +103,7 @@ interface AppState {
   } | null;
   callStatusEvent: {
     callRoomId: string;
-    status: 'accepted' | 'rejected' | 'ended';
+    status: 'accepted' | 'rejected' | 'ended' | 'video_request' | 'video_accepted' | 'video_declined';
     at: number;
   } | null;
   setUnreadDmCount: (count: number) => void;
@@ -129,7 +129,7 @@ interface AppState {
   setCallStatusEvent: (
     ev: {
       callRoomId: string;
-      status: 'accepted' | 'rejected' | 'ended';
+      status: 'accepted' | 'rejected' | 'ended' | 'video_request' | 'video_accepted' | 'video_declined';
       at: number;
     } | null,
   ) => void;
@@ -147,7 +147,7 @@ interface AppState {
   hydrateFromSupabase: () => Promise<void>;
   toggleFollow: (targetId: string, targetUserId?: string) => void;
   blockUser: (targetName: string, targetUserId?: string) => Promise<void>;
-  unblockUser: (targetName: string) => Promise<void>;
+  unblockUser: (targetName: string, targetUserId?: string) => Promise<void>;
   reportContent: (params: {
     targetName?: string;
     targetUserId?: string;
@@ -176,7 +176,9 @@ interface AppState {
 
 function formatRelTime(iso?: string | null): string {
   if (!iso) return 'Recent';
-  const diffMin = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60000));
+  const ts = new Date(iso).getTime();
+  if (!Number.isFinite(ts)) return 'Recent';
+  const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60000));
   if (diffMin < 1) return 'Just now';
   if (diffMin < 60) return `${diffMin}m ago`;
   const diffHr = Math.floor(diffMin / 60);
@@ -243,6 +245,7 @@ export const useAppStore = create<AppState>()(
   familyName: '',
   checkInStreak: 0,
   checkedInToday: false,
+  lastCheckInDate: '',
   referralCode: 'INDIGO7777',
   redeemedReferral: false,
   strikes: 0,
@@ -342,7 +345,7 @@ export const useAppStore = create<AppState>()(
           title: normalized.title,
           category: normalized.category,
           language: normalized.lang,
-          mode: normalized.category === 'Video' ? 'video' : 'voice',
+          mode: normalized.category === 'Video' || normalized.category === 'Game' ? 'video' : 'voice',
           video_layout: normalized.videoLayout ?? null,
           max_seats: room.seatCount ?? normalized.maxSeats ?? 12,
           is_live: true,
@@ -378,7 +381,7 @@ export const useAppStore = create<AppState>()(
       if (patch.title !== undefined) dbPatch.title = patch.title;
       if (patch.category !== undefined) {
         dbPatch.category = patch.category;
-        dbPatch.mode = patch.category === 'Video' ? 'video' : 'voice';
+        dbPatch.mode = patch.category === 'Video' || patch.category === 'Game' ? 'video' : 'voice';
       }
       if (Object.keys(dbPatch).length > 0) {
         await supabase.from('rooms').update(dbPatch).eq('id', roomId).eq('host_id', currentUser.id);
@@ -601,9 +604,13 @@ export const useAppStore = create<AppState>()(
       // Local block still active if offline
     }
   },
-  unblockUser: async (targetName) => {
+  unblockUser: async (targetName, targetUserId) => {
+    const cleanName = targetName.trim();
     set((state) => ({
-      blockedUsers: state.blockedUsers.filter((n) => n !== targetName),
+      blockedUsers: state.blockedUsers.filter((n) => n !== cleanName),
+      blockedUserIds: targetUserId
+        ? state.blockedUserIds.filter((id) => id !== targetUserId)
+        : state.blockedUserIds,
     }));
     const currentUser = get().user;
     if (!supabase || !currentUser || !isUuid(currentUser.id)) return;
@@ -611,7 +618,7 @@ export const useAppStore = create<AppState>()(
       .from('blocked_users')
       .delete()
       .eq('blocker_id', currentUser.id)
-      .eq('blocked_name', targetName);
+      .eq('blocked_name', cleanName);
   },
   reportContent: async ({ targetName, targetUserId, roomId, reason, details }) => {
     const currentUser = get().user;
@@ -706,12 +713,14 @@ export const useAppStore = create<AppState>()(
     return true;
   },
   claimDailyCheckIn: () => {
-    const { checkedInToday, checkInStreak, updateBalances, addTransaction } = get();
-    if (checkedInToday) return 0;
+    const today = new Date().toISOString().slice(0, 10);
+    const { checkedInToday, lastCheckInDate, checkInStreak, updateBalances, addTransaction } = get() as typeof get extends () => infer S ? S & { lastCheckInDate?: string } : never;
+    const alreadyToday = checkedInToday && (!lastCheckInDate || lastCheckInDate === today);
+    if (alreadyToday) return 0;
     const nextStreak = checkInStreak >= 7 ? 1 : checkInStreak + 1;
     const reward = nextStreak === 7 ? 500 : 50 * nextStreak;
     updateBalances(reward, 0);
-    set({ checkInStreak: nextStreak, checkedInToday: true });
+    set({ checkInStreak: nextStreak, checkedInToday: true, lastCheckInDate: today } as never);
     addTransaction({
       title: `Day ${nextStreak} Check-In Bonus`,
       amount: `+${reward} Coins`,
@@ -720,9 +729,9 @@ export const useAppStore = create<AppState>()(
     return reward;
   },
   redeemReferralCode: (code) => {
-    const { redeemedReferral, updateBalances, addTransaction } = get();
+    const { redeemedReferral, referralCode, updateBalances, addTransaction } = get();
     const cleaned = code.trim().toUpperCase();
-    if (redeemedReferral || cleaned.length < 4) return false;
+    if (redeemedReferral || cleaned.length < 4 || cleaned === referralCode.toUpperCase()) return false;
     const bonus = 250;
     updateBalances(bonus, 0);
     set({ redeemedReferral: true });
@@ -754,8 +763,8 @@ export const useAppStore = create<AppState>()(
       set({ equippedFrame: frame });
       return true;
     }
-    if (!user || user.coins < unlockCost) return false;
     if (unlockCost > 0) {
+      if (!user || user.coins < unlockCost) return false;
       updateBalances(-unlockCost, 0);
       addTransaction({
         title: `Avatar Frame (${frame.toUpperCase()})`,
@@ -772,8 +781,8 @@ export const useAppStore = create<AppState>()(
       set({ equippedRide: ride });
       return true;
     }
-    if (!user || user.coins < unlockCost) return false;
     if (unlockCost > 0) {
+      if (!user || user.coins < unlockCost) return false;
       updateBalances(-unlockCost, 0);
       addTransaction({
         title: `Entry Ride (${ride})`,
@@ -790,8 +799,8 @@ export const useAppStore = create<AppState>()(
       set({ equippedChatBubble: bubble });
       return true;
     }
-    if (!user || user.coins < unlockCost) return false;
     if (unlockCost > 0) {
+      if (!user || user.coins < unlockCost) return false;
       updateBalances(-unlockCost, 0);
       addTransaction({
         title: `Chat Bubble (${bubble.toUpperCase()})`,
@@ -808,8 +817,8 @@ export const useAppStore = create<AppState>()(
       set({ equippedMicWave: wave });
       return true;
     }
-    if (!user || user.coins < unlockCost) return false;
     if (unlockCost > 0) {
+      if (!user || user.coins < unlockCost) return false;
       updateBalances(-unlockCost, 0);
       addTransaction({
         title: `Mic Wave (${wave.toUpperCase()})`,

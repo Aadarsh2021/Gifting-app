@@ -77,12 +77,9 @@ export default function PenaltyWheelModal({ visible, winner, onClose }: Props) {
     const totalRotation = 360 * 5 + targetMod;
 
     // Haptic feedback loop while spinning
-    let hapticInterval: NodeJS.Timeout;
-    if (visible && !settled) {
-      hapticInterval = setInterval(() => {
-        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-      }, 150); // Tick every 150ms simulating wheel pegs
-    }
+    const hapticInterval = setInterval(() => {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    }, 150); // Tick every 150ms simulating wheel pegs
 
     // Pointer jitter animation
     Animated.loop(
@@ -127,8 +124,10 @@ export default function PenaltyWheelModal({ visible, winner, onClose }: Props) {
 
     return () => {
       clearInterval(hapticInterval);
+      pointerAnim.stopAnimation();
+      spinAnim.stopAnimation();
     };
-  }, [visible, spinAnim, pointerAnim, revealScale, revealOpacity, settled]);
+  }, [visible, spinAnim, pointerAnim, revealScale, revealOpacity]);
 
   if (!visible || !winner) return null;
 

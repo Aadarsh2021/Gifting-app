@@ -1748,12 +1748,16 @@ io.on('connection', (socket) => {
     micRequestsByRoom.delete(roomId);
     roomThemesByRoom.delete(roomId);
     if (supabase) {
-      await supabase.from('rooms').update({ is_live: false }).eq('id', roomId);
-      void supabase
-        .from('room_seats')
-        .update({ user_id: null, user_name: null, avatar_url: null, is_muted: true })
-        .eq('room_id', roomId)
-        .then(() => undefined, () => undefined);
+      try {
+        await supabase.from('rooms').update({ is_live: false }).eq('id', roomId);
+        void supabase
+          .from('room_seats')
+          .update({ user_id: null, user_name: null, avatar_url: null, is_muted: true })
+          .eq('room_id', roomId)
+          .then(() => undefined, () => undefined);
+      } catch {
+        // Ignore transient Supabase cleanup errors
+      }
     }
     if (hadMemoryRoom || !authedUserId) {
       io.to(roomId).emit('room:ended', { roomId });
@@ -1923,7 +1927,7 @@ io.on('connection', (socket) => {
           session.fourWayScores[payload.pkSquadIdx] += appliedCoins;
         }
         if (payload.pkSide === 'blue') session.blueScore += appliedCoins;
-        else session.redScore += appliedCoins;
+        else if (payload.pkSide === 'red') session.redScore += appliedCoins;
 
         io.to(payload.roomId).emit('pk:update', {
           ...session,
@@ -2183,6 +2187,37 @@ io.on('connection', (socket) => {
   );
 
   socket.on(
+    'call:video-request',
+    (payload: { callRoomId: string; targetUserId?: string; requesterName?: string }) => {
+      if (!payload?.callRoomId) return;
+      const out = {
+        callRoomId: payload.callRoomId,
+        requesterUserId: authedUserId,
+        requesterName: payload.requesterName || 'Partner',
+      };
+      if (payload.targetUserId) {
+        io.to(`user:${payload.targetUserId}`).emit('call:video-request', out);
+      }
+      socket.to(payload.callRoomId).emit('call:video-request', out);
+    },
+  );
+
+  socket.on(
+    'call:video-response',
+    (payload: { callRoomId: string; targetUserId?: string; accepted: boolean }) => {
+      if (!payload?.callRoomId) return;
+      const out = {
+        callRoomId: payload.callRoomId,
+        accepted: Boolean(payload.accepted),
+      };
+      if (payload.targetUserId) {
+        io.to(`user:${payload.targetUserId}`).emit('call:video-response', out);
+      }
+      socket.to(payload.callRoomId).emit('call:video-response', out);
+    },
+  );
+
+  socket.on(
     'pk:score',
     ({
       roomId,
@@ -2223,7 +2258,11 @@ io.on('connection', (socket) => {
     if (!isRoomHostOrUnowned(roomId, authedUserId)) return;
     roomThemesByRoom.set(roomId, themeId);
     if (supabase) {
-      await supabase.from('rooms').update({ theme_id: themeId }).eq('id', roomId);
+      try {
+        await supabase.from('rooms').update({ theme_id: themeId }).eq('id', roomId);
+      } catch {
+        // Ignore transient Supabase theme sync error
+      }
     }
     io.to(roomId).emit('room:theme_updated', { roomId, themeId });
   });

@@ -225,6 +225,9 @@ export default function AuthScreen() {
           window.history.replaceState({}, '', '/');
         }
         const supaUser = data?.user;
+        if (!supaUser?.id) {
+          throw new Error('Google sign-in failed to establish a session.');
+        }
         const emailName = supaUser?.email?.split('@')[0] || 'Google_Host';
         const metaName =
           (supaUser?.user_metadata?.full_name as string | undefined) ||
@@ -284,7 +287,7 @@ export default function AuthScreen() {
       return;
     }
     const digits = phone.replace(/\D/g, '');
-    if (digits.length > 0 && digits.length < 10) {
+    if (digits.length > 0 && (digits.length < 10 || digits.length > 15)) {
       setErrorMsg('Enter a valid 10-digit mobile number.');
       return;
     }
@@ -313,7 +316,7 @@ export default function AuthScreen() {
       return;
     }
     const digits = phone.replace(/\D/g, '');
-    if (method === 'OTP' && otp.length > 0 && otp.length < 4) {
+    if (method === 'OTP' && ((isSupabaseReady && otp.trim().length < 4) || (otp.length > 0 && otp.length < 4))) {
       setErrorMsg('Enter at least 4 digits for the verification code.');
       return;
     }
@@ -329,6 +332,9 @@ export default function AuthScreen() {
         if (hasNativeGoogleSignin) {
           const data = await signInWithGoogleNative();
           const supaUser = data?.user;
+          if (!supaUser?.id) {
+            throw new Error('Google sign-in cancelled or no user returned.');
+          }
           const emailName = supaUser?.email?.split('@')[0] || 'Google_Host';
           const metaName =
             (supaUser?.user_metadata?.full_name as string | undefined) ||

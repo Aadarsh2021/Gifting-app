@@ -44,13 +44,18 @@ export const usePKStore = create<PKStore>((set) => ({
       is2xBuff: false,
       winner: null,
     }),
-  setFourWayTarget: (idx) => set({ fourWayTargetIdx: idx }),
-  boostFourWaySquad: (idx, delta) =>
+  setFourWayTarget: (idx) => {
+    const safeIdx = Number.isFinite(idx) ? Math.max(0, Math.min(3, Math.floor(idx))) : 0;
+    set({ fourWayTargetIdx: safeIdx });
+  },
+  boostFourWaySquad: (idx, delta) => {
+    if (!Number.isFinite(delta) || delta <= 0 || idx < 0 || idx > 3) return;
     set((s) => ({
       fourWaySquads: s.fourWaySquads.map((sq, i) =>
         i === idx ? { ...sq, score: sq.score + delta } : sq,
       ),
-    })),
+    }));
+  },
   syncPK: (next) => set((s) => ({ ...s, ...next })),
   resetPK: () =>
     set({
@@ -59,7 +64,7 @@ export const usePKStore = create<PKStore>((set) => ({
       opponentName: 'Kabir [VIP 5]',
       redScore: 0,
       blueScore: 0,
-      fourWaySquads: DEFAULT_FOUR_WAY,
+      fourWaySquads: DEFAULT_FOUR_WAY.map((sq) => ({ ...sq })),
       fourWayTargetIdx: 0,
       secondsLeft: 180,
       is2xBuff: false,

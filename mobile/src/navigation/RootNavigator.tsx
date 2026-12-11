@@ -508,9 +508,9 @@ export default function RootNavigator() {
     };
 
     const onCallCleared = (payload: { callRoomId?: string }) => {
-      stopIncomingRingtone();
       const current = useAppStore.getState().incomingCall;
       if (current && (!payload?.callRoomId || current.callRoomId === payload.callRoomId)) {
+        stopIncomingRingtone();
         setIncomingCall(null);
       }
     };
@@ -568,6 +568,26 @@ export default function RootNavigator() {
             })
             .on('broadcast', { event: 'call:ended' }, ({ payload }) => {
               onCallEnded(payload as { callRoomId?: string });
+            })
+            .on('broadcast', { event: 'call:video-request' }, ({ payload }) => {
+              const p = payload as { callRoomId?: string };
+              if (p?.callRoomId) {
+                useAppStore.getState().setCallStatusEvent({
+                  callRoomId: p.callRoomId,
+                  status: 'video_request',
+                  at: Date.now(),
+                });
+              }
+            })
+            .on('broadcast', { event: 'call:video-response' }, ({ payload }) => {
+              const p = payload as { callRoomId?: string; accepted?: boolean };
+              if (p?.callRoomId) {
+                useAppStore.getState().setCallStatusEvent({
+                  callRoomId: p.callRoomId,
+                  status: p.accepted ? 'video_accepted' : 'video_declined',
+                  at: Date.now(),
+                });
+              }
             })
             .subscribe()
         : null;
@@ -670,21 +690,23 @@ export default function RootNavigator() {
   const acceptIncomingCall = () => {
     stopIncomingRingtone();
     if (!incomingCall) return;
+    const accepted = incomingCall;
     getSocket().emit('call:accept', {
-      callRoomId: incomingCall.callRoomId,
-      callerUserId: incomingCall.callerUserId,
+      callRoomId: accepted.callRoomId,
+      callerUserId: accepted.callerUserId,
     });
-    void sendCallBroadcast(incomingCall.callerUserId, 'call:accepted', {
-      callRoomId: incomingCall.callRoomId,
-    });
-    setActiveCallSession({
-      callRoomId: incomingCall.callRoomId,
-      partnerId: incomingCall.callerUserId,
-      partnerName: incomingCall.callerName,
-      partnerAvatar: incomingCall.callerAvatar,
-      mode: incomingCall.mode,
+    void sendCallBroadcast(accepted.callerUserId, 'call:accepted', {
+      callRoomId: accepted.callRoomId,
     });
     setIncomingCall(null);
+    useAppStore.getState().setCallStatusEvent(null);
+    useAppStore.getState().setActiveCallSession({
+      callRoomId: accepted.callRoomId,
+      partnerId: accepted.callerUserId,
+      partnerName: accepted.callerName,
+      partnerAvatar: accepted.callerAvatar,
+      mode: accepted.mode,
+    });
     if (navigationRef.isReady()) {
       (navigationRef as unknown as { navigate: (name: string, params?: object) => void }).navigate(
         'MainTabs',
@@ -751,13 +773,8 @@ export default function RootNavigator() {
         </TouchableOpacity>
       ) : null}
 
-      <Modal
-        visible={Boolean(incomingCall)}
-        transparent
-        animationType="fade"
-        onRequestClose={declineIncomingCall}
-      >
-        <View style={styles.incomingCallBackdrop}>
+      {incomingCall ? (
+        <View style={[StyleSheet.absoluteFillObject, styles.incomingCallBackdrop, { zIndex: 99999, elevation: 99999 }]}>
           <View style={styles.incomingCallCard}>
             <View style={styles.incomingCallIconWrap}>
               {incomingCall?.mode === 'video' ? (
@@ -794,7 +811,7 @@ export default function RootNavigator() {
             </View>
           </View>
         </View>
-      </Modal>
+      ) : null}
     </View>
   );
 }

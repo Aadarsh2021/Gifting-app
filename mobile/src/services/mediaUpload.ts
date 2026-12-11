@@ -90,12 +90,22 @@ export async function pickAndUploadImage(
       return { url: null, error: 'Gallery permission is required to upload photos.' };
     }
 
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      allowsEditing: true,
-      aspect: folder === 'avatars' ? [1, 1] : [16, 10],
-      quality: 0.8,
-    });
+    let result: any;
+    try {
+      result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: folder === 'avatars' ? [1, 1] : [16, 10],
+        quality: 0.8,
+      });
+    } catch {
+      // Fallback when Android Image Cropper activity is not registered in the current APK
+      result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: false,
+        quality: 0.8,
+      });
+    }
 
     if (result.canceled || !result.assets?.[0]?.uri) {
       return { url: null };

@@ -67,24 +67,28 @@ export default function ReportModal({ visible, target, onClose, onSubmitted }: P
   const handleSubmit = async () => {
     setSubmitting(true);
     setErrorMsg('');
-    const res = await reportContent({
-      targetName: target.targetName,
-      targetUserId: target.targetUserId,
-      roomId: target.roomId,
-      reason,
-      details,
-    });
-    if (!res.ok) {
+    try {
+      const res = await reportContent({
+        targetName: target.targetName,
+        targetUserId: target.targetUserId,
+        roomId: target.roomId,
+        reason,
+        details,
+      });
+      if (!res.ok) {
+        setErrorMsg(res.error || 'Could not submit report.');
+        return;
+      }
+      if (alsoBlock && target.targetName) {
+        await blockUser(target.targetName, target.targetUserId);
+      }
+      onClose();
+      onSubmitted?.(Boolean(alsoBlock && target.targetName));
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not submit report.');
+    } finally {
       setSubmitting(false);
-      setErrorMsg(res.error || 'Could not submit report.');
-      return;
     }
-    if (alsoBlock && target.targetName) {
-      await blockUser(target.targetName, target.targetUserId);
-    }
-    setSubmitting(false);
-    onClose();
-    onSubmitted?.(Boolean(alsoBlock && target.targetName));
   };
 
   return (

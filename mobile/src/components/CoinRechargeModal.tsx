@@ -105,7 +105,7 @@ export default function CoinRechargeModal({ visible, onClose }: Props) {
           const coinsCredited = res.coinsCredited || fallbackCoins;
           const inrAmount = res.inrAmount || fallbackInr;
 
-          if (typeof res.coins === 'number') {
+          if (typeof res.coins === 'number' && res.coins > 0) {
             updateProfile({ coins: res.coins });
           } else {
             updateBalances(coinsCredited, 0);

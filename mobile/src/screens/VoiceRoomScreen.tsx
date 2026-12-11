@@ -591,6 +591,12 @@ export default function VoiceRoomScreen() {
   }, [route.params.category, startLocalPK, hostName]);
 
   useEffect(() => {
+    if (route.params.category === 'Game') {
+      setGameModalVisible(true);
+    }
+  }, [route.params.category]);
+
+  useEffect(() => {
     if (pkStatus !== 'running') return;
     const t = setInterval(() => {
       const state = usePKStore.getState();
