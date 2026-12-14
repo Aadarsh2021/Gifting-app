@@ -162,6 +162,7 @@ export default function WalletScreen() {
     ownedChatBubbles,
     equippedMicWave,
     ownedMicWaves,
+    lastEconomyError,
     bio,
     vibeTags,
     profilePhotos,
@@ -183,6 +184,7 @@ export default function WalletScreen() {
     equipMicWave,
     updateBioAndVibes,
     addProfilePhoto,
+    setLastEconomyError,
   } = useAppStore();
   const { triggerEntrance } = useGiftStore();
 
@@ -508,48 +510,68 @@ export default function WalletScreen() {
     const cfg = FRAME_CONFIG[frameId];
     const ok = await equipFrame(frameId, cfg.cost);
     if (!ok) {
+      const errMsg = useAppStore.getState().lastEconomyError;
+      const isNetwork = errMsg?.toLowerCase().includes('network');
       setDialog({
-        title: 'Insufficient Coins',
-        message: `Need ${cfg.cost.toLocaleString()} coins for ${cfg.name}.`,
+        title: isNetwork ? 'Connection Error' : 'Insufficient Coins',
+        message: isNetwork
+          ? 'Could not reach the server. Check your internet and try again.'
+          : (errMsg || `Need ${cfg.cost.toLocaleString()} coins for ${cfg.name}.`),
         tone: 'danger',
         confirmLabel: 'OK',
       });
+      setLastEconomyError(null);
     }
   };
 
   const handleSelectRide = async (rideId: EntryRideId, label: string, cost: number) => {
     const ok = await equipRide(rideId, cost);
     if (!ok) {
+      const errMsg = useAppStore.getState().lastEconomyError;
+      const isNetwork = errMsg?.toLowerCase().includes('network');
       setDialog({
-        title: 'Insufficient Coins',
-        message: `Need ${cost.toLocaleString()} coins for ${label}.`,
+        title: isNetwork ? 'Connection Error' : 'Insufficient Coins',
+        message: isNetwork
+          ? 'Could not reach the server. Check your internet and try again.'
+          : (errMsg || `Need ${cost.toLocaleString()} coins for ${label}.`),
         tone: 'danger',
         confirmLabel: 'OK',
       });
+      setLastEconomyError(null);
     }
   };
 
   const handleSelectBubble = async (bubbleId: ChatBubbleId, label: string, cost: number) => {
     const ok = await equipChatBubble(bubbleId, cost);
     if (!ok) {
+      const errMsg = useAppStore.getState().lastEconomyError;
+      const isNetwork = errMsg?.toLowerCase().includes('network');
       setDialog({
-        title: 'Insufficient Coins',
-        message: `Need ${cost.toLocaleString()} coins for ${label}.`,
+        title: isNetwork ? 'Connection Error' : 'Insufficient Coins',
+        message: isNetwork
+          ? 'Could not reach the server. Check your internet and try again.'
+          : (errMsg || `Need ${cost.toLocaleString()} coins for ${label}.`),
         tone: 'danger',
         confirmLabel: 'OK',
       });
+      setLastEconomyError(null);
     }
   };
 
   const handleSelectMicWave = async (waveId: MicWaveId, label: string, cost: number) => {
     const ok = await equipMicWave(waveId, cost);
     if (!ok) {
+      const errMsg = useAppStore.getState().lastEconomyError;
+      const isNetwork = errMsg?.toLowerCase().includes('network');
       setDialog({
-        title: 'Insufficient Coins',
-        message: `Need ${cost.toLocaleString()} coins for ${label}.`,
+        title: isNetwork ? 'Connection Error' : 'Insufficient Coins',
+        message: isNetwork
+          ? 'Could not reach the server. Check your internet and try again.'
+          : (errMsg || `Need ${cost.toLocaleString()} coins for ${label}.`),
         tone: 'danger',
         confirmLabel: 'OK',
       });
+      setLastEconomyError(null);
     }
   };
 

@@ -71,6 +71,7 @@ interface AppState {
   redeemedReferral: boolean;
   strikes: number;
   appealStatus: 'none' | 'submitted' | 'cleared';
+  lastEconomyError: string | null;
   visitors: VisitorEntry[];
   equippedFrame: AvatarFrameId;
   ownedFrames: AvatarFrameId[];
@@ -133,6 +134,7 @@ interface AppState {
       at: number;
     } | null,
   ) => void;
+  setLastEconomyError: (err: string | null) => void;
   setActiveLanguage: (lang: string) => void;
   setUser: (user: UserProfile | null) => void;
   updateProfile: (patch: Partial<UserProfile>) => void;
@@ -251,6 +253,7 @@ export const useAppStore = create<AppState>()(
   redeemedReferral: false,
   strikes: 0,
   appealStatus: 'none',
+  lastEconomyError: null,
   visitors: [],
   equippedFrame: 'gold',
   ownedFrames: ['gold', 'neon'],
@@ -275,6 +278,7 @@ export const useAppStore = create<AppState>()(
   setIncomingCall: (incomingCall) => set({ incomingCall }),
   setActiveCallSession: (activeCallSession) => set({ activeCallSession }),
   setCallStatusEvent: (callStatusEvent) => set({ callStatusEvent }),
+  setLastEconomyError: (err) => set({ lastEconomyError: err }),
   setActiveLanguage: (lang) => set({ activeLanguage: lang }),
   setUser: (user) => set({ user }),
   updateProfile: (patch) =>
@@ -729,6 +733,7 @@ export const useAppStore = create<AppState>()(
     try {
       const res = await buyVipTierApi(tier, days);
       set((state) => ({
+        lastEconomyError: null,
         user: state.user ? {
           ...state.user,
           coins: res.coins,
@@ -738,6 +743,8 @@ export const useAppStore = create<AppState>()(
       }));
       return true;
     } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Network error';
+      set({ lastEconomyError: msg.toLowerCase().includes('network') ? 'Network error. Check your connection.' : msg });
       console.error('VIP Purchase failed', error);
       return false;
     }
@@ -748,6 +755,7 @@ export const useAppStore = create<AppState>()(
     try {
       const res = await claimVanityIdApi(vanityUid);
       set((state) => ({
+        lastEconomyError: null,
         user: state.user ? {
           ...state.user,
           coins: res.coins,
@@ -757,6 +765,8 @@ export const useAppStore = create<AppState>()(
       }));
       return true;
     } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Network error';
+      set({ lastEconomyError: msg.toLowerCase().includes('network') ? 'Network error. Check your connection.' : msg });
       console.error('Vanity claim failed', error);
       return false;
     }
@@ -813,12 +823,15 @@ export const useAppStore = create<AppState>()(
     try {
       const res = await equipWardrobeItemApi('frame', frame, isUnlock);
       set((state) => ({
+        lastEconomyError: null,
         user: state.user ? { ...state.user, coins: res.coins } : null,
         equippedFrame: frame,
         ownedFrames: isUnlock ? [...state.ownedFrames, frame] : state.ownedFrames,
       }));
       return true;
     } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Network error';
+      set({ lastEconomyError: msg.toLowerCase().includes('network') ? 'Network error. Check your connection.' : msg });
       console.error('Equip frame failed', error);
       return false;
     }
@@ -829,12 +842,15 @@ export const useAppStore = create<AppState>()(
     try {
       const res = await equipWardrobeItemApi('ride', ride, isUnlock);
       set((state) => ({
+        lastEconomyError: null,
         user: state.user ? { ...state.user, coins: res.coins } : null,
         equippedRide: ride,
         ownedRides: isUnlock ? [...state.ownedRides, ride] : state.ownedRides,
       }));
       return true;
     } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Network error';
+      set({ lastEconomyError: msg.toLowerCase().includes('network') ? 'Network error. Check your connection.' : msg });
       console.error('Equip ride failed', error);
       return false;
     }
@@ -845,12 +861,15 @@ export const useAppStore = create<AppState>()(
     try {
       const res = await equipWardrobeItemApi('chat_bubble', bubble, isUnlock);
       set((state) => ({
+        lastEconomyError: null,
         user: state.user ? { ...state.user, coins: res.coins } : null,
         equippedChatBubble: bubble,
         ownedChatBubbles: isUnlock ? [...state.ownedChatBubbles, bubble] : state.ownedChatBubbles,
       }));
       return true;
     } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Network error';
+      set({ lastEconomyError: msg.toLowerCase().includes('network') ? 'Network error. Check your connection.' : msg });
       console.error('Equip bubble failed', error);
       return false;
     }
@@ -861,12 +880,15 @@ export const useAppStore = create<AppState>()(
     try {
       const res = await equipWardrobeItemApi('mic_wave', wave, isUnlock);
       set((state) => ({
+        lastEconomyError: null,
         user: state.user ? { ...state.user, coins: res.coins } : null,
         equippedMicWave: wave,
         ownedMicWaves: isUnlock ? [...state.ownedMicWaves, wave] : state.ownedMicWaves,
       }));
       return true;
     } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Network error';
+      set({ lastEconomyError: msg.toLowerCase().includes('network') ? 'Network error. Check your connection.' : msg });
       console.error('Equip mic wave failed', error);
       return false;
     }

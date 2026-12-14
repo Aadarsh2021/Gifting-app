@@ -60,12 +60,17 @@ export default function VipPerksModal({ visible, onClose, initialTab = 'vip' }: 
   const handleBuyTier = async (tier: number, cost: number, title: string) => {
     const ok = await buyVipTier(tier, 30);
     if (!ok) {
+      const errMsg = useAppStore.getState().lastEconomyError;
+      const isNetwork = errMsg?.toLowerCase().includes('network');
       setDialog({
-        title: 'Insufficient Coins',
-        message: `Need ${cost.toLocaleString()} coins for ${title}.`,
+        title: isNetwork ? 'Connection Error' : 'Insufficient Coins',
+        message: isNetwork
+          ? 'Could not reach the server. Check your internet and try again.'
+          : (errMsg || `Need ${cost.toLocaleString()} coins for ${title}.`),
         tone: 'danger',
         confirmLabel: 'OK',
       });
+      useAppStore.getState().setLastEconomyError(null);
       return;
     }
     setDialog({
@@ -88,12 +93,17 @@ export default function VipPerksModal({ visible, onClose, initialTab = 'vip' }: 
     }
     const ok = await claimVanityId(uid);
     if (!ok) {
+      const errMsg = useAppStore.getState().lastEconomyError;
+      const isNetwork = errMsg?.toLowerCase().includes('network');
       setDialog({
-        title: 'Insufficient Coins',
-        message: `Need ${cost.toLocaleString()} coins for ID #${uid}.`,
+        title: isNetwork ? 'Connection Error' : 'Insufficient Coins',
+        message: isNetwork
+          ? 'Could not reach the server. Check your internet and try again.'
+          : (errMsg || `Need ${cost.toLocaleString()} coins for ID #${uid}.`),
         tone: 'danger',
         confirmLabel: 'OK',
       });
+      useAppStore.getState().setLastEconomyError(null);
       return;
     }
     setDialog({
