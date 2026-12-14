@@ -1,5 +1,5 @@
 import { ENV } from '../config/env';
-import { getSupabaseAccessToken } from './supabase';
+import { getSupabaseAccessToken, supabase } from './supabase';
 import type { UserProfile } from '../store/useAppStore';
 
 const REQUEST_TIMEOUT_MS = 8000;
@@ -16,6 +16,27 @@ async function fetchWithTimeout(
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function fetchWithAuthRetry(
+  url: string,
+  options: RequestInit,
+  timeoutMs = REQUEST_TIMEOUT_MS,
+): Promise<Response> {
+  let res = await fetchWithTimeout(url, options, timeoutMs);
+  if (res.status === 401) {
+    console.log('[API] Token expired. Refreshing session...');
+    if (supabase) {
+      await supabase.auth.refreshSession();
+      const newHeaders = await getAuthHeaders();
+      res = await fetchWithTimeout(
+        url,
+        { ...options, headers: { ...options.headers, ...newHeaders } },
+        timeoutMs
+      );
+    }
+  }
+  return res;
 }
 
 async function getAuthHeaders(): Promise<Record<string, string>> {
@@ -43,7 +64,7 @@ export async function fetchLiveKitToken(params: {
   canPublish: boolean;
 }): Promise<string> {
   const headers = await getAuthHeaders();
-  const res = await fetchWithTimeout(`${ENV.API_URL}/api/livekit/token`, {
+  const res = await fetchWithAuthRetry(`${ENV.API_URL}/api/livekit/token`, {
     method: 'POST',
     headers,
     body: JSON.stringify(params),
@@ -185,7 +206,7 @@ export interface CreateOrderResponse {
 
 export async function createRazorpayOrder(packId: string): Promise<CreateOrderResponse> {
   const headers = await getAuthHeaders();
-  const res = await fetchWithTimeout(`${ENV.API_URL}/api/payments/create-order`, {
+  const res = await fetchWithAuthRetry(`${ENV.API_URL}/api/payments/create-order`, {
     method: 'POST',
     headers,
     body: JSON.stringify({ packId }),
@@ -200,7 +221,7 @@ export async function verifyRazorpayPayment(params: {
   razorpay_signature: string;
 }): Promise<{ status: string; coinsCredited: number; inrAmount: number; coins: number }> {
   const headers = await getAuthHeaders();
-  const res = await fetchWithTimeout(`${ENV.API_URL}/api/payments/verify`, {
+  const res = await fetchWithAuthRetry(`${ENV.API_URL}/api/payments/verify`, {
     method: 'POST',
     headers,
     body: JSON.stringify(params),
@@ -221,7 +242,7 @@ export async function requestUpiPayout(upiId: string): Promise<{
   inrAmount: number;
 }> {
   const headers = await getAuthHeaders();
-  const res = await fetchWithTimeout(`${ENV.API_URL}/api/payouts/request`, {
+  const res = await fetchWithAuthRetry(`${ENV.API_URL}/api/payouts/request`, {
     method: 'POST',
     headers,
     body: JSON.stringify({ upiId }),
@@ -414,7 +435,7 @@ export async function endMyLiveRoomsApi(): Promise<void> {
 
 export async function buyVipTierApi(tier: number, days: number) {
   const headers = await getAuthHeaders();
-  const res = await fetchWithTimeout(`${ENV.API_URL}/api/economy/vip/purchase`, {
+  const res = await fetchWithAuthRetry(`${ENV.API_URL}/api/economy/vip/purchase`, {
     method: 'POST',
     headers: { ...headers, 'Content-Type': 'application/json' },
     body: JSON.stringify({ tier, days }),
@@ -425,7 +446,7 @@ export async function buyVipTierApi(tier: number, days: number) {
 
 export async function claimVanityIdApi(vanityUid: number) {
   const headers = await getAuthHeaders();
-  const res = await fetchWithTimeout(`${ENV.API_URL}/api/economy/vanity/claim`, {
+  const res = await fetchWithAuthRetry(`${ENV.API_URL}/api/economy/vanity/claim`, {
     method: 'POST',
     headers: { ...headers, 'Content-Type': 'application/json' },
     body: JSON.stringify({ vanityUid }),
@@ -440,7 +461,7 @@ export async function equipWardrobeItemApi(
   isUnlock: boolean,
 ) {
   const headers = await getAuthHeaders();
-  const res = await fetchWithTimeout(`${ENV.API_URL}/api/economy/wardrobe/equip`, {
+  const res = await fetchWithAuthRetry(`${ENV.API_URL}/api/economy/wardrobe/equip`, {
     method: 'POST',
     headers,
     body: JSON.stringify({ itemType, itemKey, isUnlock }),
@@ -451,7 +472,7 @@ export async function equipWardrobeItemApi(
 
 export async function createCpBondApi(partnerId: string, partnerName: string, ringName: string) {
   const headers = await getAuthHeaders();
-  const res = await fetchWithTimeout(`${ENV.API_URL}/api/economy/cp/create`, {
+  const res = await fetchWithAuthRetry(`${ENV.API_URL}/api/economy/cp/create`, {
     method: 'POST',
     headers,
     body: JSON.stringify({ partnerId, partnerName, ringName }),
@@ -462,7 +483,7 @@ export async function createCpBondApi(partnerId: string, partnerName: string, ri
 
 export async function redeemReferralApi(code: string) {
   const headers = await getAuthHeaders();
-  const res = await fetchWithTimeout(`${ENV.API_URL}/api/economy/referral/redeem`, {
+  const res = await fetchWithAuthRetry(`${ENV.API_URL}/api/economy/referral/redeem`, {
     method: 'POST',
     headers,
     body: JSON.stringify({ code }),
