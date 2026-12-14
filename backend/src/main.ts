@@ -48,11 +48,25 @@ interface RoomSeat {
   coinsEarned: number;
 }
 
+// ═══════════════════════════════════════════════════
+// GAMES DISABLED — v1 launch scope
+// Re-enable in future sprint: mini-games + external provider
+// Affected endpoints: /api/games/ticker, /api/games/play,
+//   /api/games/provider/catalog, /api/games/provider/launch,
+//   /api/games/provider/callback
+// Affected socket events: room:game:bet, room:game:state,
+//   room:game:result, room:game:balance
+// Affected memory state: roomGamesByRoom, ludoMatches
+// DB tables left intact: game_provider_sessions,
+//   game_provider_transactions, greedy_game_ledger
+// ═══════════════════════════════════════════════════
+/*
 interface LudoMatch {
   userId: string;
   bet: number;
   pos: number[];
 }
+*/
 
 interface CheckoutOrderMeta {
   orderId: string;
@@ -115,7 +129,9 @@ const COIN_PACKS: Record<string, { inr: number; coins: number }> = {
   p4: { inr: 999, coins: 12000 },
 };
 
+/* GAMES DISABLED — v1 launch scope
 const VALID_BETS = new Set([10, 50, 100, 500, 1000]);
+*/
 
 const GIFT_CATALOG: Record<number, { name: string; coinCost: number; isLucky: boolean; maxMultiplier: number }> = {
   1: { name: 'Rose', coinCost: 10, isLucky: false, maxMultiplier: 1 },
@@ -155,18 +171,21 @@ async function ensureGiftsCatalogSeeded(force = false): Promise<string | null> {
   }
 }
 
+/* GAMES DISABLED — v1 launch scope
 const GREEDY_TIERS = [
   { label: '2x Food', sliceIndices: [0, 1, 3, 5, 7], multiplier: 2, winChanceBps: 4750 },
   { label: '5x Star', sliceIndices: [4, 6], multiplier: 5, winChanceBps: 1900 },
   { label: '10x Crown', sliceIndices: [2], multiplier: 10, winChanceBps: 950 },
 ] as const;
+*/
 
 const pkSessions = new Map<string, PKSession>();
 const usersByIdentifier = new Map<string, AuthUserRecord>();
 const roomSeats = new Map<string, RoomSeat[]>();
 const roomHostIds = new Map<string, string>();
-const ludoMatches = new Map<string, LudoMatch>();
 const checkoutOrders = new Map<string, CheckoutOrderMeta>();
+/* GAMES DISABLED — v1 launch scope
+const ludoMatches = new Map<string, LudoMatch>();
 const recentGameTicker: {
   id: string;
   text: string;
@@ -211,6 +230,7 @@ async function pushGameTicker(params: {
   if (recentGameTicker.length > 15) recentGameTicker.length = 15;
   io.emit('game:ticker', entry);
 }
+*/
 
 async function getAuthUser(req: Request): Promise<{ id: string; email?: string; phone?: string } | null> {
   if (!supabase) return null;
@@ -498,6 +518,14 @@ app.post('/api/livekit/token', async (req, res) => {
   res.json({ token: await token.toJwt() });
 });
 
+/*
+// ═══════════════════════════════════════════════════
+// GAMES DISABLED — v1 launch scope
+// Re-enable in future sprint: mini-games + external provider
+// Affected endpoints: /api/games/ticker, /api/games/play,
+//   /api/games/provider/catalog, /api/games/provider/launch,
+//   /api/games/provider/callback
+// ═══════════════════════════════════════════════════
 // Phase 2: Server-Side Game RNG & Atomic Coin Execution
 app.get('/api/games/ticker', (_req, res) => {
   res.json({ items: recentGameTicker });
@@ -661,14 +689,34 @@ app.post('/api/games/play', async (req, res) => {
       return;
     }
 
+    const LUDO_GOAL = 57;
+    const SAFE_TRACK_INDICES = new Set([0, 8, 13, 21, 26, 34, 39, 47]);
+    const toTrackIdx = (pIdx: number, pos: number) =>
+      pos >= 1 && pos <= 51 ? (pos - 1 + pIdx * 13) % 52 : -1;
+
     const myRoll = crypto.randomInt(1, 7);
-    const nextPos = match.pos.map((pos, idx) => {
+    const nextPos = [...match.pos];
+    let capturedName: string | undefined;
+
+    for (let idx = 0; idx < nextPos.length; idx += 1) {
       const step = idx === 0 ? myRoll : crypto.randomInt(1, 7);
-      return Math.min(20, pos + step);
-    });
+      const candidate = nextPos[idx] + step;
+      if (candidate <= LUDO_GOAL) {
+        nextPos[idx] = candidate;
+      }
+      const landedTrack = toTrackIdx(idx, nextPos[idx]);
+      if (landedTrack !== -1 && !SAFE_TRACK_INDICES.has(landedTrack)) {
+        for (let other = 0; other < nextPos.length; other += 1) {
+          if (other !== idx && toTrackIdx(other, nextPos[other]) === landedTrack) {
+            nextPos[other] = 0;
+            if (idx === 0) capturedName = ['You', 'Kabir', 'Riya', 'Simran'][other];
+          }
+        }
+      }
+    }
     match.pos = nextPos;
 
-    const winnerIdx = nextPos.findIndex((p) => p >= 20);
+    const winnerIdx = nextPos.findIndex((p) => p >= LUDO_GOAL);
     if (winnerIdx === -1) {
       const { data: userRow } = await supabase
         .from('users')
@@ -681,6 +729,7 @@ app.post('/api/games/play', async (req, res) => {
         bet: match.bet,
         payout: 0,
         rolledFace: myRoll,
+        capturedName,
         ludoPos: nextPos,
         ludoWinnerIdx: -1,
         ludoActive: true,
@@ -731,6 +780,236 @@ app.post('/api/games/play', async (req, res) => {
 
   res.status(400).json({ error: 'Unsupported game type' });
 });
+
+// --- Real Game Provider Feed (generic WebView/iframe + signed callbacks) ---
+// This integrates an external game provider while keeping Indigo coins/points ledger authoritative.
+const GAME_PROVIDER_NAME = (process.env.GAME_PROVIDER_NAME || 'ExternalProvider').trim();
+const GAME_PROVIDER_LAUNCH_URL = (process.env.GAME_PROVIDER_LAUNCH_URL || '').trim();
+const GAME_PROVIDER_SECRET = (process.env.GAME_PROVIDER_SECRET || '').trim();
+const GAME_PROVIDER_CALLBACK_IPS = (process.env.GAME_PROVIDER_CALLBACK_IPS || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+type ProviderLaunchBody = {
+  roomId?: string;
+  gameCode?: string;
+  mode?: 'real' | 'demo';
+  userName?: string;
+  returnUrl?: string;
+};
+
+function signGamePayload(payload: string): string {
+  return crypto.createHmac('sha256', GAME_PROVIDER_SECRET).update(payload).digest('hex');
+}
+
+function verifyGameSignature(payload: string, signature?: string | null): boolean {
+  if (!GAME_PROVIDER_SECRET || !signature) return false;
+  const expected = signGamePayload(payload);
+  try {
+    const a = Buffer.from(expected, 'hex');
+    const b = Buffer.from(String(signature).trim(), 'hex');
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  } catch {
+    return false;
+  }
+}
+
+function getClientIp(req: Request): string {
+  const xf = (req.headers['x-forwarded-for'] as string | undefined)?.split(',')[0]?.trim();
+  return xf || req.socket.remoteAddress || '';
+}
+
+function isProviderIpAllowed(req: Request): boolean {
+  if (GAME_PROVIDER_CALLBACK_IPS.length === 0) return true; // dev-friendly; set allowlist in prod
+  const ip = getClientIp(req);
+  return GAME_PROVIDER_CALLBACK_IPS.some((allowed) => ip === allowed || ip.endsWith(allowed));
+}
+
+function buildProviderLaunchUrl(base: string, params: Record<string, string>): string {
+  const sep = base.includes('?') ? '&' : '?';
+  const qs = Object.entries(params)
+    .filter(([, v]) => v !== undefined && v !== null && v !== '')
+    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+    .join('&');
+  return qs ? `${base}${sep}${qs}` : base;
+}
+
+app.get('/api/games/provider/catalog', async (_req, res) => {
+  res.json({
+    provider: GAME_PROVIDER_NAME,
+    configured: Boolean(GAME_PROVIDER_LAUNCH_URL && GAME_PROVIDER_SECRET),
+    mode: 'webview',
+    currency: 'COINS',
+    games: [
+      { code: 'ludo', name: 'Ludo Real', format: 'webview' },
+      { code: 'greedy', name: 'Greedy Real', format: 'webview' },
+      { code: 'dice', name: 'Dice Real', format: 'webview' },
+    ],
+    note:
+      'Provider runs the game; Indigo wallet is authoritative. Configure GAME_PROVIDER_LAUNCH_URL/SECRET and a signed callback.',
+  });
+});
+
+app.post('/api/games/provider/launch', async (req, res) => {
+  const authUser = await requireAuth(req, res);
+  if (!authUser || !supabase) return;
+  if (!GAME_PROVIDER_LAUNCH_URL || !GAME_PROVIDER_SECRET) {
+    res.status(503).json({
+      error: 'Game provider not configured',
+      required: ['GAME_PROVIDER_LAUNCH_URL', 'GAME_PROVIDER_SECRET'],
+    });
+    return;
+  }
+
+  const { roomId, gameCode = 'ludo', mode = 'real', userName, returnUrl } = (req.body || {}) as ProviderLaunchBody;
+  const safeGame = String(gameCode || 'ludo').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 32) || 'ludo';
+  const safeMode = mode === 'demo' ? 'demo' : 'real';
+  const sessionId = crypto.randomUUID();
+  const ts = Date.now().toString();
+
+  const { data: userRow } = await supabase
+    .from('users')
+    .select('name, coins, points')
+    .eq('id', authUser.id)
+    .maybeSingle();
+  const balanceCoins = Number(userRow?.coins ?? 0);
+  const displayName = (userName || (userRow?.name as string) || 'Player').toString().slice(0, 40);
+
+  const payload = `${sessionId}.${authUser.id}.${safeGame}.${ts}`;
+  const signature = signGamePayload(payload);
+
+  const launchUrl = buildProviderLaunchUrl(GAME_PROVIDER_LAUNCH_URL, {
+    sessionId,
+    userId: authUser.id,
+    userName: displayName,
+    roomId: roomId ? String(roomId) : '',
+    game: safeGame,
+    mode: safeMode,
+    currency: 'COINS',
+    balance: String(balanceCoins),
+    ts,
+    signature,
+    returnUrl: returnUrl ? String(returnUrl) : '',
+  });
+
+  const { error: insErr } = await supabase.from('game_provider_sessions').insert({
+    id: sessionId,
+    provider: GAME_PROVIDER_NAME,
+    user_id: authUser.id,
+    room_id: roomId ? String(roomId) : null,
+    game_code: safeGame,
+    mode: safeMode,
+    currency: 'COINS',
+    status: 'created',
+    launch_url: launchUrl,
+  });
+  if (insErr) {
+    // Table may not exist yet; still return signed launch URL so integration can be tested.
+    console.warn('[game-provider] session insert failed:', insErr.message);
+  }
+
+  res.json({
+    provider: GAME_PROVIDER_NAME,
+    sessionId,
+    gameCode: safeGame,
+    mode: safeMode,
+    launchUrl,
+    signature,
+    expiresInSec: 300,
+  });
+});
+
+// Provider -> Indigo wallet callback (signed, idempotent).
+// Expected body: { providerTxId, sessionId, userId, txType: 'debit'|'credit'|'rollback', amount, gameCode?, roomId?, signature }
+// signature = HMAC_SHA256(secret, ${providerTxId}....)
+app.post('/api/games/provider/callback', async (req, res) => {
+  if (!supabase) {
+    res.status(503).json({ error: 'Database not configured' });
+    return;
+  }
+  if (!GAME_PROVIDER_SECRET) {
+    res.status(503).json({ error: 'GAME_PROVIDER_SECRET not configured' });
+    return;
+  }
+  if (!isProviderIpAllowed(req)) {
+    res.status(403).json({ error: 'Callback IP not allowed' });
+    return;
+  }
+
+  const body = (req.body || {}) as {
+    provider?: string;
+    providerTxId?: string;
+    sessionId?: string;
+    userId?: string;
+    txType?: 'debit' | 'credit' | 'rollback';
+    amount?: number;
+    gameCode?: string;
+    roomId?: string;
+    signature?: string;
+  };
+
+  const provider = String(body.provider || GAME_PROVIDER_NAME).slice(0, 64);
+  const providerTxId = String(body.providerTxId || '').slice(0, 128);
+  const sessionId = body.sessionId ? String(body.sessionId) : null;
+  const userId = String(body.userId || '');
+  const txType = body.txType;
+  const amount = Math.floor(Number(body.amount ?? 0));
+  const gameCode = body.gameCode ? String(body.gameCode).slice(0, 32) : null;
+  const roomId = body.roomId ? String(body.roomId).slice(0, 128) : null;
+
+  if (!providerTxId || !isUuid(userId) || !txType || !['debit', 'credit', 'rollback'].includes(txType)) {
+    res.status(400).json({ error: 'providerTxId, userId, txType required' });
+    return;
+  }
+  if (!Number.isFinite(amount) || amount < 0 || amount > 10_000_000) {
+    res.status(400).json({ error: 'Invalid amount' });
+    return;
+  }
+
+  const sigPayload = `${providerTxId}.${sessionId || ''}.${userId}.${txType}.${amount}`;
+  const sigHeader = (req.headers['x-provider-signature'] as string | undefined) || body.signature;
+  if (!verifyGameSignature(sigPayload, sigHeader)) {
+    res.status(401).json({ error: 'Invalid signature' });
+    return;
+  }
+
+  const { data, error } = await supabase.rpc('settle_game_provider_tx_atomic', {
+    p_provider: provider,
+    p_provider_tx_id: providerTxId,
+    p_user_id: userId,
+    p_session_id: sessionId && isUuid(sessionId) ? sessionId : null,
+    p_room_id: roomId,
+    p_game_code: gameCode,
+    p_tx_type: txType,
+    p_amount: amount,
+    p_raw_payload: body as unknown as Record<string, unknown>,
+  });
+
+  if (error) {
+    res.status(400).json({ error: error.message });
+    return;
+  }
+
+  const result = (data || {}) as { status?: string; coins?: number; delta?: number; reason?: string };
+  if (result.status === 'applied' && typeof result.coins === 'number') {
+    io.to(`user:${userId}`).emit('room:game:balance', { coins: result.coins, delta: result.delta ?? 0 });
+    if (roomId) {
+      io.to(roomId).emit('game:provider:settled', {
+        provider,
+        userId,
+        txType,
+        amount,
+        coins: result.coins,
+        gameCode,
+      });
+    }
+  }
+
+  res.json({ ok: true, ...result });
+});
+*/
+
 
 // Phase 3.1: Razorpay Coin Recharge
 app.post('/api/payments/create-order', async (req, res) => {
@@ -1042,9 +1321,11 @@ async function handleDeleteAccount(req: Request, res: Response) {
       res.status(500).json({ error: error.message });
       return;
     }
+    /* GAMES DISABLED — v1 launch scope
     for (const [matchId, match] of ludoMatches.entries()) {
       if (match.userId === authUser.id) ludoMatches.delete(matchId);
     }
+    */
     for (const [roomId, seats] of roomSeats.entries()) {
       let changed = false;
       for (const seat of seats) {
@@ -1515,6 +1796,7 @@ interface MicRequestItem {
   requestedAt: number;
 }
 
+/* GAMES DISABLED — v1 launch scope
 interface RoomGameBet {
   userId: string;
   userName: string;
@@ -1530,9 +1812,11 @@ interface RoomGameRound {
   bets: RoomGameBet[];
   status: 'betting' | 'resolved';
 }
+*/
 
 const micRequestsByRoom = new Map<string, MicRequestItem[]>();
 const roomThemesByRoom = new Map<string, string>();
+/* GAMES DISABLED — v1 launch scope
 const roomGamesByRoom = new Map<string, RoomGameRound>();
 
 const GREEDY_OPTIONS = [
@@ -1555,6 +1839,7 @@ function pickWeightedOption<T extends { weightBps: number }>(catalog: readonly T
   }
   return catalog[0];
 }
+*/
 
 // Phase 2: Multi-User Socket.io Sync (JWT authenticated when Supabase is configured)
 io.use(async (socket, next) => {
@@ -1620,7 +1905,7 @@ async function endHostLiveRooms(hostUserId: string): Promise<void> {
     roomHostIds.delete(roomId);
     roomSeats.delete(roomId);
     pkSessions.delete(roomId);
-    roomGamesByRoom.delete(roomId);
+    // GAMES DISABLED — v1 launch scope: roomGamesByRoom.delete(roomId);
     micRequestsByRoom.delete(roomId);
     roomThemesByRoom.delete(roomId);
     if (supabase) {
@@ -1699,22 +1984,13 @@ io.on('connection', (socket) => {
     const seats = await hydrateSeatsFromSupabase(roomId, seatCount);
     const activePk = pkSessions.get(roomId);
     const listeners = emitRoomListeners(roomId);
-    const activeGame = roomGamesByRoom.get(roomId);
     socket.emit('room:joined', {
       roomId,
       seats,
       listeners,
       themeId: roomThemesByRoom.get(roomId) || 'midnight',
       micQueue: micRequestsByRoom.get(roomId) || [],
-      roomGame: activeGame
-        ? {
-            roundId: activeGame.roundId,
-            gameType: activeGame.gameType,
-            secondsLeft: Math.max(0, Math.ceil((activeGame.endsAt - Date.now()) / 1000)),
-            betsCount: activeGame.bets.length,
-            totalPool: activeGame.bets.reduce((sum, b) => sum + b.amount, 0),
-          }
-        : null,
+      roomGame: null,
       pk:
         activePk && activePk.status === 'running'
           ? {
@@ -1738,7 +2014,7 @@ io.on('connection', (socket) => {
     roomHostIds.delete(roomId);
     roomSeats.delete(roomId);
     pkSessions.delete(roomId);
-    roomGamesByRoom.delete(roomId);
+    // GAMES DISABLED — v1 launch scope: roomGamesByRoom.delete(roomId);
     micRequestsByRoom.delete(roomId);
     roomThemesByRoom.delete(roomId);
     if (supabase) {
@@ -1994,12 +2270,22 @@ io.on('connection', (socket) => {
             socket.emit('gift:error', { message: errorMessage });
             return;
           }
+          let senderNewBalance: number | null = null;
+          const { data: senderRow } = await supabase
+            .from('users')
+            .select('coins')
+            .eq('id', effectiveSenderId)
+            .single();
+          if (senderRow && typeof senderRow.coins === 'number') {
+            senderNewBalance = senderRow.coins;
+          }
           io.to(payload.roomId).emit('gift:received', {
             ...payload,
             senderId: effectiveSenderId,
             coins: authoritativeCoins,
             luckyBonus: authoritativeLuckyBonus,
             multiplier: authoritativeMultiplier,
+            senderNewBalance,
             ledger: data,
           });
           applyGiftPkScore(authoritativeCoins);
@@ -2017,6 +2303,15 @@ io.on('connection', (socket) => {
           socket.emit('gift:error', { message: deductError.message });
           return;
         }
+        let senderNewBalance: number | null = null;
+        const { data: senderRow } = await supabase
+          .from('users')
+          .select('coins')
+          .eq('id', effectiveSenderId)
+          .single();
+        if (senderRow && typeof senderRow.coins === 'number') {
+          senderNewBalance = senderRow.coins;
+        }
         const hostPoints = Math.floor((authoritativeCoins * 75) / 100);
         io.to(payload.roomId).emit('gift:received', {
           ...payload,
@@ -2024,6 +2319,7 @@ io.on('connection', (socket) => {
           coins: authoritativeCoins,
           luckyBonus: authoritativeLuckyBonus,
           multiplier: authoritativeMultiplier,
+          senderNewBalance,
           ledger: { status: 'ok', host_points: hostPoints, lucky_bonus: authoritativeLuckyBonus },
         });
         applyGiftPkScore(authoritativeCoins);
@@ -2037,6 +2333,7 @@ io.on('connection', (socket) => {
         coins: authoritativeCoins,
         luckyBonus: authoritativeLuckyBonus,
         multiplier: authoritativeMultiplier,
+        senderNewBalance: null,
         ledger: { status: 'ok', host_points: hostPoints, lucky_bonus: authoritativeLuckyBonus },
       });
       applyGiftPkScore(authoritativeCoins);
@@ -2343,6 +2640,7 @@ io.on('connection', (socket) => {
     },
   );
 
+  /* GAMES DISABLED — v1 launch scope
   // Shared Room Mini-Game Round (Greedy / Dice)
   socket.on(
     'room:game:bet',
@@ -2409,8 +2707,10 @@ io.on('connection', (socket) => {
       });
     },
   );
+  */
 });
 
+/* GAMES DISABLED — v1 launch scope
 setInterval(async () => {
   const now = Date.now();
   for (const [roomId, round] of roomGamesByRoom.entries()) {
@@ -2467,6 +2767,7 @@ setInterval(async () => {
     }
   }
 }, 1000);
+*/
 
 setInterval(() => {
   const now = Date.now();

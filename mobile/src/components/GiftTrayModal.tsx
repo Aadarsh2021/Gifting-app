@@ -108,7 +108,7 @@ export default function GiftTrayModal({
 
   const recipientName = allSeats ? 'All Seats' : activeOption?.name || targetRecipient || 'Host';
   const gifts = GIFTS_CATALOG.filter((g) => g.tab === activeTab);
-  const totalCost = selectedGift.coinCost * combo * (allSeats ? (recipientOptions ? recipientOptions.length : 2) : 1);
+  const totalCost = selectedGift.coinCost * combo;
   const pkModeActive = recipientOptions && recipientOptions.length > 0 && recipientOptions[0].pkSide !== undefined;
 
   const isCompact = width < 360;
@@ -134,12 +134,8 @@ export default function GiftTrayModal({
       return;
     }
 
-    const isOnlineUser = Boolean(user.id && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(user.id));
-    const multiplier =
-      !isOnlineUser && selectedGift.isLucky && Math.random() > 0.65
-        ? Math.floor(2 + Math.random() * (selectedGift.maxMultiplier - 1))
-        : 1;
-    const luckyBonus = multiplier > 1 ? Math.floor(totalCost * 0.25 * multiplier) : 0;
+    const multiplier = 1;
+    const luckyBonus = 0;
     const hostPoints = Math.floor((totalCost * 75) / 100);
     const giftLabel = displayGiftName(selectedGift.name);
 
@@ -151,7 +147,7 @@ export default function GiftTrayModal({
       roomId,
       giftId: selectedGift.id,
       combo,
-      allSeats,
+      allSeats: false,
       giftName: `${giftLabel} x${combo}`,
       coins: totalCost,
       luckyBonus,
@@ -161,10 +157,10 @@ export default function GiftTrayModal({
     });
 
     const isSelfGift = !allSeats && recipientName === user.name;
-    updateBalances(-totalCost + luckyBonus, isSelfGift ? hostPoints : 0);
+    updateBalances(-totalCost, isSelfGift ? hostPoints : 0);
     addTransaction({
       title: `Gift: ${giftLabel} x${combo} -> ${recipientName}`,
-      amount: `-${totalCost.toLocaleString()} Coins${luckyBonus > 0 ? ` (+${luckyBonus} Lucky)` : ''}`,
+      amount: `-${totalCost.toLocaleString()} Coins`,
       kind: 'debit',
     });
     onGiftSent?.(
@@ -247,7 +243,8 @@ export default function GiftTrayModal({
                     </TouchableOpacity>
                   );
                 })}
-                {!pkModeActive && (
+                {/* MVP: All Seats disabled (server does not support seat-multiplied cost)
+                {!pkModeActive && false && (
                   <TouchableOpacity
                     onPress={() => setAllSeats((v) => !v)}
                     style={[styles.allSeatsPill, allSeats && styles.allSeatsActive]}
@@ -256,7 +253,7 @@ export default function GiftTrayModal({
                       All Seats {allSeats && '✓'}
                     </Text>
                   </TouchableOpacity>
-                )}
+                )} */}
               </ScrollView>
 
               <TouchableOpacity

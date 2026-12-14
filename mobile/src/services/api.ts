@@ -105,23 +105,72 @@ export interface PlayGameResponse {
   coins: number;
 }
 
-export async function playRoomGame(params: {
-  game: 'Greedy' | 'Dice' | 'Ludo';
-  bet: number;
-  pick?: number | 'Even' | 'Odd';
-  action?: 'play' | 'entry' | 'roll';
-  matchId?: string;
-  idempotencyKey: string;
-}): Promise<PlayGameResponse> {
-  const headers = await getAuthHeaders();
-  const res = await fetchWithTimeout(`${ENV.API_URL}/api/games/play`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(params),
-  });
-  if (!res.ok) throw await parseError(res, 'Game request failed');
-  return (await res.json()) as PlayGameResponse;
+// ═══════════════════════════════════════════════════
+// GAMES DISABLED — v1 launch scope
+// Re-enable with backend game endpoints in v2
+// ═══════════════════════════════════════════════════
+// export async function playRoomGame(params: {
+//   game: 'Greedy' | 'Dice' | 'Ludo';
+//   bet: number;
+//   pick?: number | 'Even' | 'Odd';
+//   action?: 'play' | 'entry' | 'roll';
+//   matchId?: string;
+//   idempotencyKey: string;
+// }): Promise<PlayGameResponse> {
+//   const headers = await getAuthHeaders();
+//   const res = await fetchWithTimeout(`${ENV.API_URL}/api/games/play`, {
+//     method: 'POST',
+//     headers,
+//     body: JSON.stringify(params),
+//   });
+//   if (!res.ok) throw await parseError(res, 'Game request failed');
+//   return (await res.json()) as PlayGameResponse;
+// }
+
+export interface GameProviderCatalog {
+  provider: string;
+  configured: boolean;
+  mode: 'webview';
+  currency: 'COINS';
+  games: { code: string; name: string; format: string }[];
+  note?: string;
 }
+
+export interface GameProviderLaunch {
+  provider: string;
+  sessionId: string;
+  gameCode: string;
+  mode: 'real' | 'demo';
+  launchUrl: string;
+  signature: string;
+  expiresInSec: number;
+}
+
+// export async function getGameProviderCatalog(): Promise<GameProviderCatalog> {
+//   const res = await fetchWithTimeout(`${ENV.API_URL}/api/games/provider/catalog`, {
+//     method: 'GET',
+//     headers: { 'Content-Type': 'application/json' },
+//   });
+//   if (!res.ok) throw await parseError(res, 'Game provider catalog failed');
+//   return (await res.json()) as GameProviderCatalog;
+// }
+//
+// export async function launchGameProviderSession(params: {
+//   roomId?: string;
+//   gameCode: string;
+//   mode?: 'real' | 'demo';
+//   userName?: string;
+//   returnUrl?: string;
+// }): Promise<GameProviderLaunch> {
+//   const headers = await getAuthHeaders();
+//   const res = await fetchWithTimeout(`${ENV.API_URL}/api/games/provider/launch`, {
+//     method: 'POST',
+//     headers,
+//     body: JSON.stringify(params),
+//   });
+//   if (!res.ok) throw await parseError(res, 'Game provider launch failed');
+//   return (await res.json()) as GameProviderLaunch;
+// }
 
 export interface CreateOrderResponse {
   orderId: string;

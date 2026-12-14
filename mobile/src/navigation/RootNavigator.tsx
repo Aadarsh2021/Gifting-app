@@ -118,7 +118,8 @@ const ROOM_MODES = [
   { key: 'Video', label: 'Video Live', sub: 'Solo or 4-cam stage', icon: Video },
   { key: 'Party', label: 'Voice Party', sub: 'Open mic hangout', icon: Radio },
   { key: 'PK', label: 'PK Arena', sub: 'Head-to-head battle', icon: Swords },
-  { key: 'Game', label: 'Game Room', sub: 'Ludo & Greedy', icon: Gamepad2 },
+  // GAMES DISABLED — v1 launch scope (re-enable in v2)
+  // { key: 'Game', label: 'Game Room', sub: 'Ludo & Greedy', icon: Gamepad2 },
 ] as const;
 
 const SEAT_OPTIONS = [8, 12, 15, 30] as const;

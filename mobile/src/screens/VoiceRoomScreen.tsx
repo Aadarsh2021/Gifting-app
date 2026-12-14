@@ -47,6 +47,7 @@ import {
   Zap,
   Check,
   Flag,
+  ExternalLink,
 } from 'lucide-react-native';
 import { RADIUS } from '../theme/tokens';
 import { RootStackParamList } from '../navigation/RootNavigator';
@@ -57,7 +58,9 @@ import { PROFANITY_BLOCKLIST } from '../data/catalog';
 import { ChatMessage } from '../types';
 import GiftTrayModal, { GiftRecipientOption } from '../components/GiftTrayModal';
 import GiftAnimationOverlay from '../components/GiftAnimationOverlay';
-import GreedyGameModal from '../components/GreedyGameModal';
+// GAMES DISABLED — re-enable in v2
+// import GreedyGameModal from '../components/GreedyGameModal';
+// import RealGameModal from '../components/RealGameModal';
 import PenaltyWheelModal, { PKWinner } from '../components/PenaltyWheelModal';
 import UserProfileModal, { PublicProfileData } from '../components/UserProfileModal';
 import ReportModal, { ReportTarget } from '../components/ReportModal';
@@ -479,14 +482,16 @@ export default function VoiceRoomScreen() {
   const [lkToken, setLkToken] = useState<string | null>(null);
   const [giftModalVisible, setGiftModalVisible] = useState(false);
   const [giftRecipient, setGiftRecipient] = useState<string>(hostName);
-  const [gameModalVisible, setGameModalVisible] = useState(false);
-  const [selectedStageGame, setSelectedStageGame] = useState<'Greedy' | 'Dice' | 'Ludo'>('Greedy');
-  const [stageRoundState, setStageRoundState] = useState<{
-    secondsLeft: number;
-    totalPool: number;
-    betsCount: number;
-    lastResultText?: string;
-  } | null>(null);
+  // GAMES DISABLED — re-enable in v2
+  // const [gameModalVisible, setGameModalVisible] = useState(false);
+  // const [selectedStageGame, setSelectedStageGame] = useState<'Greedy' | 'Dice' | 'Ludo'>('Greedy');
+  // const [realGameVisible, setRealGameVisible] = useState(false);
+  // const [stageRoundState, setStageRoundState] = useState<{
+  //   secondsLeft: number;
+  //   totalPool: number;
+  //   betsCount: number;
+  //   lastResultText?: string;
+  // } | null>(null);
   const [listenersVisible, setListenersVisible] = useState(false);
   const [programVisible, setProgramVisible] = useState(false);
   const [micQueueVisible, setMicQueueVisible] = useState(false);
@@ -601,7 +606,8 @@ export default function VoiceRoomScreen() {
 
   useEffect(() => {
     if (roomCategory === 'Game') {
-      setGameModalVisible(true);
+      // GAMES DISABLED — re-enable in v2
+      // setGameModalVisible(true);
     }
   }, [roomCategory]);
 
@@ -799,10 +805,34 @@ export default function VoiceRoomScreen() {
       allSeats?: boolean;
       coins: number;
       multiplier?: number;
+      senderNewBalance?: number | null;
       ledger?: { host_points?: number; lucky_bonus?: number };
     }) => {
       const luckyBonus = payload.ledger?.lucky_bonus ?? 0;
-      if (payload.senderId === participantId || payload.senderId === user?.id) {
+      if (payload.senderId === user?.id) {
+        if (typeof payload.senderNewBalance === 'number') {
+          // Trust server's authoritative balance
+          useAppStore.getState().setCoins(payload.senderNewBalance);
+        }
+        if (luckyBonus > 0) {
+          useAppStore.getState().addTransaction({
+            title: 'Lucky Gift Bonus',
+            amount: `+${luckyBonus.toLocaleString()} Coins`,
+            kind: 'credit',
+          });
+          setMessages((prev) => [
+            ...prev.slice(-30),
+            {
+              id: `rx-lucky-${Date.now()}`,
+              user: 'Lucky Bonus',
+              text: `You won ${payload.multiplier ?? 2}x Lucky (+${luckyBonus.toLocaleString()} Coins)!`,
+              kind: 'system',
+            },
+          ]);
+        }
+        return;
+      }
+      if (payload.senderId === participantId) {
         if (luckyBonus > 0) {
           updateBalances(luckyBonus, 0);
           setMessages((prev) => [
@@ -983,6 +1013,7 @@ export default function VoiceRoomScreen() {
       }
     };
 
+    /* GAMES DISABLED — re-enable in v2
     const onRoomGameState = (state: {
       roundId: string;
       gameType: string;
@@ -1032,6 +1063,7 @@ export default function VoiceRoomScreen() {
         },
       ]);
     };
+    */
 
     const onRoomEnded = (payload: { roomId?: string }) => {
       if (payload?.roomId && payload.roomId !== route.params.roomId) return;
@@ -1062,8 +1094,9 @@ export default function VoiceRoomScreen() {
     socket.on('seat:reaction', onSeatReaction);
     socket.on('mic:queue', onMicQueue);
     socket.on('mic:resolved', onMicResolved);
-    socket.on('room:game:state', onRoomGameState);
-    socket.on('room:game:result', onRoomGameResult);
+    // GAMES DISABLED — re-enable in v2
+    // socket.on('room:game:state', onRoomGameState);
+    // socket.on('room:game:result', onRoomGameResult);
     socket.on('room:ended', onRoomEnded);
 
     const heartbeatTimer = isRoomHost
@@ -1096,8 +1129,9 @@ export default function VoiceRoomScreen() {
       socket.off('seat:reaction', onSeatReaction);
       socket.off('mic:queue', onMicQueue);
       socket.off('mic:resolved', onMicResolved);
-      socket.off('room:game:state', onRoomGameState);
-      socket.off('room:game:result', onRoomGameResult);
+      // GAMES DISABLED — re-enable in v2
+      // socket.off('room:game:state', onRoomGameState);
+      // socket.off('room:game:result', onRoomGameResult);
       socket.off('room:ended', onRoomEnded);
       resetPK();
     };
@@ -2096,7 +2130,7 @@ export default function VoiceRoomScreen() {
           </View>
         ) : null}
 
-        {/* Dedicated Game Room Stage */}
+        {/* GAMES DISABLED — re-enable in v2
         {isGameRoom && pkStatus !== 'running' ? (
           <LinearGradient
             colors={['#0E2926', '#161332', '#0B0D16']}
@@ -2151,19 +2185,32 @@ export default function VoiceRoomScreen() {
                   ? `Last: ${stageRoundState.lastResultText}`
                   : 'Hop on mic & tap any table to bet with the room'}
               </Text>
-              <TouchableOpacity
-                onPress={() => setGameModalVisible(true)}
-                activeOpacity={0.9}
-                style={styles.gameStagePlayBtn}
-                accessibilityRole="button"
-                accessibilityLabel="Open game arena"
-              >
-                <Gamepad2 size={13} color="#05060A" />
-                <Text style={styles.gameStagePlayText}>Enter Table</Text>
-              </TouchableOpacity>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <TouchableOpacity
+                  onPress={() => setGameModalVisible(true)}
+                  activeOpacity={0.9}
+                  style={styles.gameStagePlayBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel="Open game arena"
+                >
+                  <Gamepad2 size={13} color="#05060A" />
+                  <Text style={styles.gameStagePlayText}>Enter Table</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => setRealGameVisible(true)}
+                  activeOpacity={0.9}
+                  style={[styles.gameStagePlayBtn, { backgroundColor: '#34D399' }]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Open real game feed"
+                >
+                  <ExternalLink size={13} color="#05060A" />
+                  <Text style={styles.gameStagePlayText}>Real Feed</Text>
+                </TouchableOpacity>
+              </View>
             </View>
           </LinearGradient>
         ) : null}
+        /GAMES DISABLED */}
 
         {/* Responsive Mic Seat Grid */}
         {(!isVideoRoom && pkStatus !== 'running') || (pkStatus === 'running' && pkMode === 'voice') ? (
@@ -2450,6 +2497,7 @@ export default function VoiceRoomScreen() {
                 ) : null}
               </TouchableOpacity>
             ) : null}
+            {/* GAMES DISABLED — re-enable in v2
             <TouchableOpacity
               style={styles.iconCircle}
               onPress={() => setGameModalVisible(true)}
@@ -2459,6 +2507,7 @@ export default function VoiceRoomScreen() {
             >
               <Gamepad2 size={17} color="#F8FAFC" />
             </TouchableOpacity>
+            */}
           </View>
 
           <View style={styles.dockRight}>
@@ -2562,12 +2611,14 @@ export default function VoiceRoomScreen() {
           onClose={() => setGiftModalVisible(false)}
           onGiftSent={handleGiftSent}
         />
+        {/* GAMES DISABLED — re-enable in v2
         <GreedyGameModal
           visible={gameModalVisible}
           roomId={route.params.roomId}
           initialGame={selectedStageGame}
           onClose={() => setGameModalVisible(false)}
         />
+        */}
         <PenaltyWheelModal
           visible={!!penaltyWinner}
           winner={penaltyWinner}

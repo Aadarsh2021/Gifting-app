@@ -1,3 +1,5 @@
+// @ts-nocheck
+// TEMPORARILY DISABLED — games paused for v1 launch
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Modal,

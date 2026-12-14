@@ -138,6 +138,7 @@ interface AppState {
   updateProfile: (patch: Partial<UserProfile>) => void;
   syncProfileToSupabase: (patch: Partial<UserProfile>) => Promise<void>;
   updateBalances: (coinsDelta: number, pointsDelta?: number) => void;
+  setCoins: (newBalance: number) => void;
   addRoom: (room: Room) => void;
   fetchRooms: () => Promise<void>;
   createRoom: (room: Room & { seatCount?: number }) => Promise<void>;
@@ -301,6 +302,12 @@ export const useAppStore = create<AppState>()(
               points: Math.max(0, state.user.points + pointsDelta),
             },
           }
+        : state,
+    ),
+  setCoins: (newBalance) =>
+    set((state) =>
+      state.user
+        ? { user: { ...state.user, coins: Math.max(0, Math.floor(newBalance)) } }
         : state,
     ),
   addRoom: (room) =>
