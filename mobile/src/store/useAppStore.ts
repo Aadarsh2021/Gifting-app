@@ -59,6 +59,7 @@ interface AppState {
   user: UserProfile | null;
   activeLanguage: string;
   rooms: Room[];
+  isRoomsLoading: boolean;
   followingIds: string[];
   blockedUsers: string[];
   blockedUserIds: string[];
@@ -240,6 +241,7 @@ export const useAppStore = create<AppState>()(
       user: null,
       activeLanguage: 'All',
   rooms: [],
+  isRoomsLoading: true,
   followingIds: [],
   blockedUsers: [],
   blockedUserIds: [],
@@ -319,7 +321,11 @@ export const useAppStore = create<AppState>()(
       rooms: [room, ...state.rooms.filter((r) => r.id !== room.id)],
     })),
   fetchRooms: async () => {
-    if (!supabase) return;
+    if (!supabase) {
+      set({ isRoomsLoading: false });
+      return;
+    }
+    set({ isRoomsLoading: true });
     try {
       const { data, error } = await supabase
         .from('rooms')
@@ -332,6 +338,8 @@ export const useAppStore = create<AppState>()(
       set({ rooms: remoteRooms });
     } catch {
       // Graceful offline fallback keeps current rooms
+    } finally {
+      set({ isRoomsLoading: false });
     }
   },
   createRoom: async (room) => {

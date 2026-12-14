@@ -7,10 +7,10 @@ import {
   ScrollView,
   Modal,
   Animated,
-  Image,
   StyleSheet,
   useWindowDimensions,
 } from 'react-native';
+import { Image } from 'expo-image';
 import { FlashList } from '@shopify/flash-list';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from '../components/LinearGradient';
@@ -139,8 +139,11 @@ function AvatarImage({
     return (
       <Image
         source={{ uri }}
-        style={style}
-        resizeMode="cover"
+        style={style as any}
+        contentFit="cover"
+        cachePolicy="disk"
+        transition={200}
+        placeholder={fallback ? { blurhash: 'L4B.T^D%00~q_3D%?bfQ_3?b_3D%' } : undefined}
         onError={() => setFailed(true)}
       />
     );
@@ -187,7 +190,10 @@ function RoomCard({
             <Image
               source={{ uri: item.coverImage }}
               style={StyleSheet.absoluteFillObject}
-              resizeMode="cover"
+              contentFit="cover"
+              cachePolicy="disk"
+              transition={200}
+              placeholder={{ blurhash: 'L4B.T^D%00~q_3D%?bfQ_3?b_3D%' }}
               onError={() => setCoverFailed(true)}
             />
             <LinearGradient
@@ -317,6 +323,7 @@ export default function ExploreScreen() {
   const {
     user,
     rooms,
+    isRoomsLoading,
     activeLanguage,
     setActiveLanguage,
     followingIds,
@@ -709,7 +716,29 @@ export default function ExploreScreen() {
 
         {/* Room Grid */}
         <View style={styles.gridWrap}>
-          {filtered.length === 0 ? (
+          {filtered.length === 0 && isRoomsLoading ? (
+            <FlashList
+              data={[1, 2, 3, 4, 5, 6]}
+              numColumns={numColumns}
+              keyExtractor={(item) => item.toString()}
+              estimatedItemSize={coverHeight + 68}
+              ListHeaderComponent={ListHeader}
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{
+                paddingHorizontal: Math.max(0, horizontalPad - cardGap),
+                paddingBottom: bottomPad,
+              }}
+              renderItem={() => (
+                <View style={[styles.roomCard, { margin: cardGap }]}>
+                  <View style={[styles.coverBox, { height: coverHeight, backgroundColor: 'rgba(255,255,255,0.05)' }]} />
+                  <View style={styles.cardFooter}>
+                    <View style={{ width: '70%', height: 14, backgroundColor: 'rgba(255,255,255,0.08)', borderRadius: 4, marginBottom: 8 }} />
+                    <View style={{ width: '40%', height: 12, backgroundColor: 'rgba(255,255,255,0.04)', borderRadius: 4 }} />
+                  </View>
+                </View>
+              )}
+            />
+          ) : filtered.length === 0 ? (
             <ScrollView
               contentContainerStyle={[
                 styles.emptyScroll,
