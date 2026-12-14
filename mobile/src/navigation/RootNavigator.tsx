@@ -606,39 +606,24 @@ export default function RootNavigator() {
 
   useEffect(() => {
     if (!supabase) return;
+
+    let roomsFetchTimer: ReturnType<typeof setTimeout> | null = null;
     const roomsChannel = supabase
       .channel('realtime-rooms')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'rooms' }, () => {
-        void useAppStore.getState().fetchRooms();
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'rooms' }, (payload) => {
+        if (payload.eventType === 'UPDATE') {
+           // Skip refetching immediately for pure listener count updates to avoid spam.
+           // A debounce handles the rest.
+        }
+        if (roomsFetchTimer) clearTimeout(roomsFetchTimer);
+        roomsFetchTimer = setTimeout(() => {
+          void useAppStore.getState().fetchRooms();
+        }, 2000);
       })
       .subscribe();
 
     const isUuidUser =
       userId && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(userId);
-
-    const userChannel = isUuidUser
-      ? supabase
-          .channel(`realtime-user-${userId}`)
-          .on(
-            'postgres_changes',
-            { event: 'UPDATE', schema: 'public', table: 'users', filter: `id=eq.${userId}` },
-            (payload) => {
-              const row = payload.new as Record<string, unknown> | null;
-              const current = useAppStore.getState().user;
-              if (!row || !current) return;
-              useAppStore.getState().setUser({
-                ...current,
-                coins: Number(row.coins ?? current.coins),
-                points: Number(row.points ?? current.points),
-                wealthLevel: Math.max(1, Math.floor(Number(row.wealth_xp ?? 0) / 1000) + 1),
-                charmLevel: Math.max(1, Math.floor(Number(row.charm_xp ?? 0) / 1000) + 1),
-                isVanityId: Boolean(row.is_vanity_id ?? current.isVanityId),
-                kycStatus: row.kyc_status ? String(row.kyc_status) : current.kycStatus,
-              });
-            },
-          )
-          .subscribe()
-      : null;
 
     let dmTimer: ReturnType<typeof setTimeout> | null = null;
     const dmChannel = isUuidUser
@@ -671,9 +656,9 @@ export default function RootNavigator() {
       : null;
 
     return () => {
+      if (roomsFetchTimer) clearTimeout(roomsFetchTimer);
       if (dmTimer) clearTimeout(dmTimer);
       void supabase?.removeChannel(roomsChannel);
-      if (userChannel) void supabase?.removeChannel(userChannel);
       if (dmChannel) void supabase?.removeChannel(dmChannel);
     };
   }, [userId]);
