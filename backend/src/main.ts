@@ -2193,11 +2193,12 @@ io.on('connection', (socket) => {
 
         const secondsLeft = Math.max(0, Math.ceil((session.endsAt - Date.now()) / 1000));
         const is2xBuff = secondsLeft <= 30;
+        const finalCoins = is2xBuff ? appliedCoins * 2 : appliedCoins;
         if (hasSquad && payload.pkSquadIdx !== undefined) {
-          session.fourWayScores[payload.pkSquadIdx] += appliedCoins;
+          session.fourWayScores[payload.pkSquadIdx] += finalCoins;
         }
-        if (payload.pkSide === 'blue') session.blueScore += appliedCoins;
-        else if (payload.pkSide === 'red') session.redScore += appliedCoins;
+        if (payload.pkSide === 'blue') session.blueScore += finalCoins;
+        else if (payload.pkSide === 'red') session.redScore += finalCoins;
 
         io.to(payload.roomId).emit('pk:update', {
           ...session,
