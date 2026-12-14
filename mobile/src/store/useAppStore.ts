@@ -3,7 +3,7 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppLanguage, Room } from '../types';
 import { isUuid, supabase } from '../services/supabase';
-import { endMyLiveRoomsApi, notifyRoomLiveApi, buyVipTierApi, claimVanityIdApi } from '../services/api';
+import { endMyLiveRoomsApi, notifyRoomLiveApi, buyVipTierApi, claimVanityIdApi, equipWardrobeItemApi, createCpBondApi, redeemReferralApi } from '../services/api';
 
 export type AvatarFrameId = 'gold' | 'neon' | 'royal' | 'emerald';
 export type EntryRideId =
@@ -157,19 +157,19 @@ interface AppState {
     details?: string;
   }) => Promise<{ ok: boolean; error?: string }>;
   addTransaction: (tx: Omit<WalletTransaction, 'id' | 'time'>) => void;
-  sendCpProposal: (partner: { name: string; avatar: string }, ringName: string, cost: number) => boolean;
+  sendCpProposal: (partner: { userId?: string; name: string; avatar: string }, ringName: string) => Promise<boolean>;
   breakCpBond: () => void;
   buyVipTier: (tier: number, days: number) => Promise<boolean>;
   claimVanityId: (vanityUid: number) => Promise<boolean>;
   claimDailyCheckIn: () => number;
-  redeemReferralCode: (code: string) => boolean;
+  redeemReferralCode: (code: string) => Promise<boolean>;
   submitSelfieKyc: () => void;
   submitAppeal: (reason: string) => void;
   setFamilyName: (name: string) => void;
-  equipFrame: (frame: AvatarFrameId, unlockCost?: number) => boolean;
-  equipRide: (ride: EntryRideId, unlockCost?: number) => boolean;
-  equipChatBubble: (bubble: ChatBubbleId, unlockCost?: number) => boolean;
-  equipMicWave: (wave: MicWaveId, unlockCost?: number) => boolean;
+  equipFrame: (frame: AvatarFrameId, unlockCost?: number) => Promise<boolean>;
+  equipRide: (ride: EntryRideId, unlockCost?: number) => Promise<boolean>;
+  equipChatBubble: (bubble: ChatBubbleId, unlockCost?: number) => Promise<boolean>;
+  equipMicWave: (wave: MicWaveId, unlockCost?: number) => Promise<boolean>;
   updateBioAndVibes: (bio: string, vibeTags: string[]) => void;
   addProfilePhoto: (uri: string) => void;
   logout: () => void;
@@ -482,10 +482,15 @@ export const useAppStore = create<AppState>()(
             wealthLevel: Math.max(1, Math.floor(wealthXp / 1000) + 1),
             charmLevel: Math.max(1, Math.floor(charmXp / 1000) + 1),
             vipDaysLeft,
-            vipTier: vipDaysLeft > 0 ? 4 : undefined,
+            vipTier: Number(row.vip_tier ?? (vipDaysLeft > 0 ? 4 : 0)),
             isVanityId: Boolean(row.is_vanity_id),
             kycStatus: String(row.kyc_status || 'pending'),
           },
+          equippedFrame: (row.equipped_frame as AvatarFrameId) || 'gold',
+          equippedRide: (row.equipped_ride as EntryRideId) || 'Neon Sports Car',
+          equippedChatBubble: (row.equipped_chat_bubble as ChatBubbleId) || 'default',
+          equippedMicWave: (row.equipped_mic_wave as MicWaveId) || 'aurora',
+          referralCode: row.referral_code ? String(row.referral_code) : get().referralCode,
         });
       }
 
@@ -547,6 +552,45 @@ export const useAppStore = create<AppState>()(
       if (remoteTx.length > 0) {
         remoteTx.sort((a, b) => b.sortAt - a.sortAt);
         set({ transactions: remoteTx.slice(0, 30).map((item) => item.tx) });
+      }
+
+      // Fetch user inventory and cp bond
+      const [inventoryRes, cpRes] = await Promise.all([
+        supabase.from('user_inventory').select('item_type, item_key').eq('user_id', authUser.id),
+        supabase.from('cp_bonds').select('partner_id, ring_name, level, status').eq('user_id', authUser.id).eq('status', 'active').maybeSingle()
+      ]);
+
+      if (inventoryRes.data) {
+        const frames = new Set<AvatarFrameId>(['gold', 'neon']);
+        const rides = new Set<EntryRideId>(['Neon Sports Car']);
+        const bubbles = new Set<ChatBubbleId>(['default']);
+        const waves = new Set<MicWaveId>(['aurora']);
+
+        for (const item of inventoryRes.data) {
+          if (item.item_type === 'frame' && item.item_key) frames.add(item.item_key as AvatarFrameId);
+          if (item.item_type === 'ride' && item.item_key) rides.add(item.item_key as EntryRideId);
+          if (item.item_type === 'chat_bubble' && item.item_key) bubbles.add(item.item_key as ChatBubbleId);
+          if (item.item_type === 'mic_wave' && item.item_key) waves.add(item.item_key as MicWaveId);
+        }
+
+        set({
+          ownedFrames: Array.from(frames),
+          ownedRides: Array.from(rides),
+          ownedChatBubbles: Array.from(bubbles),
+          ownedMicWaves: Array.from(waves),
+        });
+      }
+
+      if (cpRes.data) {
+        set({
+          cpPartner: {
+            name: 'CP Partner',
+            avatar: `https://i.pravatar.cc/150?u=${cpRes.data.partner_id}`,
+            ringName: cpRes.data.ring_name || 'Silver Promise',
+            level: cpRes.data.level || 1,
+            cpPoints: 0,
+          }
+        });
       }
 
       await get().fetchRooms();
@@ -654,25 +698,30 @@ export const useAppStore = create<AppState>()(
         ...state.transactions.slice(0, 29),
       ],
     })),
-  sendCpProposal: (partner, ringName, cost) => {
-    const { user, updateBalances, addTransaction } = get();
-    if (!user || user.coins < cost) return false;
-    updateBalances(-cost, 0);
-    set({
-      cpPartner: {
-        name: partner.name,
-        avatar: partner.avatar,
-        ringName,
-        level: 1,
-        cpPoints: cost,
-      },
-    });
-    addTransaction({
-      title: `CP Bond (${partner.name})`,
-      amount: `-${cost.toLocaleString()} Coins`,
-      kind: 'debit',
-    });
-    return true;
+  sendCpProposal: async (partner, ringName) => {
+    const { user } = get();
+    if (!user) return false;
+    if (!partner.userId) {
+      console.warn('sendCpProposal requires partner.userId for server API');
+      return false;
+    }
+    try {
+      const res = await createCpBondApi(partner.userId, partner.name, ringName);
+      set((state) => ({
+        user: state.user ? { ...state.user, coins: res.coins } : null,
+        cpPartner: {
+          name: partner.name,
+          avatar: partner.avatar,
+          ringName,
+          level: res.cp?.level ?? 1,
+          cpPoints: 0,
+        },
+      }));
+      return true;
+    } catch (error) {
+      console.error('CP proposal failed', error);
+      return false;
+    }
   },
   breakCpBond: () => set({ cpPartner: null }),
   buyVipTier: async (tier, days) => {
@@ -728,19 +777,20 @@ export const useAppStore = create<AppState>()(
     });
     return reward;
   },
-  redeemReferralCode: (code) => {
-    const { redeemedReferral, referralCode, updateBalances, addTransaction } = get();
+  redeemReferralCode: async (code) => {
     const cleaned = code.trim().toUpperCase();
-    if (redeemedReferral || cleaned.length < 4 || cleaned === referralCode.toUpperCase()) return false;
-    const bonus = 250;
-    updateBalances(bonus, 0);
-    set({ redeemedReferral: true });
-    addTransaction({
-      title: `Referral Bonus (${cleaned})`,
-      amount: `+${bonus} Coins`,
-      kind: 'credit',
-    });
-    return true;
+    if (cleaned.length < 4) return false;
+    try {
+      const res = await redeemReferralApi(cleaned);
+      set((state) => ({
+        user: state.user ? { ...state.user, coins: res.coins } : null,
+        redeemedReferral: true,
+      }));
+      return true;
+    } catch (error) {
+      console.error('Referral redeem failed', error);
+      return false;
+    }
   },
   submitSelfieKyc: () =>
     set((state) =>
@@ -757,77 +807,69 @@ export const useAppStore = create<AppState>()(
     });
   },
   setFamilyName: (name) => set({ familyName: name.trim() || 'Royal Royals' }),
-  equipFrame: (frame, unlockCost = 0) => {
-    const { ownedFrames, user, updateBalances, addTransaction } = get();
-    if (ownedFrames.includes(frame)) {
-      set({ equippedFrame: frame });
+  equipFrame: async (frame, _unlockCost = 0) => {
+    const { ownedFrames } = get();
+    const isUnlock = !ownedFrames.includes(frame);
+    try {
+      const res = await equipWardrobeItemApi('frame', frame, isUnlock);
+      set((state) => ({
+        user: state.user ? { ...state.user, coins: res.coins } : null,
+        equippedFrame: frame,
+        ownedFrames: isUnlock ? [...state.ownedFrames, frame] : state.ownedFrames,
+      }));
       return true;
+    } catch (error) {
+      console.error('Equip frame failed', error);
+      return false;
     }
-    if (unlockCost > 0) {
-      if (!user || user.coins < unlockCost) return false;
-      updateBalances(-unlockCost, 0);
-      addTransaction({
-        title: `Avatar Frame (${frame.toUpperCase()})`,
-        amount: `-${unlockCost.toLocaleString()} Coins`,
-        kind: 'debit',
-      });
-    }
-    set({ ownedFrames: [...ownedFrames, frame], equippedFrame: frame });
-    return true;
   },
-  equipRide: (ride, unlockCost = 0) => {
-    const { ownedRides, user, updateBalances, addTransaction } = get();
-    if (ownedRides.includes(ride)) {
-      set({ equippedRide: ride });
+  equipRide: async (ride, _unlockCost = 0) => {
+    const { ownedRides } = get();
+    const isUnlock = !ownedRides.includes(ride);
+    try {
+      const res = await equipWardrobeItemApi('ride', ride, isUnlock);
+      set((state) => ({
+        user: state.user ? { ...state.user, coins: res.coins } : null,
+        equippedRide: ride,
+        ownedRides: isUnlock ? [...state.ownedRides, ride] : state.ownedRides,
+      }));
       return true;
+    } catch (error) {
+      console.error('Equip ride failed', error);
+      return false;
     }
-    if (unlockCost > 0) {
-      if (!user || user.coins < unlockCost) return false;
-      updateBalances(-unlockCost, 0);
-      addTransaction({
-        title: `Entry Ride (${ride})`,
-        amount: `-${unlockCost.toLocaleString()} Coins`,
-        kind: 'debit',
-      });
-    }
-    set({ ownedRides: [...ownedRides, ride], equippedRide: ride });
-    return true;
   },
-  equipChatBubble: (bubble, unlockCost = 0) => {
-    const { ownedChatBubbles, user, updateBalances, addTransaction } = get();
-    if (ownedChatBubbles.includes(bubble)) {
-      set({ equippedChatBubble: bubble });
+  equipChatBubble: async (bubble, _unlockCost = 0) => {
+    const { ownedChatBubbles } = get();
+    const isUnlock = !ownedChatBubbles.includes(bubble);
+    try {
+      const res = await equipWardrobeItemApi('chat_bubble', bubble, isUnlock);
+      set((state) => ({
+        user: state.user ? { ...state.user, coins: res.coins } : null,
+        equippedChatBubble: bubble,
+        ownedChatBubbles: isUnlock ? [...state.ownedChatBubbles, bubble] : state.ownedChatBubbles,
+      }));
       return true;
+    } catch (error) {
+      console.error('Equip bubble failed', error);
+      return false;
     }
-    if (unlockCost > 0) {
-      if (!user || user.coins < unlockCost) return false;
-      updateBalances(-unlockCost, 0);
-      addTransaction({
-        title: `Chat Bubble (${bubble.toUpperCase()})`,
-        amount: `-${unlockCost.toLocaleString()} Coins`,
-        kind: 'debit',
-      });
-    }
-    set({ ownedChatBubbles: [...ownedChatBubbles, bubble], equippedChatBubble: bubble });
-    return true;
   },
-  equipMicWave: (wave, unlockCost = 0) => {
-    const { ownedMicWaves, user, updateBalances, addTransaction } = get();
-    if (ownedMicWaves.includes(wave)) {
-      set({ equippedMicWave: wave });
+  equipMicWave: async (wave, _unlockCost = 0) => {
+    const { ownedMicWaves } = get();
+    const isUnlock = !ownedMicWaves.includes(wave);
+    try {
+      const res = await equipWardrobeItemApi('mic_wave', wave, isUnlock);
+      set((state) => ({
+        user: state.user ? { ...state.user, coins: res.coins } : null,
+        equippedMicWave: wave,
+        ownedMicWaves: isUnlock ? [...state.ownedMicWaves, wave] : state.ownedMicWaves,
+      }));
       return true;
+    } catch (error) {
+      console.error('Equip mic wave failed', error);
+      return false;
     }
-    if (unlockCost > 0) {
-      if (!user || user.coins < unlockCost) return false;
-      updateBalances(-unlockCost, 0);
-      addTransaction({
-        title: `Mic Wave (${wave.toUpperCase()})`,
-        amount: `-${unlockCost.toLocaleString()} Coins`,
-        kind: 'debit',
-      });
-    }
-    set({ ownedMicWaves: [...ownedMicWaves, wave], equippedMicWave: wave });
-    return true;
   },
   updateBioAndVibes: (bio, vibeTags) =>
     set({

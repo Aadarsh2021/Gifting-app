@@ -433,3 +433,40 @@ export async function claimVanityIdApi(vanityUid: number) {
   if (!res.ok) throw await parseError(res, 'Failed to claim Vanity ID');
   return await res.json();
 }
+
+export async function equipWardrobeItemApi(
+  itemType: 'frame' | 'ride' | 'chat_bubble' | 'mic_wave',
+  itemKey: string,
+  isUnlock: boolean,
+) {
+  const headers = await getAuthHeaders();
+  const res = await fetchWithTimeout(`${ENV.API_URL}/api/economy/wardrobe/equip`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ itemType, itemKey, isUnlock }),
+  });
+  if (!res.ok) throw await parseError(res, 'Failed to equip wardrobe item');
+  return (await res.json()) as { status: string; coins: number; equipped: string; itemType: string };
+}
+
+export async function createCpBondApi(partnerId: string, partnerName: string, ringName: string) {
+  const headers = await getAuthHeaders();
+  const res = await fetchWithTimeout(`${ENV.API_URL}/api/economy/cp/create`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ partnerId, partnerName, ringName }),
+  });
+  if (!res.ok) throw await parseError(res, 'Failed to create CP bond');
+  return (await res.json()) as { status: string; coins: number; cp: { partnerId: string; ringName: string; level: number } };
+}
+
+export async function redeemReferralApi(code: string) {
+  const headers = await getAuthHeaders();
+  const res = await fetchWithTimeout(`${ENV.API_URL}/api/economy/referral/redeem`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ code }),
+  });
+  if (!res.ok) throw await parseError(res, 'Failed to redeem referral code');
+  return (await res.json()) as { status: string; coins: number; bonus: number };
+}

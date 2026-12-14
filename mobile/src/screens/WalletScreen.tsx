@@ -504,9 +504,9 @@ export default function WalletScreen() {
     });
   };
 
-  const handleSelectFrame = (frameId: AvatarFrameId) => {
+  const handleSelectFrame = async (frameId: AvatarFrameId) => {
     const cfg = FRAME_CONFIG[frameId];
-    const ok = equipFrame(frameId, cfg.cost);
+    const ok = await equipFrame(frameId, cfg.cost);
     if (!ok) {
       setDialog({
         title: 'Insufficient Coins',
@@ -517,8 +517,8 @@ export default function WalletScreen() {
     }
   };
 
-  const handleSelectRide = (rideId: EntryRideId, label: string, cost: number) => {
-    const ok = equipRide(rideId, cost);
+  const handleSelectRide = async (rideId: EntryRideId, label: string, cost: number) => {
+    const ok = await equipRide(rideId, cost);
     if (!ok) {
       setDialog({
         title: 'Insufficient Coins',
@@ -529,8 +529,8 @@ export default function WalletScreen() {
     }
   };
 
-  const handleSelectBubble = (bubbleId: ChatBubbleId, label: string, cost: number) => {
-    const ok = equipChatBubble(bubbleId, cost);
+  const handleSelectBubble = async (bubbleId: ChatBubbleId, label: string, cost: number) => {
+    const ok = await equipChatBubble(bubbleId, cost);
     if (!ok) {
       setDialog({
         title: 'Insufficient Coins',
@@ -541,8 +541,8 @@ export default function WalletScreen() {
     }
   };
 
-  const handleSelectMicWave = (waveId: MicWaveId, label: string, cost: number) => {
-    const ok = equipMicWave(waveId, cost);
+  const handleSelectMicWave = async (waveId: MicWaveId, label: string, cost: number) => {
+    const ok = await equipMicWave(waveId, cost);
     if (!ok) {
       setDialog({
         title: 'Insufficient Coins',
@@ -2048,8 +2048,8 @@ export default function WalletScreen() {
             <TouchableOpacity
               style={[styles.saveBtn, redeemedReferral && { opacity: 0.55 }]}
               disabled={redeemedReferral}
-              onPress={() => {
-                const ok = redeemReferralCode(friendCode);
+              onPress={async () => {
+                const ok = await redeemReferralCode(friendCode);
                 if (!ok) {
                   setSheetDialog({
                     title: 'Invalid Code',

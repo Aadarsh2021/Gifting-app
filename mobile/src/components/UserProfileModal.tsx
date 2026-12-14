@@ -417,8 +417,8 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
     setTimeout(() => setCopiedUid(false), 1800);
   };
 
-  const handleProposeCp = (ringName: string, cost: number) => {
-    const ok = sendCpProposal({ name: data.name, avatar: data.avatar }, ringName, cost);
+  const handleProposeCp = async (ringName: string, cost: number) => {
+    const ok = await sendCpProposal({ userId: profile?.userId, name: data.name, avatar: data.avatar }, ringName);
     if (!ok) {
       setDialog({
         title: 'Insufficient Coins',
