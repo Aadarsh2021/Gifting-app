@@ -3,7 +3,21 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppLanguage, Room } from '../types';
 import { isUuid, supabase } from '../services/supabase';
-import { endMyLiveRoomsApi, notifyRoomLiveApi, buyVipTierApi, claimVanityIdApi, equipWardrobeItemApi, createCpBondApi, redeemReferralApi } from '../services/api';
+import {
+  endMyLiveRoomsApi,
+  notifyRoomLiveApi,
+  buyVipTierApi,
+  claimVanityIdApi,
+  equipWardrobeItemApi,
+  createCpBondApi,
+  redeemReferralApi,
+  followUserApi,
+  unfollowUserApi,
+  blockUserApi,
+  unblockUserApi,
+  reportContentApi,
+  updateProfileApi,
+} from '../services/api';
 
 export type AvatarFrameId = 'gold' | 'neon' | 'royal' | 'emerald';
 export type EntryRideId =
@@ -288,15 +302,18 @@ export const useAppStore = create<AppState>()(
   syncProfileToSupabase: async (patch) => {
     set((state) => (state.user ? { user: { ...state.user, ...patch } } : state));
     const currentUser = get().user;
-    if (!supabase || !currentUser || !isUuid(currentUser.id)) return;
-    const dbPatch: Record<string, unknown> = {};
-    if (patch.name !== undefined) dbPatch.name = patch.name;
-    if (patch.language !== undefined) dbPatch.language = patch.language;
-    if (patch.city !== undefined) dbPatch.city = patch.city;
-    if (patch.avatar !== undefined) dbPatch.avatar_url = patch.avatar;
-    if (patch.gender !== undefined) dbPatch.gender = patch.gender;
-    if (Object.keys(dbPatch).length === 0) return;
-    await supabase.from('users').update(dbPatch).eq('id', currentUser.id);
+    if (!currentUser || !isUuid(currentUser.id)) return;
+    try {
+      await updateProfileApi({
+        name: patch.name,
+        language: patch.language,
+        city: patch.city,
+        avatar: patch.avatar,
+        gender: patch.gender,
+      });
+    } catch (err) {
+      console.warn('[syncProfileToSupabase] API failed:', err);
+    }
   },
   updateBalances: (coinsDelta, pointsDelta = 0) =>
     set((state) =>
@@ -619,20 +636,21 @@ export const useAppStore = create<AppState>()(
     }));
 
     const currentUser = get().user;
-    if (!supabase || !currentUser || !isUuid(currentUser.id)) return;
-    if (currentlyFollowing) {
-      void supabase
-        .from('follows')
-        .delete()
-        .eq('follower_id', currentUser.id)
-        .eq('target_name', targetId);
-    } else {
-      void supabase.from('follows').upsert({
-        follower_id: currentUser.id,
-        target_user_id: isUuid(targetUserId) ? targetUserId : null,
-        target_name: targetId,
-      });
-    }
+    if (!currentUser || !isUuid(currentUser.id)) return;
+
+    const targetArg = isUuid(targetUserId) ? targetUserId : targetId;
+    const apiCall = currentlyFollowing
+      ? unfollowUserApi(targetArg, targetId)
+      : followUserApi(targetArg, targetId);
+
+    void apiCall.catch((err) => {
+      console.warn('[toggleFollow] API failed, reverting local state:', err);
+      set((state) => ({
+        followingIds: currentlyFollowing
+          ? [...state.followingIds, targetId]
+          : state.followingIds.filter((id) => id !== targetId),
+      }));
+    });
   },
   blockUser: async (targetName, targetUserId) => {
     const cleanName = targetName.trim();
@@ -649,22 +667,16 @@ export const useAppStore = create<AppState>()(
     }));
 
     const currentUser = get().user;
-    if (!supabase || !currentUser || !isUuid(currentUser.id)) return;
+    if (!currentUser || !isUuid(currentUser.id)) return;
     try {
-      await Promise.all([
-        supabase.from('blocked_users').upsert({
-          blocker_id: currentUser.id,
-          blocked_id: isUuid(targetUserId) ? targetUserId : null,
-          blocked_name: cleanName,
-        }),
-        supabase
-          .from('follows')
-          .delete()
-          .eq('follower_id', currentUser.id)
-          .eq('target_name', cleanName),
-      ]);
-    } catch {
-      // Local block still active if offline
+      const targetArg = isUuid(targetUserId) ? targetUserId : cleanName;
+      await blockUserApi(targetArg, cleanName);
+    } catch (err) {
+      console.warn('[blockUser] API failed, reverting:', err);
+      set((state) => ({
+        blockedUsers: state.blockedUsers.filter((n) => n !== cleanName),
+        blockedUserIds: targetUserId ? state.blockedUserIds.filter((id) => id !== targetUserId) : state.blockedUserIds,
+      }));
     }
   },
   unblockUser: async (targetName, targetUserId) => {
@@ -676,29 +688,28 @@ export const useAppStore = create<AppState>()(
         : state.blockedUserIds,
     }));
     const currentUser = get().user;
-    if (!supabase || !currentUser || !isUuid(currentUser.id)) return;
-    await supabase
-      .from('blocked_users')
-      .delete()
-      .eq('blocker_id', currentUser.id)
-      .eq('blocked_name', cleanName);
+    if (!currentUser || !isUuid(currentUser.id)) return;
+    try {
+      const targetArg = isUuid(targetUserId) ? targetUserId : cleanName;
+      await unblockUserApi(targetArg, cleanName);
+    } catch (err) {
+      console.warn('[unblockUser] API failed:', err);
+    }
   },
   reportContent: async ({ targetName, targetUserId, roomId, reason, details }) => {
     const currentUser = get().user;
-    if (!supabase || !currentUser || !isUuid(currentUser.id)) {
+    if (!currentUser || !isUuid(currentUser.id)) {
       return { ok: true };
     }
     try {
-      const { error } = await supabase.from('reports').insert({
-        reporter_id: currentUser.id,
-        target_user_id: isUuid(targetUserId) ? targetUserId : null,
-        target_name: targetName ?? null,
-        room_id: roomId ?? null,
+      const res = await reportContentApi({
+        targetUserId: isUuid(targetUserId) ? targetUserId : undefined,
+        targetName,
+        roomId,
         reason,
-        details: details?.trim() || null,
+        details: details?.trim() || undefined,
       });
-      if (error) return { ok: false, error: error.message };
-      return { ok: true };
+      return { ok: res.ok };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'Report failed' };
     }

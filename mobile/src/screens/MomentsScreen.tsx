@@ -47,6 +47,7 @@ import ReportModal, { ReportTarget } from '../components/ReportModal';
 import AppDialog, { AppDialogConfig } from '../components/AppDialog';
 import { isUuid, supabase } from '../services/supabase';
 import { pickAndUploadImage, pickAndUploadAudio } from '../services/mediaUpload';
+import { createMomentApi } from '../services/api';
 
 interface PostComment {
   id: string;
@@ -628,29 +629,27 @@ export default function MomentsScreen() {
     setDraftPhotoUrl(null);
     setComposeOpen(false);
 
-    if (supabase && user && isUuid(user.id)) {
-      try {
-        const { data } = await supabase
-          .from('moments')
-          .insert({
-            user_id: user.id,
-            author_name: name,
-            author_avatar: newPost.avatar,
-            content: clean,
-            media_url: mediaUrl ?? null,
-            audio_url: audioUrl ?? null,
-            likes_count: 1,
-          })
-          .select('id')
-          .single();
-        if (data?.id) {
-          setPosts((prev) =>
-            prev.map((p) => (p.id === tempId ? { ...p, id: String(data.id) } : p)),
-          );
-        }
-      } catch {
-        // Keeps local optimistic post if offline
+    try {
+      const res = await createMomentApi({
+        content: clean,
+        mediaUrl,
+        audioUrl,
+        authorName: name,
+        authorAvatar: newPost.avatar,
+      });
+      if (res.moment?.id) {
+        setPosts((prev) =>
+          prev.map((p) => (p.id === tempId ? { ...p, id: String(res.moment.id) } : p)),
+        );
       }
+    } catch (err) {
+      setPosts((prev) => prev.filter((p) => p.id !== tempId));
+      setDialog({
+        title: 'Could Not Post Moment',
+        message: err instanceof Error ? err.message : 'Please check your post content or try again later.',
+        tone: 'danger',
+        confirmLabel: 'OK',
+      });
     }
   };
 

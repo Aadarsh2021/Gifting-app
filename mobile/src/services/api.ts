@@ -491,3 +491,148 @@ export async function redeemReferralApi(code: string) {
   if (!res.ok) throw await parseError(res, 'Failed to redeem referral code');
   return (await res.json()) as { status: string; coins: number; bonus: number };
 }
+
+export interface CreateMomentParams {
+  content?: string;
+  mediaUrl?: string;
+  audioUrl?: string;
+  authorName?: string;
+  authorAvatar?: string;
+}
+
+export async function createMomentApi(params: CreateMomentParams): Promise<{
+  ok: boolean;
+  moment: {
+    id: string;
+    user_id: string;
+    author_name?: string;
+    author_avatar?: string;
+    content: string;
+    media_url?: string;
+    audio_url?: string;
+    likes_count: number;
+    created_at: string;
+  };
+}> {
+  const headers = await getAuthHeaders();
+  const res = await fetchWithAuthRetry(`${ENV.API_URL}/api/moments/create`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(params),
+  });
+  if (!res.ok) throw await parseError(res, 'Could not create moment');
+  return (await res.json()) as {
+    ok: boolean;
+    moment: {
+      id: string;
+      user_id: string;
+      author_name?: string;
+      author_avatar?: string;
+      content: string;
+      media_url?: string;
+      audio_url?: string;
+      likes_count: number;
+      created_at: string;
+    };
+  };
+}
+
+export async function followUserApi(targetUserId: string, targetName?: string) {
+  const headers = await getAuthHeaders();
+  const res = await fetchWithAuthRetry(`${ENV.API_URL}/api/social/follow`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ targetUserId, targetName }),
+  });
+  if (!res.ok) throw await parseError(res, 'Failed to follow user');
+  return (await res.json()) as { ok: boolean };
+}
+
+export async function unfollowUserApi(targetUserId: string, targetName?: string) {
+  const headers = await getAuthHeaders();
+  const res = await fetchWithAuthRetry(`${ENV.API_URL}/api/social/unfollow`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ targetUserId, targetName }),
+  });
+  if (!res.ok) throw await parseError(res, 'Failed to unfollow user');
+  return (await res.json()) as { ok: boolean };
+}
+
+export async function blockUserApi(targetUserId: string, targetName?: string) {
+  const headers = await getAuthHeaders();
+  const res = await fetchWithAuthRetry(`${ENV.API_URL}/api/social/block`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ targetUserId, targetName }),
+  });
+  if (!res.ok) throw await parseError(res, 'Failed to block user');
+  return (await res.json()) as { ok: boolean };
+}
+
+export async function unblockUserApi(targetUserId: string, targetName?: string) {
+  const headers = await getAuthHeaders();
+  const res = await fetchWithAuthRetry(`${ENV.API_URL}/api/social/unblock`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ targetUserId, targetName }),
+  });
+  if (!res.ok) throw await parseError(res, 'Failed to unblock user');
+  return (await res.json()) as { ok: boolean };
+}
+
+export async function reportContentApi(params: {
+  targetUserId?: string;
+  targetName?: string;
+  roomId?: string;
+  reason: string;
+  details?: string;
+}) {
+  const headers = await getAuthHeaders();
+  const res = await fetchWithAuthRetry(`${ENV.API_URL}/api/social/report`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(params),
+  });
+  if (!res.ok) throw await parseError(res, 'Failed to submit report');
+  return (await res.json()) as { ok: boolean; reportId: string };
+}
+
+export async function sendDmApi(receiverId: string, text: string) {
+  const headers = await getAuthHeaders();
+  const res = await fetchWithAuthRetry(`${ENV.API_URL}/api/chat/send-dm`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ receiverId, text }),
+  });
+  if (!res.ok) throw await parseError(res, 'Failed to send message');
+  return (await res.json()) as { ok: boolean; message: any };
+}
+
+export async function markDmReadApi(senderId: string) {
+  const headers = await getAuthHeaders();
+  const res = await fetchWithAuthRetry(`${ENV.API_URL}/api/chat/mark-read`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ senderId }),
+  });
+  if (!res.ok) throw await parseError(res, 'Failed to mark messages read');
+  return (await res.json()) as { ok: boolean };
+}
+
+export async function updateProfileApi(patch: {
+  name?: string;
+  language?: string;
+  city?: string;
+  avatar?: string;
+  gender?: 'Male' | 'Female' | 'Other';
+}) {
+  const headers = await getAuthHeaders();
+  const res = await fetchWithAuthRetry(`${ENV.API_URL}/api/profile/update`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(patch),
+  });
+  if (!res.ok) throw await parseError(res, 'Failed to update profile');
+  return (await res.json()) as { ok: boolean; user: any };
+}

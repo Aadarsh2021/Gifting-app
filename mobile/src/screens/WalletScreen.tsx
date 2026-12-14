@@ -77,6 +77,7 @@ import {
   fetchHostStatsApi,
   fetchRewardsStatusApi,
   HostStatsSummary,
+  createMomentApi,
   requestUpiPayout,
   verifySelfieKycApi,
 } from '../services/api';
@@ -1590,16 +1591,14 @@ export default function WalletScreen() {
                       if (res.url) {
                         addProfilePhoto(res.url);
                         setRemotePhotos((prev) => [res.url!, ...(prev || [])]);
-                        if (supabase && isUuid(user.id)) {
-                          void supabase.from('moments').insert({
-                            user_id: user.id,
-                            author_name: displayName,
-                            author_avatar: user.avatar ?? null,
-                            content: 'Profile highlight photo',
-                            media_url: res.url,
-                            likes_count: 1,
-                          });
-                        }
+                        void createMomentApi({
+                          content: 'Profile highlight photo',
+                          mediaUrl: res.url,
+                          authorName: displayName,
+                          authorAvatar: user.avatar,
+                        }).catch((err) => {
+                          console.warn('[WalletScreen] highlight photo API failed:', err);
+                        });
                       } else if (res.error) {
                         setDialog({
                           title: 'Photo Upload',

@@ -7,10 +7,42 @@ import express, { Request, Response } from 'express';
 import http from 'http';
 import cors from 'cors';
 import helmet from 'helmet';
-import rateLimit from 'express-rate-limit';
 import { Server } from 'socket.io';
 import { AccessToken } from 'livekit-server-sdk';
-import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { supabase, isUuid } from './lib/supabase';
+import {
+  COIN_PACKS,
+  VIP_TIERS,
+  VANITY_ID_PRICES,
+  VANITY_PRICE,
+  WARDROBE_ITEMS,
+  CP_RING_PRICES,
+  CP_PRICE,
+  REFERRAL_BONUS,
+  GIFT_CATALOG,
+  DAILY_TASK_CATALOG,
+  VALID_LANGUAGES,
+} from './lib/constants';
+import {
+  pkSessions,
+  usersByIdentifier,
+  roomSeats,
+  roomHostIds,
+  checkoutOrders,
+  micRequestsByRoom,
+  roomThemesByRoom,
+  pendingHostDisconnectTimers,
+  PKSession,
+  AuthUserRecord,
+  RoomSeat,
+  CheckoutOrderMeta,
+  MicRequestItem,
+} from './lib/state';
+import { getAuthUser, requireAuth } from './middleware/auth';
+import { generalLimiter, strictLimiter, perUserLimiter } from './middleware/rateLimit';
+import socialRouter from './routes/social';
+import chatRouter from './routes/chat';
+import profileRouter from './routes/profile';
 import Redis from 'ioredis';
 
 const redisUrl = process.env.REDIS_URL || 'redis://127.0.0.1:6379';
@@ -31,74 +63,6 @@ redis.on('error', (err) => {
 });
 void redis.connect().catch(() => undefined);
 
-interface PKSession {
-  roomId: string;
-  mode?: 'voice' | 'video' | 'fourway';
-  opponentName?: string;
-  redScore: number;
-  blueScore: number;
-  fourWayScores: [number, number, number, number];
-  endsAt: number;
-  status: 'running' | 'finished';
-}
-
-interface AuthUserRecord {
-  id: string;
-  uid: number;
-  identifier: string;
-  name: string;
-  language: string;
-  coins: number;
-  points: number;
-  wealthLevel: number;
-  charmLevel: number;
-  vipDaysLeft: number;
-  isVanityId: boolean;
-}
-
-interface RoomSeat {
-  seatNo: number;
-  userId: string;
-  userName: string;
-  avatar: string;
-  locked: boolean;
-  muted: boolean;
-  speaking: boolean;
-  coinsEarned: number;
-}
-
-// ═══════════════════════════════════════════════════
-// GAMES DISABLED — v1 launch scope
-// Re-enable in future sprint: mini-games + external provider
-// Affected endpoints: /api/games/ticker, /api/games/play,
-//   /api/games/provider/catalog, /api/games/provider/launch,
-//   /api/games/provider/callback
-// Affected socket events: room:game:bet, room:game:state,
-//   room:game:result, room:game:balance
-// Affected memory state: roomGamesByRoom, ludoMatches
-// DB tables left intact: game_provider_sessions,
-//   game_provider_transactions, greedy_game_ledger
-// ═══════════════════════════════════════════════════
-/*
-interface LudoMatch {
-  userId: string;
-  bet: number;
-  pos: number[];
-}
-*/
-
-interface CheckoutOrderMeta {
-  orderId: string;
-  userId: string;
-  amountPaise: number;
-  inrAmount: number;
-  coins: number;
-  keyId: string;
-  userName: string;
-  userPhone?: string;
-  userEmail?: string;
-}
-
 const allowedOrigins = process.env.CORS_ORIGIN
   ? process.env.CORS_ORIGIN.split(',').map((o) => o.trim()).filter(Boolean)
   : '*';
@@ -108,115 +72,18 @@ app.use(helmet({ contentSecurityPolicy: false }));
 app.use(cors({ origin: allowedOrigins }));
 app.use(express.json({ limit: '100kb' }));
 
-const generalLimiter = rateLimit({
-  windowMs: 60_000,
-  max: 120,
-  standardHeaders: true,
-  legacyHeaders: false,
-});
-
-const strictLimiter = rateLimit({
-  windowMs: 60_000,
-  max: 20,
-  standardHeaders: true,
-  legacyHeaders: false,
-});
-
 app.use('/api/', generalLimiter);
 app.use(
-  ['/api/payments', '/api/payouts', '/api/kyc', '/api/account', '/api/notifications', '/api/games', '/api/economy'],
+  ['/api/payments', '/api/payouts', '/api/kyc', '/api/account', '/api/notifications', '/api/games', '/api/economy', '/api/moments', '/api/social', '/api/chat', '/api/profile'],
   strictLimiter,
 );
 
+app.use('/api/social', socialRouter);
+app.use('/api/chat', chatRouter);
+app.use('/api/profile', profileRouter);
+
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: allowedOrigins } });
-
-const supabaseUrl = process.env.SUPABASE_URL;
-const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-const supabase: SupabaseClient | null =
-  supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
-
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-function isUuid(val?: string | null): val is string {
-  return Boolean(val && UUID_REGEX.test(val));
-}
-
-const COIN_PACKS: Record<string, { inr: number; coins: number }> = {
-  p1: { inr: 49, coins: 500 },
-  p2: { inr: 199, coins: 2200 },
-  p3: { inr: 499, coins: 5800 },
-  p4: { inr: 999, coins: 12000 },
-};
-
-const VIP_TIERS: Record<number, { cost: number; days: number }> = {
-  1: { cost: 499, days: 30 },
-  2: { cost: 999, days: 30 },
-  3: { cost: 1999, days: 30 },
-  4: { cost: 3499, days: 30 },
-  5: { cost: 5999, days: 30 },
-  6: { cost: 9999, days: 30 },
-  7: { cost: 14999, days: 30 },
-};
-
-const VANITY_ID_PRICES: Record<number, number> = {
-  7777: 999,
-  1001: 1499,
-  8888: 2499,
-  9999: 3499,
-  107: 4999,
-};
-const VANITY_PRICE = 999;
-
-const WARDROBE_ITEMS: Record<string, Record<string, number>> = {
-  frame: {
-    gold: 0,
-    neon: 0,
-    royal: 499,
-    emerald: 799,
-  },
-  ride: {
-    'Neon Sports Car': 0,
-    'Royal Carriage': 899,
-    'Cyber Superbike': 1299,
-    'Golden Jet': 2499,
-  },
-  chat_bubble: {
-    default: 0,
-    gold: 299,
-    neon: 499,
-    rose: 699,
-  },
-  mic_wave: {
-    aurora: 0,
-    solar: 399,
-    neon: 599,
-    crimson: 899,
-  },
-};
-
-const CP_RING_PRICES: Record<string, number> = {
-  'Silver Promise': 199,
-  'Velvet Diamond': 999,
-  'Eternal Crown': 2999,
-};
-const CP_PRICE = 199;
-
-const REFERRAL_BONUS = 250;
-
-/* GAMES DISABLED — v1 launch scope
-const VALID_BETS = new Set([10, 50, 100, 500, 1000]);
-*/
-
-const GIFT_CATALOG: Record<number, { name: string; coinCost: number; isLucky: boolean; maxMultiplier: number }> = {
-  1: { name: 'Rose', coinCost: 10, isLucky: false, maxMultiplier: 1 },
-  2: { name: 'Chai Cup', coinCost: 25, isLucky: false, maxMultiplier: 1 },
-  3: { name: 'Heart Mic', coinCost: 99, isLucky: false, maxMultiplier: 1 },
-  4: { name: 'Lucky Crown', coinCost: 100, isLucky: true, maxMultiplier: 50 },
-  5: { name: 'Lucky Diya', coinCost: 250, isLucky: true, maxMultiplier: 25 },
-  6: { name: 'Sports Car', coinCost: 2000, isLucky: false, maxMultiplier: 1 },
-  7: { name: 'Royal Castle', coinCost: 10000, isLucky: false, maxMultiplier: 1 },
-  8: { name: 'Golden Jet', coinCost: 25000, isLucky: false, maxMultiplier: 1 },
-};
 
 let giftsCatalogSeeded = false;
 async function ensureGiftsCatalogSeeded(force = false): Promise<string | null> {
@@ -252,8 +119,6 @@ const GREEDY_TIERS = [
   { label: '10x Crown', sliceIndices: [2], multiplier: 10, winChanceBps: 950 },
 ] as const;
 */
-
-const pkSessions = new Map<string, PKSession>();
 
 async function savePkSessionToDb(session: PKSession) {
   if (!supabase) return;
@@ -315,10 +180,6 @@ async function loadPkSessionsFromDb() {
   }
 }
 
-const usersByIdentifier = new Map<string, AuthUserRecord>();
-const roomSeats = new Map<string, RoomSeat[]>();
-const roomHostIds = new Map<string, string>();
-const checkoutOrders = new Map<string, CheckoutOrderMeta>();
 /* GAMES DISABLED — v1 launch scope
 const ludoMatches = new Map<string, LudoMatch>();
 const recentGameTicker: {
@@ -366,40 +227,6 @@ async function pushGameTicker(params: {
   io.emit('game:ticker', entry);
 }
 */
-
-async function getAuthUser(req: Request): Promise<{ id: string; email?: string; phone?: string } | null> {
-  if (!supabase) return null;
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-  if (!token) return null;
-  try {
-    const { data, error } = await supabase.auth.getUser(token);
-    if (error || !data?.user) return null;
-    return {
-      id: data.user.id,
-      email: data.user.email ?? undefined,
-      phone: data.user.phone ?? undefined,
-    };
-  } catch {
-    return null;
-  }
-}
-
-async function requireAuth(
-  req: Request,
-  res: Response,
-): Promise<{ id: string; email?: string; phone?: string } | null> {
-  if (!supabase) {
-    res.status(503).json({ error: 'Database auth is not configured on backend' });
-    return null;
-  }
-  const user = await getAuthUser(req);
-  if (!user) {
-    res.status(401).json({ error: 'Unauthorized: valid Supabase session token required' });
-    return null;
-  }
-  return user;
-}
 
 async function sendExpoPush(
   tokens: string[],
@@ -1902,11 +1729,6 @@ app.post('/api/notifications/pk-invite', async (req, res) => {
 });
 
 // Daily Check-in & Tasks Rewards (server-authoritative)
-const DAILY_TASK_CATALOG = [
-  { id: 'join_room', title: 'Join a Live Party Room', reward: 30, target: 1 },
-  { id: 'send_gift', title: 'Send Any Virtual Gift', reward: 50, target: 1 },
-  { id: 'post_moment', title: 'Share a Moment or Voice Note', reward: 40, target: 1 },
-] as const;
 
 const todayIsoDate = () => new Date().toISOString().slice(0, 10);
 
@@ -2196,33 +2018,101 @@ app.post('/api/rooms/end-my-live', async (req, res) => {
   res.json({ ok: true });
 });
 
-interface MicRequestItem {
-  userId: string;
-  userName: string;
-  avatar: string;
-  requestedAt: number;
+const MOMENT_PROFANITY_LIST = ['spam', 'scam', 'abuse', 'fuck', 'shit', 'bitch', 'asshole', 'bastard', 'fraud'];
+const userMomentPostTimestamps = new Map<string, number[]>();
+
+function checkUserMomentRateLimit(userId: string): boolean {
+  const now = Date.now();
+  const windowMs = 60_000;
+  const maxPosts = 5;
+  const timestamps = (userMomentPostTimestamps.get(userId) || []).filter((t) => now - t < windowMs);
+  if (timestamps.length >= maxPosts) {
+    return false;
+  }
+  timestamps.push(now);
+  userMomentPostTimestamps.set(userId, timestamps);
+  return true;
 }
 
-/* GAMES DISABLED — v1 launch scope
-interface RoomGameBet {
-  userId: string;
-  userName: string;
-  optionId: number;
-  amount: number;
-}
+app.post('/api/moments/create', async (req: Request, res: Response) => {
+  const authUser = await requireAuth(req, res);
+  if (!authUser) return;
 
-interface RoomGameRound {
-  roomId: string;
-  gameType: 'greedy' | 'dice';
-  roundId: string;
-  endsAt: number;
-  bets: RoomGameBet[];
-  status: 'betting' | 'resolved';
-}
-*/
+  if (!checkUserMomentRateLimit(authUser.id)) {
+    res.status(429).json({ error: 'Rate limit exceeded. Maximum 5 posts per minute allowed.' });
+    return;
+  }
 
-const micRequestsByRoom = new Map<string, MicRequestItem[]>();
-const roomThemesByRoom = new Map<string, string>();
+  const { content, mediaUrl, audioUrl, authorName, authorAvatar } = req.body as {
+    content?: string;
+    mediaUrl?: string;
+    audioUrl?: string;
+    authorName?: string;
+    authorAvatar?: string;
+  };
+
+  const textContent = (content || '').trim();
+  if (!textContent && !mediaUrl && !audioUrl) {
+    res.status(400).json({ error: 'Post content or media is required' });
+    return;
+  }
+
+  const lowerContent = textContent.toLowerCase();
+  const hasProfanity = MOMENT_PROFANITY_LIST.some((w) => lowerContent.includes(w));
+  if (hasProfanity) {
+    res.status(400).json({ error: 'Content contains inappropriate language' });
+    return;
+  }
+
+  if (mediaUrl && typeof mediaUrl === 'string') {
+    const isValidMediaUrl =
+      mediaUrl.startsWith('http://') || mediaUrl.startsWith('https://') || mediaUrl.startsWith('data:image/');
+    if (!isValidMediaUrl) {
+      res.status(400).json({ error: 'Invalid media URL format' });
+      return;
+    }
+  }
+
+  if (audioUrl && typeof audioUrl === 'string') {
+    const isValidAudioUrl =
+      audioUrl.startsWith('http://') || audioUrl.startsWith('https://') || audioUrl.startsWith('voice://') || audioUrl.startsWith('data:audio/');
+    if (!isValidAudioUrl) {
+      res.status(400).json({ error: 'Invalid audio URL format' });
+      return;
+    }
+  }
+
+  if (!supabase) {
+    res.status(503).json({ error: 'Database service unavailable' });
+    return;
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from('moments')
+      .insert({
+        user_id: authUser.id,
+        author_name: authorName || 'Indigo User',
+        author_avatar: authorAvatar || null,
+        content: textContent,
+        media_url: mediaUrl || null,
+        audio_url: audioUrl || null,
+        likes_count: 1,
+      })
+      .select('*')
+      .single();
+
+    if (error) {
+      res.status(500).json({ error: error.message });
+      return;
+    }
+
+    res.json({ ok: true, moment: data });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Could not create moment';
+    res.status(500).json({ error: msg });
+  }
+});
 
 async function getSeatsRedis(roomId: string): Promise<RoomSeat[] | null> {
   if (isRedisConnected) {
@@ -2383,8 +2273,6 @@ function isRoomHostOrUnowned(roomId: string, userId: string): boolean {
   const hostId = roomHostIds.get(roomId);
   return !hostId || hostId === userId;
 }
-
-const pendingHostDisconnectTimers = new Map<string, NodeJS.Timeout>();
 
 async function endHostLiveRooms(hostUserId: string): Promise<void> {
   if (!hostUserId) return;

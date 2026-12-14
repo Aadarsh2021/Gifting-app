@@ -43,7 +43,7 @@ import UserProfileModal, { PublicProfileData } from '../components/UserProfileMo
 import ReportModal, { ReportTarget } from '../components/ReportModal';
 import AppDialog, { AppDialogConfig } from '../components/AppDialog';
 import { isUuid, sendCallBroadcast, supabase } from '../services/supabase';
-import { fetchLiveKitToken, notifyDmApi } from '../services/api';
+import { fetchLiveKitToken, markDmReadApi, notifyDmApi, sendDmApi } from '../services/api';
 import { AudioSession, LiveKitRoom, VideoTrack, useLocalParticipant, useRoomContext, useTracks } from '../services/livekit';
 import { connectSocketWithAuth, getSocket } from '../services/socket';
 import { ENV } from '../config/env';
@@ -362,11 +362,9 @@ export default function ChatScreen() {
             ? `[CALL_LOG]:${activeMode}:ended:${Math.floor(activeSeconds / 60)}m ${activeSeconds % 60}s`
             : `[CALL_LOG]:${activeMode}:missed:0s`;
         const targetId = activeTarget.partnerId;
-        if (supabase && currentUser && isUuid(currentUser.id) && isUuid(targetId)) {
-          void supabase.from('dm_messages').insert({
-            sender_id: currentUser.id,
-            receiver_id: targetId,
-            text: label,
+        if (currentUser && isUuid(currentUser.id) && isUuid(targetId)) {
+          void sendDmApi(targetId, label).catch((err) => {
+            console.warn('[ChatScreen] sendDm call log API failed:', err);
           });
         }
         setThreads((prev) =>
@@ -751,6 +749,12 @@ export default function ChatScreen() {
   const openThread = (id: string) => {
     setActiveId(id);
     setThreads((prev) => prev.map((t) => (t.id === id ? { ...t, unread: 0 } : t)));
+    const targetThread = threads.find((t) => t.id === id);
+    if (targetThread?.partnerId && isUuid(targetThread.partnerId)) {
+      void markDmReadApi(targetThread.partnerId).catch((err) => {
+        console.warn('[ChatScreen] markDmRead API failed:', err);
+      });
+    }
   };
 
   const startThreadWith = (contact: { partnerId?: string; name: string; badge: string; avatar: string }) => {
@@ -801,17 +805,10 @@ export default function ChatScreen() {
     );
     if (!overrideText) setDraft('');
 
-    if (supabase && user && isUuid(user.id) && partnerId && isUuid(partnerId)) {
-      void supabase
-        .from('dm_messages')
-        .insert({
-          sender_id: user.id,
-          receiver_id: partnerId,
-          text,
-        })
-        .then(() => {
-          void notifyDmApi({ receiverId: partnerId, text });
-        });
+    if (user && isUuid(user.id) && partnerId && isUuid(partnerId)) {
+      void sendDmApi(partnerId, text).catch((err) => {
+        console.warn('[ChatScreen] sendDm API failed:', err);
+      });
       return;
     }
 
