@@ -235,6 +235,56 @@ const GREEDY_TIERS = [
 */
 
 const pkSessions = new Map<string, PKSession>();
+
+async function savePkSessionToDb(session: PKSession) {
+  if (!supabase) return;
+  try {
+    await supabase.from('pk_sessions').upsert({
+      room_id: session.roomId,
+      mode: session.mode || 'voice',
+      opponent_name: session.opponentName || 'Opponent',
+      red_score: session.redScore,
+      blue_score: session.blueScore,
+      four_way_scores: session.fourWayScores,
+      ends_at: new Date(session.endsAt).toISOString(),
+      status: session.status,
+      updated_at: new Date().toISOString(),
+    });
+  } catch (err) {
+    console.error('[PK DB Sync] Failed to save PK:', err);
+  }
+}
+
+async function loadPkSessionsFromDb() {
+  if (!supabase) return;
+  try {
+    // Only load running PKs that haven't expired yet
+    const { data, error } = await supabase
+      .from('pk_sessions')
+      .select('*')
+      .eq('status', 'running')
+      .gt('ends_at', new Date().toISOString());
+
+    if (error || !data) return;
+    for (const row of data) {
+      const session: PKSession = {
+        roomId: row.room_id,
+        mode: row.mode as any,
+        opponentName: row.opponent_name,
+        redScore: row.red_score,
+        blueScore: row.blue_score,
+        fourWayScores: row.four_way_scores as [number, number, number, number],
+        endsAt: new Date(row.ends_at).getTime(),
+        status: 'running',
+      };
+      pkSessions.set(session.roomId, session);
+      console.log(`[PK Recovery] Restored PK for room: ${session.roomId}`);
+    }
+  } catch (err) {
+    console.error('[PK Recovery] Failed to load PKs:', err);
+  }
+}
+
 const usersByIdentifier = new Map<string, AuthUserRecord>();
 const roomSeats = new Map<string, RoomSeat[]>();
 const roomHostIds = new Map<string, string>();
@@ -2688,6 +2738,7 @@ io.on('connection', (socket) => {
         status: 'running',
       };
       pkSessions.set(roomId, session);
+      void savePkSessionToDb(session);
       io.to(roomId).emit('pk:update', {
         ...session,
         secondsLeft: 180,
@@ -2707,6 +2758,7 @@ io.on('connection', (socket) => {
       secondsLeft,
       is2xBuff: secondsLeft <= 30,
     });
+    void savePkSessionToDb(session);
   });
 
   socket.on('pk:end', ({ roomId }: { roomId: string }) => {
@@ -2727,6 +2779,9 @@ io.on('connection', (socket) => {
       winner,
     });
     pkSessions.delete(roomId);
+    if (supabase) {
+      void supabase.from('pk_sessions').delete().eq('room_id', roomId);
+    }
   });
 
   socket.on('pk:invite', (payload: { roomId: string; fromName: string; targetName: string }) => {
@@ -2865,6 +2920,7 @@ io.on('connection', (socket) => {
         secondsLeft,
         is2xBuff,
       });
+      void savePkSessionToDb(session);
     },
   );
 
@@ -3114,6 +3170,9 @@ setInterval(() => {
         winner,
       });
       pkSessions.delete(roomId);
+      if (supabase) {
+        void supabase.from('pk_sessions').delete().eq('room_id', roomId);
+      }
     } else {
       io.to(roomId).emit('pk:update', {
         ...session,
@@ -3125,6 +3184,7 @@ setInterval(() => {
 }, 1000);
 
 const PORT = Number(process.env.PORT || 4000);
+void loadPkSessionsFromDb();
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`Backend listening on port ${PORT}`);
   void ensureGiftsCatalogSeeded();
