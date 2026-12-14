@@ -1113,12 +1113,50 @@ app.post('/api/payments/create-order', async (req, res) => {
   }
 });
 
-app.get('/api/payments/checkout', (req, res) => {
+app.get('/api/payments/checkout', async (req, res) => {
   const orderId = String(req.query.orderId || '');
-  const meta = checkoutOrders.get(orderId);
+  let meta = checkoutOrders.get(orderId);
   if (!meta) {
-    res.status(404).send('Order expired or not found.');
-    return;
+    if (!supabase) {
+      res.status(404).send('Order expired or not found.');
+      return;
+    }
+    const { data: dbOrder } = await supabase
+      .from('coin_orders')
+      .select('*')
+      .eq('gateway_order_id', orderId)
+      .eq('status', 'created')
+      .maybeSingle();
+
+    if (!dbOrder) {
+      res.status(404).send('Order expired or not found.');
+      return;
+    }
+
+    const { data: userRow } = await supabase
+      .from('users')
+      .select('name')
+      .eq('id', dbOrder.user_id)
+      .maybeSingle();
+
+    const keyId = process.env.RAZORPAY_KEY_ID || '';
+    if (!keyId) {
+      res.status(503).send('Payment gateway is not configured.');
+      return;
+    }
+
+    meta = {
+      orderId: String(dbOrder.gateway_order_id),
+      userId: String(dbOrder.user_id),
+      amountPaise: Math.round(Number(dbOrder.inr_amount) * 100),
+      inrAmount: Number(dbOrder.inr_amount),
+      coins: Number(dbOrder.coins),
+      keyId,
+      userName: String(userRow?.name || 'Indigo User'),
+      userEmail: '',
+      userPhone: '',
+    };
+    checkoutOrders.set(orderId, meta);
   }
 
   const safeConfig = JSON.stringify({
