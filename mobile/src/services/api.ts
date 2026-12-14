@@ -411,3 +411,25 @@ export async function endMyLiveRoomsApi(): Promise<void> {
     headers,
   }).catch(() => undefined);
 }
+
+export async function buyVipTierApi(tier: number, days: number) {
+  const headers = await getAuthHeaders();
+  const res = await fetchWithTimeout(`${ENV.API_URL}/api/economy/vip/purchase`, {
+    method: 'POST',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tier, days }),
+  });
+  if (!res.ok) throw await parseError(res, 'Failed to purchase VIP');
+  return await res.json();
+}
+
+export async function claimVanityIdApi(vanityUid: number) {
+  const headers = await getAuthHeaders();
+  const res = await fetchWithTimeout(`${ENV.API_URL}/api/economy/vanity/claim`, {
+    method: 'POST',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ vanityUid }),
+  });
+  if (!res.ok) throw await parseError(res, 'Failed to claim Vanity ID');
+  return await res.json();
+}

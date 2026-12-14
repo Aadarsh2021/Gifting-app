@@ -3,7 +3,7 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppLanguage, Room } from '../types';
 import { isUuid, supabase } from '../services/supabase';
-import { endMyLiveRoomsApi, notifyRoomLiveApi } from '../services/api';
+import { endMyLiveRoomsApi, notifyRoomLiveApi, buyVipTierApi, claimVanityIdApi } from '../services/api';
 
 export type AvatarFrameId = 'gold' | 'neon' | 'royal' | 'emerald';
 export type EntryRideId =
@@ -159,8 +159,8 @@ interface AppState {
   addTransaction: (tx: Omit<WalletTransaction, 'id' | 'time'>) => void;
   sendCpProposal: (partner: { name: string; avatar: string }, ringName: string, cost: number) => boolean;
   breakCpBond: () => void;
-  buyVipTier: (tier: number, cost: number, days: number) => boolean;
-  claimVanityId: (vanityUid: number, cost: number) => boolean;
+  buyVipTier: (tier: number, days: number) => Promise<boolean>;
+  claimVanityId: (vanityUid: number) => Promise<boolean>;
   claimDailyCheckIn: () => number;
   redeemReferralCode: (code: string) => boolean;
   submitSelfieKyc: () => void;
@@ -675,49 +675,42 @@ export const useAppStore = create<AppState>()(
     return true;
   },
   breakCpBond: () => set({ cpPartner: null }),
-  buyVipTier: (tier, cost, days) => {
-    const { user, updateBalances, addTransaction } = get();
-    if (!user || user.coins < cost) return false;
-    updateBalances(-cost, 0);
-    set((state) =>
-      state.user
-        ? {
-            user: {
-              ...state.user,
-              vipTier: tier,
-              vipDaysLeft: (state.user.vipDaysLeft || 0) + days,
-            },
-          }
-        : state,
-    );
-    addTransaction({
-      title: `VIP Tier ${tier} (${days}d)`,
-      amount: `-${cost.toLocaleString()} Coins`,
-      kind: 'debit',
-    });
-    return true;
+  buyVipTier: async (tier, days) => {
+    if (!get().user) return false;
+    try {
+      const res = await buyVipTierApi(tier, days);
+      set((state) => ({
+        user: state.user ? {
+          ...state.user,
+          coins: res.coins,
+          vipTier: res.vip_tier,
+          vipDaysLeft: days
+        } : null
+      }));
+      return true;
+    } catch (error) {
+      console.error('VIP Purchase failed', error);
+      return false;
+    }
   },
-  claimVanityId: (vanityUid, cost) => {
-    const { user, updateBalances, addTransaction } = get();
-    if (!user || user.coins < cost) return false;
-    updateBalances(-cost, 0);
-    set((state) =>
-      state.user
-        ? {
-            user: {
-              ...state.user,
-              uid: vanityUid,
-              isVanityId: true,
-            },
-          }
-        : state,
-    );
-    addTransaction({
-      title: `Vanity ID #${vanityUid}`,
-      amount: `-${cost.toLocaleString()} Coins`,
-      kind: 'debit',
-    });
-    return true;
+
+  claimVanityId: async (vanityUid) => {
+    if (!get().user) return false;
+    try {
+      const res = await claimVanityIdApi(vanityUid);
+      set((state) => ({
+        user: state.user ? {
+          ...state.user,
+          coins: res.coins,
+          uid: vanityUid,
+          isVanityId: true
+        } : null
+      }));
+      return true;
+    } catch (error) {
+      console.error('Vanity claim failed', error);
+      return false;
+    }
   },
   claimDailyCheckIn: () => {
     const today = new Date().toISOString().slice(0, 10);

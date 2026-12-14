@@ -57,8 +57,8 @@ export default function VipPerksModal({ visible, onClose, initialTab = 'vip' }: 
     }
   }, [visible, initialTab]);
 
-  const handleBuyTier = (tier: number, cost: number, title: string) => {
-    const ok = buyVipTier(tier, cost, 30);
+  const handleBuyTier = async (tier: number, cost: number, title: string) => {
+    const ok = await buyVipTier(tier, 30);
     if (!ok) {
       setDialog({
         title: 'Insufficient Coins',
@@ -76,7 +76,7 @@ export default function VipPerksModal({ visible, onClose, initialTab = 'vip' }: 
     });
   };
 
-  const handleClaimVanity = (uid: number, cost: number) => {
+  const handleClaimVanity = async (uid: number, cost: number) => {
     if (user?.uid === uid) {
       setDialog({
         title: 'Already Active',
@@ -86,7 +86,7 @@ export default function VipPerksModal({ visible, onClose, initialTab = 'vip' }: 
       });
       return;
     }
-    const ok = claimVanityId(uid, cost);
+    const ok = await claimVanityId(uid);
     if (!ok) {
       setDialog({
         title: 'Insufficient Coins',
