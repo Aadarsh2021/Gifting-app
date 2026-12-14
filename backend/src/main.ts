@@ -1562,6 +1562,7 @@ app.post('/api/economy/referral/redeem', async (req, res) => {
     bonus: REFERRAL_BONUS,
   });
 });
+// Phase 3.2: Host UPI Payout & KYC
 app.post('/api/payouts/request', async (req, res) => {
   const authUser = await requireAuth(req, res);
   if (!authUser || !supabase) return;
