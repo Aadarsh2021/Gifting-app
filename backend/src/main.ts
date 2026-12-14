@@ -105,7 +105,7 @@ const strictLimiter = rateLimit({
 
 app.use('/api/', generalLimiter);
 app.use(
-  ['/api/payments', '/api/payouts', '/api/kyc', '/api/account', '/api/notifications', '/api/games'],
+  ['/api/payments', '/api/payouts', '/api/kyc', '/api/account', '/api/notifications', '/api/games', '/api/economy'],
   strictLimiter,
 );
 
@@ -128,6 +128,61 @@ const COIN_PACKS: Record<string, { inr: number; coins: number }> = {
   p3: { inr: 499, coins: 5800 },
   p4: { inr: 999, coins: 12000 },
 };
+
+const VIP_TIERS: Record<number, { cost: number; days: number }> = {
+  1: { cost: 499, days: 30 },
+  2: { cost: 999, days: 30 },
+  3: { cost: 1999, days: 30 },
+  4: { cost: 3499, days: 30 },
+  5: { cost: 5999, days: 30 },
+  6: { cost: 9999, days: 30 },
+  7: { cost: 14999, days: 30 },
+};
+
+const VANITY_ID_PRICES: Record<number, number> = {
+  7777: 999,
+  1001: 1499,
+  8888: 2499,
+  9999: 3499,
+  107: 4999,
+};
+const VANITY_PRICE = 999;
+
+const WARDROBE_ITEMS: Record<string, Record<string, number>> = {
+  frame: {
+    gold: 0,
+    neon: 0,
+    royal: 499,
+    emerald: 799,
+  },
+  ride: {
+    'Neon Sports Car': 0,
+    'Royal Carriage': 899,
+    'Cyber Superbike': 1299,
+    'Golden Jet': 2499,
+  },
+  chat_bubble: {
+    default: 0,
+    gold: 299,
+    neon: 499,
+    rose: 699,
+  },
+  mic_wave: {
+    aurora: 0,
+    solar: 399,
+    neon: 599,
+    crimson: 899,
+  },
+};
+
+const CP_RING_PRICES: Record<string, number> = {
+  'Silver Promise': 199,
+  'Velvet Diamond': 999,
+  'Eternal Crown': 2999,
+};
+const CP_PRICE = 199;
+
+const REFERRAL_BONUS = 250;
 
 /* GAMES DISABLED — v1 launch scope
 const VALID_BETS = new Set([10, 50, 100, 500, 1000]);
@@ -1276,7 +1331,237 @@ app.post('/api/payments/verify', async (req, res) => {
   });
 });
 
-// Phase 3.2: Host UPI Payout & KYC
+// ─── Economy (server-authoritative) ───
+app.post('/api/economy/vip/purchase', async (req, res) => {
+  const authUser = await requireAuth(req, res);
+  if (!authUser || !supabase) return;
+
+  const { tier, days } = req.body as { tier?: number; days?: number };
+  const tierNum = Number(tier);
+  const daysNum = Number(days);
+  const tierConfig = VIP_TIERS[tierNum];
+  if (!tierConfig || !Number.isInteger(tierNum) || !Number.isInteger(daysNum)) {
+    res.status(400).json({ error: 'Invalid VIP tier or duration' });
+    return;
+  }
+  if (daysNum !== tierConfig.days) {
+    res.status(400).json({ error: 'Invalid VIP duration for selected tier' });
+    return;
+  }
+  const cost = tierConfig.cost;
+
+  const { error } = await supabase.rpc('purchase_vip_atomic', {
+    p_user_id: authUser.id,
+    p_tier: tierNum,
+    p_cost: cost,
+    p_days: daysNum,
+  });
+  if (error) {
+    res.status(400).json({ error: error.message });
+    return;
+  }
+
+  const { data: userRow, error: userErr } = await supabase
+    .from('users')
+    .select('coins, vip_tier, vip_expires_at')
+    .eq('id', authUser.id)
+    .single();
+  if (userErr || !userRow) {
+    res.status(500).json({ error: 'VIP purchased but failed to load updated balance' });
+    return;
+  }
+
+  res.json({
+    status: 'success',
+    coins: Number(userRow.coins ?? 0),
+    vip_tier: Number(userRow.vip_tier ?? tierNum),
+    vip_expires_at: userRow.vip_expires_at,
+  });
+});
+
+app.post('/api/economy/vanity/claim', async (req, res) => {
+  const authUser = await requireAuth(req, res);
+  if (!authUser || !supabase) return;
+
+  const { vanityUid } = req.body as { vanityUid?: string | number };
+  const vanityUidNum = Number(vanityUid);
+  if (!Number.isFinite(vanityUidNum) || !Number.isInteger(vanityUidNum) || vanityUidNum < 100000) {
+    res.status(400).json({ error: 'Invalid vanity UID' });
+    return;
+  }
+
+  const cost = VANITY_ID_PRICES[vanityUidNum] ?? VANITY_PRICE;
+  const { error } = await supabase.rpc('claim_vanity_id_atomic', {
+    p_user_id: authUser.id,
+    p_uid: vanityUidNum,
+    p_cost: cost,
+  });
+  if (error) {
+    res.status(400).json({ error: error.message });
+    return;
+  }
+
+  const { data: userRow, error: userErr } = await supabase
+    .from('users')
+    .select('coins, uid, is_vanity_id')
+    .eq('id', authUser.id)
+    .single();
+  if (userErr || !userRow) {
+    res.status(500).json({ error: 'Vanity claimed but failed to load updated balance' });
+    return;
+  }
+
+  res.json({
+    status: 'success',
+    coins: Number(userRow.coins ?? 0),
+    uid: Number(userRow.uid ?? vanityUidNum),
+    is_vanity_id: Boolean(userRow.is_vanity_id),
+  });
+});
+
+app.post('/api/economy/wardrobe/equip', async (req, res) => {
+  const authUser = await requireAuth(req, res);
+  if (!authUser || !supabase) return;
+
+  const { itemType, itemKey, isUnlock } = req.body as {
+    itemType?: 'frame' | 'ride' | 'chat_bubble' | 'mic_wave';
+    itemKey?: string;
+    isUnlock?: boolean;
+  };
+
+  const allowedTypes = new Set(['frame', 'ride', 'chat_bubble', 'mic_wave']);
+  if (!itemType || !allowedTypes.has(itemType)) {
+    res.status(400).json({ error: 'Invalid item type' });
+    return;
+  }
+  if (typeof itemKey !== 'string' || !itemKey.trim()) {
+    res.status(400).json({ error: 'Invalid item key' });
+    return;
+  }
+
+  const typeCatalog = WARDROBE_ITEMS[itemType];
+  if (!typeCatalog || !(itemKey in typeCatalog)) {
+    res.status(400).json({ error: 'Unknown wardrobe item' });
+    return;
+  }
+
+  const cost = isUnlock ? Number(typeCatalog[itemKey] ?? 0) : 0;
+  const { error } = await supabase.rpc('equip_wardrobe_item_atomic', {
+    p_user_id: authUser.id,
+    p_item_type: itemType,
+    p_item_key: itemKey,
+    p_cost: cost,
+  });
+  if (error) {
+    res.status(400).json({ error: error.message });
+    return;
+  }
+
+  const { data: userRow, error: userErr } = await supabase
+    .from('users')
+    .select('coins')
+    .eq('id', authUser.id)
+    .single();
+  if (userErr || !userRow) {
+    res.status(500).json({ error: 'Wardrobe updated but failed to load updated balance' });
+    return;
+  }
+
+  res.json({
+    status: 'success',
+    coins: Number(userRow.coins ?? 0),
+    equipped: itemKey,
+    itemType,
+  });
+});
+
+app.post('/api/economy/cp/create', async (req, res) => {
+  const authUser = await requireAuth(req, res);
+  if (!authUser || !supabase) return;
+
+  const { partnerId, partnerName, ringName } = req.body as {
+    partnerId?: string;
+    partnerName?: string;
+    ringName?: string;
+  };
+
+  if (typeof partnerId !== 'string' || !isUuid(partnerId)) {
+    res.status(400).json({ error: 'Invalid partner' });
+    return;
+  }
+  if (partnerId === authUser.id) {
+    res.status(400).json({ error: 'Cannot create a CP bond with yourself' });
+    return;
+  }
+  const cleanRingName = typeof ringName === 'string' && ringName.trim() ? ringName.trim() : 'CP Bond';
+  const cost = CP_RING_PRICES[cleanRingName] ?? CP_PRICE;
+  void partnerName;
+
+  const { error } = await supabase.rpc('create_cp_bond_atomic', {
+    p_user_id: authUser.id,
+    p_partner_id: partnerId,
+    p_ring_name: cleanRingName,
+    p_cost: cost,
+  });
+  if (error) {
+    res.status(400).json({ error: error.message });
+    return;
+  }
+
+  const { data: userRow, error: userErr } = await supabase
+    .from('users')
+    .select('coins')
+    .eq('id', authUser.id)
+    .single();
+  if (userErr || !userRow) {
+    res.status(500).json({ error: 'CP bond created but failed to load updated balance' });
+    return;
+  }
+
+  res.json({
+    status: 'success',
+    coins: Number(userRow.coins ?? 0),
+    cp: { partnerId, ringName: cleanRingName, level: 1 },
+  });
+});
+
+app.post('/api/economy/referral/redeem', async (req, res) => {
+  const authUser = await requireAuth(req, res);
+  if (!authUser || !supabase) return;
+
+  const { code } = req.body as { code?: string };
+  const cleanCode = typeof code === 'string' ? code.trim().toUpperCase() : '';
+  if (cleanCode.length < 4) {
+    res.status(400).json({ error: 'Invalid referral code' });
+    return;
+  }
+
+  const { error } = await supabase.rpc('redeem_referral_atomic', {
+    p_user_id: authUser.id,
+    p_code: cleanCode,
+    p_bonus: REFERRAL_BONUS,
+  });
+  if (error) {
+    res.status(400).json({ error: error.message });
+    return;
+  }
+
+  const { data: userRow, error: userErr } = await supabase
+    .from('users')
+    .select('coins')
+    .eq('id', authUser.id)
+    .single();
+  if (userErr || !userRow) {
+    res.status(500).json({ error: 'Referral redeemed but failed to load updated balance' });
+    return;
+  }
+
+  res.json({
+    status: 'success',
+    coins: Number(userRow.coins ?? 0),
+    bonus: REFERRAL_BONUS,
+  });
+});
 app.post('/api/payouts/request', async (req, res) => {
   const authUser = await requireAuth(req, res);
   if (!authUser || !supabase) return;
