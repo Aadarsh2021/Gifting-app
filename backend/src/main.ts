@@ -256,17 +256,28 @@ async function savePkSessionToDb(session: PKSession) {
 }
 
 async function loadPkSessionsFromDb() {
+  console.log('[PK Recovery] Checking database for active PKs...');
   if (!supabase) return;
   try {
-    // Only load running PKs that haven't expired yet
     const { data, error } = await supabase
       .from('pk_sessions')
       .select('*')
-      .eq('status', 'running')
-      .gt('ends_at', new Date().toISOString());
+      .eq('status', 'running');
 
-    if (error || !data) return;
+    if (error) {
+      console.error('[PK Recovery] Failed to load PKs:', error);
+      return;
+    }
+    if (!data) return;
+
+    const now = Date.now();
     for (const row of data) {
+      const endsAt = new Date(row.ends_at).getTime();
+      if (endsAt <= now) {
+        void supabase.from('pk_sessions').delete().eq('room_id', row.room_id);
+        continue;
+      }
+
       const session: PKSession = {
         roomId: row.room_id,
         mode: row.mode as any,
@@ -274,14 +285,14 @@ async function loadPkSessionsFromDb() {
         redScore: row.red_score,
         blueScore: row.blue_score,
         fourWayScores: row.four_way_scores as [number, number, number, number],
-        endsAt: new Date(row.ends_at).getTime(),
+        endsAt,
         status: 'running',
       };
       pkSessions.set(session.roomId, session);
       console.log(`[PK Recovery] Restored PK for room: ${session.roomId}`);
     }
-  } catch (err) {
-    console.error('[PK Recovery] Failed to load PKs:', err);
+  } catch (error) {
+    console.error('[PK Recovery] Failed to load PKs:', error);
   }
 }
 
@@ -3184,8 +3195,8 @@ setInterval(() => {
 }, 1000);
 
 const PORT = Number(process.env.PORT || 4000);
-void loadPkSessionsFromDb();
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`Backend listening on port ${PORT}`);
+  void loadPkSessionsFromDb(); // Run after server is up
   void ensureGiftsCatalogSeeded();
 });
