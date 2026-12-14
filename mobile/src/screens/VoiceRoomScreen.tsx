@@ -553,6 +553,7 @@ export default function VoiceRoomScreen() {
   );
 
   const lastTapRef = useRef(0);
+  const hasJoinedRef = useRef(false);
   const handleScreenTap = () => {
     const now = Date.now();
     const DOUBLE_TAP_DELAY = 300;
@@ -674,8 +675,12 @@ export default function VoiceRoomScreen() {
     }
 
     const socket = getSocket();
-    const joinRoomSocket = () => {
-      socket.emit('room:join', { roomId: route.params.roomId, seatCount: totalSeats });
+    const handleSocketReconnect = () => {
+      if (hasJoinedRef.current) {
+        console.log('[Socket] Reconnected! Resyncing room state...');
+        socket.emit('room:join', { roomId: route.params.roomId, seatCount: totalSeats });
+        void useAppStore.getState().hydrateFromSupabase();
+      }
     };
 
     void connectSocketWithAuth().then((authedSocket) => {
@@ -754,6 +759,7 @@ export default function VoiceRoomScreen() {
         });
       }
       if (!payload.seats || payload.seats.length === 0) return;
+      hasJoinedRef.current = true;
       applySeats(payload.seats);
       if (!autoJoined) {
         autoJoined = true;
@@ -1080,7 +1086,7 @@ export default function VoiceRoomScreen() {
       });
     };
 
-    socket.on('connect', joinRoomSocket);
+    socket.on('connect', handleSocketReconnect);
     socket.on('room:joined', onRoomJoined);
     socket.on('room:listeners', onRoomListeners);
     socket.on('seat:update', onSeatUpdate);
@@ -1115,7 +1121,7 @@ export default function VoiceRoomScreen() {
         });
       }
       socket.emit('room:leave', { roomId: route.params.roomId });
-      socket.off('connect', joinRoomSocket);
+      socket.off('connect', handleSocketReconnect);
       socket.off('room:joined', onRoomJoined);
       socket.off('room:listeners', onRoomListeners);
       socket.off('seat:update', onSeatUpdate);
