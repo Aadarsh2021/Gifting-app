@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useCallback, memo } from 'react';
 import {
   View,
   Text,
@@ -8,12 +8,15 @@ import {
   Modal,
   KeyboardAvoidingView,
   Platform,
-  Image,
   Animated,
   Easing,
   StyleSheet,
   useWindowDimensions,
+  ActivityIndicator,
 } from 'react-native';
+import * as Haptics from 'expo-haptics';
+import CachedImage from '../components/CachedImage';
+import SkeletonBox from '../components/SkeletonBox';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { RouteProp, useNavigation, useRoute } from '@react-navigation/native';
 import { LinearGradient } from '../components/LinearGradient';
@@ -370,15 +373,15 @@ function LiveVideoTile({
   }
 
   return (
-    <Image
-      source={{ uri: fallbackUri }}
+    <CachedImage
+      source={fallbackUri}
       style={style}
-      resizeMode="cover"
+      contentFit="cover"
     />
   );
 }
 
-function SeatAvatar({ uri, label, isSpeaking = false }: { uri?: string; label: string; isSpeaking?: boolean }) {
+const SeatAvatar = memo(function SeatAvatar({ uri, label, isSpeaking = false }: { uri?: string; label: string; isSpeaking?: boolean }) {
   const [failed, setFailed] = useState(false);
 
   // Neon pulsing ring for active speakers
@@ -408,10 +411,10 @@ function SeatAvatar({ uri, label, isSpeaking = false }: { uri?: string; label: s
         />
       )}
       {!failed && uri ? (
-        <Image
-          source={{ uri }}
+        <CachedImage
+          source={uri}
           style={styles.seatAvatarImg}
-          resizeMode="cover"
+          contentFit="cover"
           onError={() => setFailed(true)}
         />
       ) : (
@@ -419,7 +422,9 @@ function SeatAvatar({ uri, label, isSpeaking = false }: { uri?: string; label: s
       )}
     </View>
   );
-}
+});
+
+SeatAvatar.displayName = 'SeatAvatar';
 
 export default function VoiceRoomScreen() {
   const navigation = useNavigation();
@@ -1167,7 +1172,13 @@ export default function VoiceRoomScreen() {
     });
   };
 
+  const seatActionPendingRef = useRef(false);
   const handleSeatPress = (seat: SeatInfo) => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    if (seatActionPendingRef.current) return;
+    seatActionPendingRef.current = true;
+    setTimeout(() => { seatActionPendingRef.current = false; }, 400);
+
     if (seat.seatNo === mySeatNo) {
       getSocket().emit('seat:leave', { roomId: route.params.roomId, seatNo: seat.seatNo });
       return;
@@ -1610,6 +1621,10 @@ export default function VoiceRoomScreen() {
               <Text style={styles.viewerText}>{liveListeners}</Text>
             </TouchableOpacity>
             <TouchableOpacity
+              style={styles.closeBtn}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              accessibilityRole="button"
+              accessibilityLabel={isRoomHost ? 'End room' : 'Exit room'}
               onPress={() => {
                 if (isRoomHost) {
                   setDialog({
@@ -1630,15 +1645,18 @@ export default function VoiceRoomScreen() {
                   else navigation.navigate('Explore' as never);
                 }
               }}
-              style={styles.closeBtn}
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              accessibilityRole="button"
-              accessibilityLabel="Leave voice room"
             >
               <X size={16} color="#F8FAFC" />
             </TouchableOpacity>
           </View>
         </View>
+
+        {!lkToken ? (
+          <View style={styles.connectingOverlay}>
+            <ActivityIndicator color="#F5D08A" size="small" />
+            <Text style={styles.connectingText}>Connecting to room...</Text>
+          </View>
+        ) : null}
 
         {vipEntryBanner ? (
           <View style={styles.vipEntryBanner}>
@@ -1806,10 +1824,10 @@ export default function VoiceRoomScreen() {
                       }}
                       style={[styles.fourWayTile, isTarget && styles.fourWayTileActive]}
                     >
-                      <Image
-                        source={{ uri: sq.avatar }}
+                      <CachedImage
+                        source={sq.avatar}
                         style={styles.videoFeedImg}
-                        resizeMode="cover"
+                        contentFit="cover"
                       />
                       <LinearGradient
                         colors={['rgba(5,6,10,0.58)', 'transparent', 'rgba(5,6,10,0.88)']}
@@ -1884,7 +1902,7 @@ export default function VoiceRoomScreen() {
                     onPress={() => setViewedProfile({ name: mvp.name, avatar: mvp.avatar })}
                   >
                     <View style={[styles.mvpAvatarRing, { borderColor: mvp.color }]}>
-                      <Image source={{ uri: mvp.avatar }} style={styles.mvpAvatarImg} />
+                      <CachedImage source={mvp.avatar} style={styles.mvpAvatarImg} contentFit="cover" />
                     </View>
                     <Text style={styles.mvpName}>{mvp.name}</Text>
                   </TouchableOpacity>
@@ -3741,7 +3759,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  sheetBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.74)', justifyContent: 'flex-end' },
+  sheetBackdrop: { flex: 1, backgroundColor: 'rgba(11, 15, 25, 0.85)', justifyContent: 'flex-end' },
   actionSheet: {
     width: '100%',
     maxWidth: 520,
@@ -3982,5 +4000,23 @@ const styles = StyleSheet.create({
     color: '#FDE68A',
     fontSize: 12,
     fontWeight: '800',
+  },
+  connectingOverlay: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(13, 15, 24, 0.85)',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 208, 138, 0.3)',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: RADIUS.full,
+    alignSelf: 'center',
+    marginVertical: 4,
+  },
+  connectingText: {
+    color: '#F5D08A',
+    fontSize: 12,
+    fontWeight: '700',
   },
 });

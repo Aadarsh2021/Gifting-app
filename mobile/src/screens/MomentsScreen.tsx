@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState, useCallback, memo } from 'react';
 import {
   View,
   Text,
@@ -6,12 +6,15 @@ import {
   ScrollView,
   Modal,
   TextInput,
-  Image,
   KeyboardAvoidingView,
   Platform,
   StyleSheet,
   useWindowDimensions,
 } from 'react-native';
+import * as Haptics from 'expo-haptics';
+import { FlashList } from '@shopify/flash-list';
+import CachedImage from '../components/CachedImage';
+import SkeletonBox from '../components/SkeletonBox';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from '../components/LinearGradient';
 import AppBackground from '../components/AppBackground';
@@ -158,10 +161,10 @@ function PostAvatar({ uri, name }: { uri: string; name: string }) {
   const [failed, setFailed] = useState(false);
   if (uri && !failed) {
     return (
-      <Image
-        source={{ uri }}
+      <CachedImage
+        source={uri}
         style={styles.avatarImg}
-        resizeMode="cover"
+        contentFit="cover"
         onError={() => setFailed(true)}
       />
     );
@@ -173,10 +176,10 @@ function PostPhoto({ uri, photoHeight }: { uri: string; photoHeight: number }) {
   const [failed, setFailed] = useState(false);
   if (failed) return null;
   return (
-    <Image
-      source={{ uri }}
+    <CachedImage
+      source={uri}
       style={[styles.postPhoto, { height: photoHeight }]}
-      resizeMode="cover"
+      contentFit="cover"
       onError={() => setFailed(true)}
     />
   );
@@ -191,6 +194,216 @@ function formatMomentTime(iso?: string | null): string {
   if (hrs < 24) return `${hrs}h`;
   return `${Math.floor(hrs / 24)}d`;
 }
+
+interface MomentCardProps {
+  item: MomentPost;
+  photoHeight: number;
+  isPlaying: boolean;
+  playElapsed: number;
+  isFollowing: boolean;
+  horizontalPad: number;
+  isCompact: boolean;
+  onTogglePlay: (id: string) => void;
+  onToggleLike: (id: string) => void;
+  onSendGift: (id: string) => void;
+  onDelete: (id: string) => void;
+  onToggleFollow: (user: string, userId?: string) => void;
+  onReport: (user: string, userId?: string) => void;
+  onOpenProfile: (name: string, avatar: string) => void;
+  onOpenComments: (id: string) => void;
+  onOpenRoom: (room: any) => void;
+}
+
+const MomentCard = React.memo(function MomentCard({
+  item: p,
+  photoHeight,
+  isPlaying,
+  playElapsed,
+  isFollowing,
+  horizontalPad,
+  isCompact,
+  onTogglePlay,
+  onToggleLike,
+  onSendGift,
+  onDelete,
+  onToggleFollow,
+  onReport,
+  onOpenProfile,
+  onOpenComments,
+  onOpenRoom,
+}: MomentCardProps) {
+  const maxSec = p.durationSec ?? 20;
+  const progressRatio = isPlaying ? Math.min(1, playElapsed / maxSec) : 0;
+
+  return (
+    <View style={[styles.postContainer, { paddingHorizontal: horizontalPad }]}>
+      {/* 1. Account Row */}
+      <View style={styles.authorRow}>
+        <TouchableOpacity
+          style={[styles.avatarWrap, p.liveRoom && styles.avatarLiveRing]}
+          onPress={() => onOpenProfile(p.user, p.avatar)}
+        >
+          <PostAvatar uri={p.avatar} name={p.user} />
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.authorMeta}
+          onPress={() => onOpenProfile(p.user, p.avatar)}
+        >
+          <View style={styles.nameLine}>
+            <Text style={styles.userName} numberOfLines={1}>
+              {p.user}
+            </Text>
+            <Text style={styles.timeDot}>·</Text>
+            <Text style={styles.timeText}>{p.time}</Text>
+          </View>
+          <Text style={styles.handleText} numberOfLines={1}>
+            {p.handle}
+          </Text>
+        </TouchableOpacity>
+
+        {p.isMine ? (
+          <TouchableOpacity
+            onPress={() => onDelete(p.id)}
+            style={styles.deleteBtn}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            accessibilityRole="button"
+            accessibilityLabel="Delete post"
+          >
+            <Trash2 size={14} color="#F87171" />
+          </TouchableOpacity>
+        ) : (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <TouchableOpacity
+              onPress={() => onToggleFollow(p.user, p.userId)}
+              style={[styles.followBtn, isFollowing && styles.followingBtn]}
+            >
+              <Text style={[styles.followText, isFollowing && styles.followingText]}>
+                {isFollowing ? 'Following' : 'Follow'}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => onReport(p.user, p.userId)}
+              style={styles.flagBtn}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityRole="button"
+              accessibilityLabel={`Report ${p.user}`}
+            >
+              <Flag size={13} color="#64748B" />
+            </TouchableOpacity>
+          </View>
+        )}
+      </View>
+
+      {/* 2. Post Content Directly Under Account */}
+      <View style={[styles.postBody, isCompact && { paddingLeft: 0 }]}>
+        <Text style={styles.captionText}>{p.text}</Text>
+
+        {p.imageUri ? <PostPhoto uri={p.imageUri} photoHeight={photoHeight} /> : null}
+
+        {p.isVoice ? (
+          <TouchableOpacity
+            activeOpacity={0.86}
+            onPress={() => onTogglePlay(p.id)}
+            style={[styles.voiceCard, isPlaying && styles.voiceCardActive]}
+          >
+            <View style={styles.playCircle}>
+              {isPlaying ? (
+                <Pause size={13} color="#05060A" fill="#05060A" />
+              ) : (
+                <Play size={13} color="#05060A" fill="#05060A" />
+              )}
+            </View>
+
+            <View style={styles.waveBars}>
+              {WAVE_HEIGHTS.map((h, i) => {
+                const filled = i / WAVE_HEIGHTS.length <= progressRatio;
+                return (
+                  <View
+                    key={i}
+                    style={[
+                      styles.waveBar,
+                      {
+                        height: h,
+                        backgroundColor: filled
+                          ? '#F5D08A'
+                          : isPlaying
+                            ? 'rgba(245,208,138,0.32)'
+                            : 'rgba(255,255,255,0.22)',
+                      },
+                    ]}
+                  />
+                );
+              })}
+            </View>
+
+            <Text style={[styles.durationText, isPlaying && { color: '#F5D08A' }]}>
+              {isPlaying
+                ? `0:${String(playElapsed).padStart(2, '0')}`
+                : p.duration ?? '0:20'}
+            </Text>
+          </TouchableOpacity>
+        ) : null}
+
+        {/* 3. Social Action Bar + Live Room Tag */}
+        <View style={styles.actionsRow}>
+          <View style={styles.actionsLeft}>
+            <TouchableOpacity
+              style={styles.actionBtn}
+              onPress={() => onToggleLike(p.id)}
+              hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
+              accessibilityRole="button"
+              accessibilityLabel={`Like post, ${p.likes} likes`}
+            >
+              <Heart
+                size={16}
+                color={p.liked ? '#FB7185' : '#94A3B8'}
+                fill={p.liked ? '#FB7185' : 'transparent'}
+              />
+              <Text style={[styles.actionCount, p.liked && { color: '#FB7185' }]}>
+                {p.likes}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.actionBtn}
+              onPress={() => onOpenComments(p.id)}
+              hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
+              accessibilityRole="button"
+              accessibilityLabel={`View comments, ${p.commentsList.length}`}
+            >
+              <MessageCircle size={16} color="#94A3B8" />
+              <Text style={styles.actionCount}>{p.commentsList.length}</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.actionBtn}
+              onPress={() => onSendGift(p.id)}
+              hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
+              accessibilityRole="button"
+              accessibilityLabel={`Send 10 coin gift, ${p.gifts} gifts`}
+            >
+              <Gift size={15} color="#F5D08A" />
+              <Text style={[styles.actionCount, { color: '#F5D08A' }]}>{p.gifts}</Text>
+            </TouchableOpacity>
+          </View>
+
+          {p.liveRoom ? (
+            <TouchableOpacity
+              style={styles.liveRoomPill}
+              onPress={() => onOpenRoom(p.liveRoom)}
+            >
+              <Radio size={11} color="#34D399" />
+              <Text style={styles.liveRoomText}>Live now</Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      </View>
+    </View>
+  );
+});
+
+MomentCard.displayName = 'MomentCard';
 
 export default function MomentsScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -317,16 +530,28 @@ export default function MomentsScreen() {
     return unblocked;
   }, [posts, feedTab, followingIds, blockedUsers, blockedUserIds]);
 
-  const toggleVoicePlay = (id: string) => {
-    if (playingId === id) {
-      setPlayingId(null);
-    } else {
-      setPlayElapsed(0);
-      setPlayingId(id);
+  const [refreshing, setRefreshing] = useState(false);
+  const handleRefresh = useCallback(async () => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setRefreshing(true);
+    try {
+      await loadMomentsFromSupabase();
+    } finally {
+      setRefreshing(false);
     }
-  };
+  }, [loadMomentsFromSupabase]);
 
-  const toggleLike = (id: string) => {
+  const toggleVoicePlay = useCallback((id: string) => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setPlayingId((prev) => {
+      if (prev === id) return null;
+      setPlayElapsed(0);
+      return id;
+    });
+  }, []);
+
+  const toggleLike = useCallback((id: string) => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     const current = posts.find((p) => p.id === id);
     const delta = current?.liked ? -1 : 1;
     setPosts((prev) =>
@@ -337,9 +562,19 @@ export default function MomentsScreen() {
       ),
     );
     if (supabase && isUuid(id) && user && isUuid(user.id)) {
-      void supabase.rpc('increment_moment_like', { p_moment_id: id, p_delta: delta });
+      void supabase.rpc('increment_moment_like', { p_moment_id: id, p_delta: delta }).then(({ error }) => {
+        if (error) {
+          setPosts((prev) =>
+            prev.map((p) =>
+              p.id === id
+                ? { ...p, liked: current?.liked, likes: current?.likes ?? 0 }
+                : p,
+            ),
+          );
+        }
+      });
     }
-  };
+  }, [posts, user]);
 
   const sendPostGift = (id: string) => {
     if ((user?.coins ?? 0) < 10) return;
@@ -474,212 +709,63 @@ export default function MomentsScreen() {
           })}
         </View>
 
-        <ScrollView
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingBottom: Math.max(insets.bottom + 24, 30) }}
-        >
-          {visiblePosts.length === 0 ? (
-            <View style={styles.emptyFeed}>
-              <Text style={styles.emptyTitle}>No posts from people you follow yet</Text>
-              <TouchableOpacity
-                onPress={() => setFeedTab('For you')}
-                style={styles.emptyBtn}
-              >
-                <Text style={styles.emptyBtnText}>Browse For you</Text>
-              </TouchableOpacity>
-            </View>
-          ) : (
-            visiblePosts.map((p) => {
-              const isPlaying = playingId === p.id;
-              const maxSec = p.durationSec ?? 20;
-              const progressRatio = isPlaying ? Math.min(1, playElapsed / maxSec) : 0;
-              const isFollowing = followingIds.includes(p.user);
-
-              return (
-                <View
-                  key={p.id}
-                  style={[styles.postContainer, { paddingHorizontal: horizontalPad }]}
-                >
-                  {/* 1. Account Row */}
-                  <View style={styles.authorRow}>
-                    <TouchableOpacity
-                      style={[styles.avatarWrap, p.liveRoom && styles.avatarLiveRing]}
-                      onPress={() => setViewedProfile({ name: p.user, avatar: p.avatar })}
-                    >
-                      <PostAvatar uri={p.avatar} name={p.user} />
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      style={styles.authorMeta}
-                      onPress={() => setViewedProfile({ name: p.user, avatar: p.avatar })}
-                    >
-                      <View style={styles.nameLine}>
-                        <Text style={styles.userName} numberOfLines={1}>
-                          {p.user}
-                        </Text>
-                        <Text style={styles.timeDot}>·</Text>
-                        <Text style={styles.timeText}>{p.time}</Text>
-                      </View>
-                      <Text style={styles.handleText} numberOfLines={1}>
-                        {p.handle}
-                      </Text>
-                    </TouchableOpacity>
-
-                    {p.isMine ? (
-                      <TouchableOpacity
-                        onPress={() => deletePost(p.id)}
-                        style={styles.deleteBtn}
-                        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                        accessibilityRole="button"
-                        accessibilityLabel="Delete post"
-                      >
-                        <Trash2 size={14} color="#F87171" />
-                      </TouchableOpacity>
-                    ) : (
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                        <TouchableOpacity
-                          onPress={() => toggleFollow(p.user, p.userId)}
-                          style={[styles.followBtn, isFollowing && styles.followingBtn]}
-                        >
-                          <Text style={[styles.followText, isFollowing && styles.followingText]}>
-                            {isFollowing ? 'Following' : 'Follow'}
-                          </Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          onPress={() =>
-                            setReportTarget({
-                              targetName: p.user,
-                              targetUserId: p.userId,
-                              label: `${p.user}'s post`,
-                            })
-                          }
-                          style={styles.flagBtn}
-                          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Report ${p.user}`}
-                        >
-                          <Flag size={13} color="#64748B" />
-                        </TouchableOpacity>
-                      </View>
-                    )}
-                  </View>
-
-                  {/* 2. Post Content Directly Under Account */}
-                  <View style={[styles.postBody, isCompact && { paddingLeft: 0 }]}>
-                    <Text style={styles.captionText}>{p.text}</Text>
-
-                    {p.imageUri ? <PostPhoto uri={p.imageUri} photoHeight={photoHeight} /> : null}
-
-                    {p.isVoice ? (
-                      <TouchableOpacity
-                        activeOpacity={0.86}
-                        onPress={() => toggleVoicePlay(p.id)}
-                        style={[styles.voiceCard, isPlaying && styles.voiceCardActive]}
-                      >
-                        <View style={styles.playCircle}>
-                          {isPlaying ? (
-                            <Pause size={13} color="#05060A" fill="#05060A" />
-                          ) : (
-                            <Play size={13} color="#05060A" fill="#05060A" />
-                          )}
-                        </View>
-
-                        <View style={styles.waveBars}>
-                          {WAVE_HEIGHTS.map((h, i) => {
-                            const filled = i / WAVE_HEIGHTS.length <= progressRatio;
-                            return (
-                              <View
-                                key={i}
-                                style={[
-                                  styles.waveBar,
-                                  {
-                                    height: h,
-                                    backgroundColor: filled
-                                      ? '#F5D08A'
-                                      : isPlaying
-                                        ? 'rgba(245,208,138,0.32)'
-                                        : 'rgba(255,255,255,0.22)',
-                                  },
-                                ]}
-                              />
-                            );
-                          })}
-                        </View>
-
-                        <Text style={[styles.durationText, isPlaying && { color: '#F5D08A' }]}>
-                          {isPlaying
-                            ? `0:${String(playElapsed).padStart(2, '0')}`
-                            : p.duration ?? '0:20'}
-                        </Text>
-                      </TouchableOpacity>
-                    ) : null}
-
-                    {/* 3. Social Action Bar + Live Room Tag */}
-                    <View style={styles.actionsRow}>
-                      <View style={styles.actionsLeft}>
-                        <TouchableOpacity
-                          style={styles.actionBtn}
-                          onPress={() => toggleLike(p.id)}
-                          hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Like post, ${p.likes} likes`}
-                        >
-                          <Heart
-                            size={16}
-                            color={p.liked ? '#FB7185' : '#94A3B8'}
-                            fill={p.liked ? '#FB7185' : 'transparent'}
-                          />
-                          <Text style={[styles.actionCount, p.liked && { color: '#FB7185' }]}>
-                            {p.likes}
-                          </Text>
-                        </TouchableOpacity>
-
-                        <TouchableOpacity
-                          style={styles.actionBtn}
-                          onPress={() => setActiveCommentPostId(p.id)}
-                          hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
-                          accessibilityRole="button"
-                          accessibilityLabel={`View comments, ${p.commentsList.length}`}
-                        >
-                          <MessageCircle size={16} color="#94A3B8" />
-                          <Text style={styles.actionCount}>{p.commentsList.length}</Text>
-                        </TouchableOpacity>
-
-                        <TouchableOpacity
-                          style={styles.actionBtn}
-                          onPress={() => sendPostGift(p.id)}
-                          hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Send 10 coin gift, ${p.gifts} gifts`}
-                        >
-                          <Gift size={15} color="#F5D08A" />
-                          <Text style={[styles.actionCount, { color: '#F5D08A' }]}>{p.gifts}</Text>
-                        </TouchableOpacity>
-                      </View>
-
-                      {p.liveRoom ? (
-                        <TouchableOpacity
-                          style={styles.liveRoomPill}
-                          onPress={() =>
-                            navigation.navigate('VoiceRoom', {
-                              roomId: p.liveRoom!.roomId,
-                              title: p.liveRoom!.title,
-                              hostName: p.user,
-                              category: p.liveRoom!.category,
-                            })
-                          }
-                        >
-                          <Radio size={11} color="#34D399" />
-                          <Text style={styles.liveRoomText}>Live now</Text>
-                        </TouchableOpacity>
-                      ) : null}
-                    </View>
-                  </View>
-                </View>
-              );
-            })
-          )}
-        </ScrollView>
+        {visiblePosts.length === 0 ? (
+          <View style={styles.emptyFeed}>
+            <Text style={styles.emptyTitle}>No posts from people you follow yet</Text>
+            <TouchableOpacity
+              onPress={() => {
+                void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                setFeedTab('For you');
+              }}
+              style={styles.emptyBtn}
+            >
+              <Text style={styles.emptyBtnText}>Browse For you</Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <FlashList
+            data={visiblePosts}
+            keyExtractor={(item) => item.id}
+            estimatedItemSize={280}
+            refreshing={refreshing}
+            onRefresh={handleRefresh}
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{ paddingBottom: Math.max(insets.bottom + 24, 30) }}
+            renderItem={({ item }) => (
+              <MomentCard
+                item={item}
+                photoHeight={photoHeight}
+                isPlaying={playingId === item.id}
+                playElapsed={playElapsed}
+                isFollowing={followingIds.includes(item.user)}
+                horizontalPad={horizontalPad}
+                isCompact={isCompact}
+                onTogglePlay={toggleVoicePlay}
+                onToggleLike={toggleLike}
+                onSendGift={sendPostGift}
+                onDelete={deletePost}
+                onToggleFollow={toggleFollow}
+                onReport={(name, userId) =>
+                  setReportTarget({
+                    targetName: name,
+                    targetUserId: userId,
+                    label: `${name}'s post`,
+                  })
+                }
+                onOpenProfile={(name, avatar) => setViewedProfile({ name, avatar })}
+                onOpenComments={(id) => setActiveCommentPostId(id)}
+                onOpenRoom={(room) =>
+                  navigation.navigate('VoiceRoom', {
+                    roomId: room.roomId,
+                    title: room.title,
+                    hostName: room.host,
+                    category: room.category,
+                  })
+                }
+              />
+            )}
+          />
+        )}
       </View>
 
       {/* Compose Moment Sheet */}
@@ -755,10 +841,10 @@ export default function MomentsScreen() {
               {/* Photo Preview Card */}
               {draftPhotoUrl ? (
                 <View style={styles.previewPhotoWrap}>
-                  <Image
-                    source={{ uri: draftPhotoUrl }}
+                  <CachedImage
+                    source={draftPhotoUrl}
                     style={styles.previewPhoto}
-                    resizeMode="cover"
+                    contentFit="cover"
                   />
                   <LinearGradient
                     colors={['rgba(0,0,0,0.6)', 'transparent']}

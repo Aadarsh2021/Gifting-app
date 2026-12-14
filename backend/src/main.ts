@@ -11,6 +11,25 @@ import rateLimit from 'express-rate-limit';
 import { Server } from 'socket.io';
 import { AccessToken } from 'livekit-server-sdk';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import Redis from 'ioredis';
+
+const redisUrl = process.env.REDIS_URL || 'redis://127.0.0.1:6379';
+const redis = new Redis(redisUrl, {
+  lazyConnect: true,
+  maxRetriesPerRequest: 1,
+  retryStrategy: () => null,
+});
+
+let isRedisConnected = false;
+redis.on('connect', () => {
+  isRedisConnected = true;
+  console.log('[Redis] Connected to Redis instance');
+});
+redis.on('error', (err) => {
+  isRedisConnected = false;
+  console.warn('[Redis] Connection warning (using in-memory fallback):', err.message);
+});
+void redis.connect().catch(() => undefined);
 
 interface PKSession {
   roomId: string;
@@ -490,6 +509,9 @@ function mutateRoomSeat(
 
   if (action === 'take' && user?.id) {
     if (seat.locked) return null;
+    if (seat.userId && seat.userId !== user.id) {
+      return null;
+    }
     // Leave any previous seat occupied by this user in the same room
     for (const other of seats) {
       if (other.seatNo !== seatNo && other.userId === user.id) {
@@ -2201,6 +2223,114 @@ interface RoomGameRound {
 
 const micRequestsByRoom = new Map<string, MicRequestItem[]>();
 const roomThemesByRoom = new Map<string, string>();
+
+async function getSeatsRedis(roomId: string): Promise<RoomSeat[] | null> {
+  if (isRedisConnected) {
+    try {
+      const data = await redis.get(`seats:${roomId}`);
+      if (data) return JSON.parse(data) as RoomSeat[];
+    } catch {}
+  }
+  return roomSeats.get(roomId) || null;
+}
+
+async function setSeatsRedis(roomId: string, seats: RoomSeat[]): Promise<void> {
+  roomSeats.set(roomId, seats);
+  if (isRedisConnected) {
+    try {
+      await redis.set(`seats:${roomId}`, JSON.stringify(seats), 'EX', 86400);
+    } catch {}
+  }
+}
+
+async function getThemeRedis(roomId: string): Promise<string> {
+  if (isRedisConnected) {
+    try {
+      const data = await redis.get(`theme:${roomId}`);
+      if (data) return data;
+    } catch {}
+  }
+  return roomThemesByRoom.get(roomId) || 'Obsidian';
+}
+
+async function setThemeRedis(roomId: string, themeId: string): Promise<void> {
+  roomThemesByRoom.set(roomId, themeId);
+  if (isRedisConnected) {
+    try {
+      await redis.set(`theme:${roomId}`, themeId, 'EX', 86400);
+    } catch {}
+  }
+}
+
+async function getMicQRedis(roomId: string): Promise<MicRequestItem[]> {
+  if (isRedisConnected) {
+    try {
+      const data = await redis.get(`micq:${roomId}`);
+      if (data) return JSON.parse(data) as MicRequestItem[];
+    } catch {}
+  }
+  return micRequestsByRoom.get(roomId) || [];
+}
+
+async function setMicQRedis(roomId: string, queue: MicRequestItem[]): Promise<void> {
+  micRequestsByRoom.set(roomId, queue);
+  if (isRedisConnected) {
+    try {
+      await redis.set(`micq:${roomId}`, JSON.stringify(queue), 'EX', 86400);
+    } catch {}
+  }
+}
+
+async function getCheckoutOrderRedis(orderId: string): Promise<CheckoutOrderMeta | null> {
+  if (isRedisConnected) {
+    try {
+      const data = await redis.get(`checkout:${orderId}`);
+      if (data) return JSON.parse(data) as CheckoutOrderMeta;
+    } catch {}
+  }
+  return checkoutOrders.get(orderId) || null;
+}
+
+async function setCheckoutOrderRedis(orderId: string, order: CheckoutOrderMeta): Promise<void> {
+  checkoutOrders.set(orderId, order);
+  if (isRedisConnected) {
+    try {
+      await redis.set(`checkout:${orderId}`, JSON.stringify(order), 'EX', 3600);
+    } catch {}
+  }
+}
+
+async function deleteRoomRedis(roomId: string): Promise<void> {
+  roomHostIds.delete(roomId);
+  roomSeats.delete(roomId);
+  pkSessions.delete(roomId);
+  micRequestsByRoom.delete(roomId);
+  roomThemesByRoom.delete(roomId);
+  if (isRedisConnected) {
+    try {
+      await redis.del(`seats:${roomId}`, `theme:${roomId}`, `micq:${roomId}`);
+    } catch {}
+  }
+}
+
+interface RateBucket {
+  tokens: number;
+  lastRefill: number;
+  max: number;
+  refillRate: number;
+}
+
+function checkRateLimit(bucket: RateBucket): boolean {
+  const now = Date.now();
+  const elapsed = (now - bucket.lastRefill) / 1000;
+  bucket.tokens = Math.min(bucket.max, bucket.tokens + elapsed * bucket.refillRate);
+  bucket.lastRefill = now;
+  if (bucket.tokens >= 1) {
+    bucket.tokens -= 1;
+    return true;
+  }
+  return false;
+}
 /* GAMES DISABLED — v1 launch scope
 const roomGamesByRoom = new Map<string, RoomGameRound>();
 
@@ -2287,12 +2417,7 @@ async function endHostLiveRooms(hostUserId: string): Promise<void> {
   }
 
   for (const roomId of endedRoomIds) {
-    roomHostIds.delete(roomId);
-    roomSeats.delete(roomId);
-    pkSessions.delete(roomId);
-    // GAMES DISABLED — v1 launch scope: roomGamesByRoom.delete(roomId);
-    micRequestsByRoom.delete(roomId);
-    roomThemesByRoom.delete(roomId);
+    void deleteRoomRedis(roomId);
     if (supabase) {
       void supabase
         .from('room_seats')
@@ -2306,6 +2431,9 @@ async function endHostLiveRooms(hostUserId: string): Promise<void> {
 
 io.on('connection', (socket) => {
   const authedUserId = String(socket.data.userId || '');
+  const chatBucket: RateBucket = { tokens: 3, lastRefill: Date.now(), max: 3, refillRate: 3 };
+  const giftBucket: RateBucket = { tokens: 10, lastRefill: Date.now(), max: 10, refillRate: 10 };
+  const seatBucket: RateBucket = { tokens: 10, lastRefill: Date.now(), max: 10, refillRate: 10 };
   if (authedUserId) {
     socket.join(`user:${authedUserId}`);
     const existingTimer = pendingHostDisconnectTimers.get(authedUserId);
@@ -2395,13 +2523,7 @@ io.on('connection', (socket) => {
   socket.on('room:end', async ({ roomId }: { roomId: string }) => {
     if (!roomId) return;
     if (!isRoomHostOrUnowned(roomId, authedUserId)) return;
-    const hadMemoryRoom = roomHostIds.has(roomId);
-    roomHostIds.delete(roomId);
-    roomSeats.delete(roomId);
-    pkSessions.delete(roomId);
-    // GAMES DISABLED — v1 launch scope: roomGamesByRoom.delete(roomId);
-    micRequestsByRoom.delete(roomId);
-    roomThemesByRoom.delete(roomId);
+    void deleteRoomRedis(roomId);
     if (supabase) {
       try {
         await supabase.from('rooms').update({ is_live: false }).eq('id', roomId);
@@ -2414,9 +2536,7 @@ io.on('connection', (socket) => {
         // Ignore transient Supabase cleanup errors
       }
     }
-    if (hadMemoryRoom || !authedUserId) {
-      io.to(roomId).emit('room:ended', { roomId });
-    }
+    io.to(roomId).emit('room:ended', { roomId });
     if (authedUserId) {
       void endHostLiveRooms(authedUserId);
     }
@@ -2467,7 +2587,11 @@ io.on('connection', (socket) => {
         avatar: user?.avatar || '',
       };
       const updated = mutateRoomSeat(roomId, 'take', seatNo, safeUser);
-      if (updated) io.to(roomId).emit('seat:update', updated);
+      if (updated) {
+        io.to(roomId).emit('seat:update', updated);
+      } else {
+        socket.emit('seat:error', { seatNo, message: 'Seat already taken' });
+      }
     },
   );
 
@@ -2544,6 +2668,10 @@ io.on('connection', (socket) => {
   socket.on(
     'chat:message',
     (payload: { roomId: string; user: string; userId?: string; text: string }) => {
+      if (!checkRateLimit(chatBucket)) {
+        socket.emit('chat:error', { error: 'Rate limit exceeded' });
+        return;
+      }
       io.to(payload.roomId).emit('chat:message', {
         ...payload,
         userId: authedUserId || payload.userId,
@@ -2567,6 +2695,10 @@ io.on('connection', (socket) => {
       pkSide?: 'red' | 'blue';
       pkSquadIdx?: number;
     }) => {
+      if (!checkRateLimit(giftBucket)) {
+        socket.emit('gift:error', { message: 'Sending gifts too fast! Rate limit exceeded.' });
+        return;
+      }
       const applyGiftPkScore = (appliedCoins: number) => {
         const session = pkSessions.get(payload.roomId);
         if (!session || session.status !== 'running' || appliedCoins <= 0) return;

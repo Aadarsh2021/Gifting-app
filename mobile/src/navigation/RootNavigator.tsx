@@ -16,13 +16,13 @@ import {
   TouchableOpacity,
   TextInput,
   ScrollView,
-  Image,
   KeyboardAvoidingView,
   Linking,
   Platform,
   StyleSheet,
   useWindowDimensions,
 } from 'react-native';
+import CachedImage from '../components/CachedImage';
 import { LinearGradient } from '../components/LinearGradient';
 import {
   PartyPopper,
@@ -224,10 +224,10 @@ function GoLiveLauncher() {
 
         {/* Live Room Preview Card */}
         <View style={[styles.previewCard, isShort && { height: 150 }]}>
-          <Image
-            source={{ uri: COVER_OPTIONS[coverIdx].uri }}
+          <CachedImage
+            source={COVER_OPTIONS[coverIdx].uri}
             style={StyleSheet.absoluteFillObject}
-            resizeMode="cover"
+            contentFit="cover"
           />
           <LinearGradient
             colors={['rgba(5,6,10,0.3)', 'rgba(5,6,10,0.92)']}
@@ -236,9 +236,10 @@ function GoLiveLauncher() {
 
           <View style={styles.previewTop}>
             <View style={styles.hostPill}>
-              <Image
-                source={{ uri: user?.avatar || 'https://i.pravatar.cc/120?u=indigo-you' }}
+              <CachedImage
+                source={user?.avatar || 'https://i.pravatar.cc/120?u=indigo-you'}
                 style={styles.hostAvatar}
+                contentFit="cover"
               />
               <Text style={styles.hostName}>{user?.name || 'DJ Sir'}</Text>
             </View>

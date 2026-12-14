@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -10,8 +10,10 @@ import {
   StyleSheet,
   useWindowDimensions,
 } from 'react-native';
-import { Image } from 'expo-image';
+import * as Haptics from 'expo-haptics';
 import { FlashList } from '@shopify/flash-list';
+import CachedImage from '../components/CachedImage';
+import SkeletonBox from '../components/SkeletonBox';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from '../components/LinearGradient';
 import AppBackground from '../components/AppBackground';
@@ -137,13 +139,12 @@ function AvatarImage({
   const [failed, setFailed] = useState(false);
   if (uri && !failed) {
     return (
-      <Image
-        source={{ uri }}
+      <CachedImage
+        source={uri}
         style={style as any}
         contentFit="cover"
-        cachePolicy="disk"
+        cachePolicy="memory-disk"
         transition={200}
-        placeholder={fallback ? { blurhash: 'L4B.T^D%00~q_3D%?bfQ_3?b_3D%' } : undefined}
         onError={() => setFailed(true)}
       />
     );
@@ -151,7 +152,7 @@ function AvatarImage({
   return <Text style={textStyle}>{fallback}</Text>;
 }
 
-function RoomCard({
+const RoomCard = React.memo(function RoomCard({
   item,
   index,
   cardGap,
@@ -178,22 +179,26 @@ function RoomCard({
   const isGame = item.category === 'Game';
   const occupiedMics = 4 + (index % 7);
 
+  const handlePress = useCallback(() => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    onPress();
+  }, [onPress]);
+
   return (
     <TouchableOpacity
       style={[styles.roomCard, { margin: cardGap }]}
       activeOpacity={0.86}
-      onPress={onPress}
+      onPress={handlePress}
     >
       <LinearGradient colors={grad} style={[styles.coverBox, { height: coverHeight }]}>
         {item.coverImage && !coverFailed ? (
           <>
-            <Image
-              source={{ uri: item.coverImage }}
+            <CachedImage
+              source={item.coverImage}
               style={StyleSheet.absoluteFillObject}
               contentFit="cover"
-              cachePolicy="disk"
+              cachePolicy="memory-disk"
               transition={200}
-              placeholder={{ blurhash: 'L4B.T^D%00~q_3D%?bfQ_3?b_3D%' }}
               onError={() => setCoverFailed(true)}
             />
             <LinearGradient
@@ -316,7 +321,9 @@ function RoomCard({
       </View>
     </TouchableOpacity>
   );
-}
+});
+
+RoomCard.displayName = 'RoomCard';
 
 export default function ExploreScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -385,31 +392,36 @@ export default function ExploreScreen() {
       return;
     }
     let active = true;
+    const controller = new AbortController();
     const timer = setTimeout(() => {
       const isNum = /^\d+$/.test(q);
       const queryBuilder = sb
         .from('users')
         .select('id, uid, name, avatar_url, city, vip_expires_at')
+        .abortSignal(controller.signal)
         .limit(10);
       const req = isNum
         ? queryBuilder.or(`uid.eq.${Number(q)},name.ilike.%${q}%`)
         : queryBuilder.ilike('name', `%${q}%`);
-      void req.then(({ data }) => {
-        if (!active || !data) return;
-        setMatchedUsers(
-          data.map((u) => ({
-            id: String(u.id),
-            uid: Number(u.uid ?? 100000),
-            name: String(u.name || 'User'),
-            avatar: String(u.avatar_url || ''),
-            city: String(u.city || 'India'),
-            isVip: u.vip_expires_at ? new Date(String(u.vip_expires_at)).getTime() > Date.now() : false,
-          })),
-        );
-      });
+      void Promise.resolve(req)
+        .then(({ data }) => {
+          if (!active || controller.signal.aborted || !data) return;
+          setMatchedUsers(
+            data.map((u) => ({
+              id: String(u.id),
+              uid: Number(u.uid ?? 100000),
+              name: String(u.name || 'User'),
+              avatar: String(u.avatar_url || ''),
+              city: String(u.city || 'India'),
+              isVip: u.vip_expires_at ? new Date(String(u.vip_expires_at)).getTime() > Date.now() : false,
+            })),
+          );
+        })
+        .catch(() => undefined);
     }, 250);
     return () => {
       active = false;
+      controller.abort();
       clearTimeout(timer);
     };
   }, [searchOpen, searchQuery]);
@@ -718,7 +730,7 @@ export default function ExploreScreen() {
         <View style={styles.gridWrap}>
           {filtered.length === 0 && isRoomsLoading ? (
             <FlashList
-              data={[1, 2, 3, 4, 5, 6]}
+              data={[1, 2, 3, 4]}
               numColumns={numColumns}
               keyExtractor={(item) => item.toString()}
               estimatedItemSize={coverHeight + 68}
@@ -730,10 +742,10 @@ export default function ExploreScreen() {
               }}
               renderItem={() => (
                 <View style={[styles.roomCard, { margin: cardGap }]}>
-                  <View style={[styles.coverBox, { height: coverHeight, backgroundColor: 'rgba(255,255,255,0.05)' }]} />
+                  <SkeletonBox width="100%" height={coverHeight} borderRadius={0} />
                   <View style={styles.cardFooter}>
-                    <View style={{ width: '70%', height: 14, backgroundColor: 'rgba(255,255,255,0.08)', borderRadius: 4, marginBottom: 8 }} />
-                    <View style={{ width: '40%', height: 12, backgroundColor: 'rgba(255,255,255,0.04)', borderRadius: 4 }} />
+                    <SkeletonBox width="70%" height={14} borderRadius={4} style={{ marginBottom: 8 }} />
+                    <SkeletonBox width="40%" height={12} borderRadius={4} />
                   </View>
                 </View>
               )}
@@ -749,11 +761,12 @@ export default function ExploreScreen() {
               {ListHeader}
               <View style={styles.emptyBox}>
                 <Search size={26} color="#64748B" />
-                <Text style={styles.emptyTitle}>No rooms match this filter</Text>
-                <Text style={styles.emptySub}>Try switching category or language.</Text>
+                <Text style={styles.emptyTitle}>No live rooms right now</Text>
+                <Text style={styles.emptySub}>Try switching category or language, or start your own live room!</Text>
                 <TouchableOpacity
                   style={styles.resetBtn}
                   onPress={() => {
+                    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                     setActiveLanguage('All');
                     setModeTab('Hot');
                     setSearchQuery('');
@@ -768,6 +781,8 @@ export default function ExploreScreen() {
               key={numColumns}
               data={filtered}
               numColumns={numColumns}
+              refreshing={isRoomsLoading}
+              onRefresh={fetchRooms}
               keyExtractor={(item) => item.id}
               estimatedItemSize={coverHeight + 68}
               ListHeaderComponent={ListHeader}
@@ -1356,7 +1371,7 @@ const styles = StyleSheet.create({
   hostNameText: { color: '#94A3B8', fontSize: 11.5, fontWeight: '500', flexShrink: 1 },
   micCountRow: { flexDirection: 'row', alignItems: 'center', gap: 3 },
   micCountText: { color: '#94A3B8', fontSize: 10.5, fontWeight: '600' },
-  modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.8)', justifyContent: 'flex-end' },
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(11, 15, 25, 0.85)', justifyContent: 'flex-end' },
   modalSheet: {
     width: '100%',
     alignSelf: 'center',

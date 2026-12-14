@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useRef, useState, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -6,12 +6,16 @@ import {
   TouchableOpacity,
   ScrollView,
   Modal,
-  Image,
   KeyboardAvoidingView,
   Platform,
   StyleSheet,
   useWindowDimensions,
+  RefreshControl,
+  ActivityIndicator,
 } from 'react-native';
+import * as Haptics from 'expo-haptics';
+import CachedImage from '../components/CachedImage';
+import SkeletonBox from '../components/SkeletonBox';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CommonActions, useFocusEffect, useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -211,6 +215,30 @@ export default function WalletScreen() {
   const [payoutBusy, setPayoutBusy] = useState(false);
   const [serverStreak, setServerStreak] = useState<number | null>(null);
   const [serverCheckedIn, setServerCheckedIn] = useState<boolean | null>(null);
+  const [equippingId, setEquippingId] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const handleRefresh = useCallback(async () => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setRefreshing(true);
+    try {
+      await hydrateFromSupabase();
+      const [res, stats] = await Promise.all([
+        fetchRewardsStatusApi().catch(() => null),
+        fetchHostStatsApi().catch(() => null),
+      ]);
+      if (res) {
+        setServerStreak(res.checkInStreak);
+        setServerCheckedIn(res.checkedInToday);
+        setDailyTasks(res.tasks || []);
+      }
+      if (stats) {
+        setHostStats(stats);
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  }, [hydrateFromSupabase]);
   const [dailyTasks, setDailyTasks] = useState<DailyTaskItem[]>([]);
   const [hostStats, setHostStats] = useState<HostStatsSummary | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
@@ -611,6 +639,14 @@ export default function WalletScreen() {
         ref={scrollRef}
         style={styles.container}
         keyboardShouldPersistTaps="handled"
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={handleRefresh}
+            tintColor="#F5D08A"
+            colors={['#F5D08A']}
+          />
+        }
         contentContainerStyle={{
           width: '100%',
           paddingTop: Math.max(insets.top + 8, 16),
@@ -691,10 +727,10 @@ export default function WalletScreen() {
             <LinearGradient colors={activeFrameColors} style={styles.avatarRing}>
               <View style={styles.avatarInner}>
                 {user?.avatar && !avatarFailed ? (
-                  <Image
-                    source={{ uri: user.avatar }}
+                  <CachedImage
+                    source={user.avatar}
                     style={styles.avatarImg}
-                    resizeMode="cover"
+                    contentFit="cover"
                     onError={() => setAvatarFailed(true)}
                   />
                 ) : (
@@ -1067,7 +1103,7 @@ export default function WalletScreen() {
                   <LinearGradient colors={activeFrameColors} style={styles.wardrobeShowcaseRing}>
                     <View style={styles.wardrobeShowcaseInner}>
                       {user?.avatar && !avatarFailed ? (
-                        <Image source={{ uri: user.avatar }} style={styles.avatarImg} resizeMode="cover" />
+                        <CachedImage source={user.avatar} style={styles.avatarImg} contentFit="cover" />
                       ) : (
                         <Text style={styles.wardrobeShowcaseInitial}>{displayName.slice(0, 2).toUpperCase()}</Text>
                       )}
@@ -1184,7 +1220,7 @@ export default function WalletScreen() {
                               <LinearGradient colors={cfg.colors} style={styles.framePreviewRing}>
                                 <View style={styles.framePreviewCore}>
                                   {user?.avatar && !avatarFailed ? (
-                                    <Image source={{ uri: user.avatar }} style={styles.avatarImg} resizeMode="cover" />
+                                    <CachedImage source={user.avatar} style={styles.avatarImg} contentFit="cover" />
                                   ) : (
                                     <Text style={styles.framePreviewInitial}>{displayName.slice(0, 1).toUpperCase()}</Text>
                                   )}
@@ -1590,7 +1626,7 @@ export default function WalletScreen() {
                         key={`${uri}-${idx}`}
                         style={[styles.photoTile, { width: photoTileSize, height: photoTileSize }]}
                       >
-                        <Image source={{ uri }} style={styles.photoImg} resizeMode="cover" />
+                        <CachedImage source={uri} style={styles.photoImg} contentFit="cover" />
                       </View>
                     ))}
                   </View>
@@ -2647,7 +2683,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#171A26',
   },
   photoImg: { width: '100%', height: '100%' },
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.8)', justifyContent: 'flex-end' },
+  backdrop: { flex: 1, backgroundColor: 'rgba(11, 15, 25, 0.85)', justifyContent: 'flex-end' },
   handle: {
     width: 38,
     height: 4,

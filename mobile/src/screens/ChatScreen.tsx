@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useCallback, memo } from 'react';
 import {
   View,
   Text,
@@ -6,12 +6,15 @@ import {
   TouchableOpacity,
   ScrollView,
   Modal,
-  Image,
   KeyboardAvoidingView,
   Platform,
   StyleSheet,
   useWindowDimensions,
+  ActivityIndicator,
 } from 'react-native';
+import * as Haptics from 'expo-haptics';
+import CachedImage from '../components/CachedImage';
+import SkeletonBox from '../components/SkeletonBox';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from '../components/LinearGradient';
 import AppBackground from '../components/AppBackground';
@@ -255,10 +258,10 @@ function ThreadAvatar({ uri, name }: { uri: string; name: string }) {
   const [failed, setFailed] = useState(false);
   if (uri && !failed) {
     return (
-      <Image
-        source={{ uri }}
+      <CachedImage
+        source={uri}
         style={styles.avatarImg}
-        resizeMode="cover"
+        contentFit="cover"
         onError={() => setFailed(true)}
       />
     );
@@ -394,7 +397,11 @@ export default function ChatScreen() {
     [setActiveCallSession, setCallStatusEvent],
   );
 
+  const [callStarting, setCallStarting] = useState(false);
+
   const startCall = (target: ChatThread, mode: 'voice' | 'video') => {
+    if (callStarting) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     if (!target.partnerId || !isUuid(target.partnerId)) {
       setDialog({
         title: 'Call Unavailable',
@@ -404,6 +411,8 @@ export default function ChatScreen() {
       });
       return;
     }
+    setCallStarting(true);
+    setTimeout(() => setCallStarting(false), 1500);
     const partnerId = target.partnerId;
     const myId = user?.id || 'guest';
     const roomId = `call-${[myId, partnerId].sort().join('-')}-${Date.now()}`;
@@ -440,7 +449,16 @@ export default function ChatScreen() {
       canPublish: true,
     })
       .then((token) => setCallLkToken(token))
-      .catch(() => { });
+      .catch((err) => {
+        console.error('Call token fetch failed:', err);
+        endCurrentCall(true);
+        setDialog({
+          title: 'Connection Failed',
+          message: 'Could not start the call. Check your internet and try again.',
+          tone: 'danger',
+          confirmLabel: 'OK',
+        });
+      });
   };
 
   const activeModalOpenRef = useRef(false);
@@ -481,7 +499,16 @@ export default function ChatScreen() {
         canPublish: true,
       })
         .then((token) => setCallLkToken(token))
-        .catch(() => { });
+        .catch((err) => {
+          console.error('Call token fetch failed:', err);
+          endCurrentCall(true);
+          setDialog({
+            title: 'Connection Failed',
+            message: 'Could not start the call. Check your internet and try again.',
+            tone: 'danger',
+            confirmLabel: 'OK',
+          });
+        });
     };
 
     if (activeModalOpenRef.current) {
@@ -1253,10 +1280,10 @@ export default function ChatScreen() {
                         mirror={mainTrack?.participant?.isLocal ? callFrontCamera : false}
                       />
                     ) : (
-                      <Image
-                        source={{ uri: mainFallbackUri }}
+                      <CachedImage
+                        source={mainFallbackUri}
                         style={styles.remoteVideoBg}
-                        resizeMode="cover"
+                        contentFit="cover"
                         blurRadius={callState === 'ringing' ? 8 : 0}
                       />
                     )}
@@ -1306,10 +1333,10 @@ export default function ChatScreen() {
                                 mirror={pipTrack?.participant?.isLocal ? callFrontCamera : false}
                               />
                             ) : (
-                              <Image
-                                source={{ uri: pipFallbackUri }}
+                              <CachedImage
+                                source={pipFallbackUri}
                                 style={styles.selfPipImg}
-                                resizeMode="cover"
+                                contentFit="cover"
                               />
                             )}
                             <View style={styles.selfPipTag}>

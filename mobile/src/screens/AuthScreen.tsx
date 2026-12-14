@@ -7,7 +7,6 @@ import {
   KeyboardAvoidingView,
   ScrollView,
   Modal,
-  Image,
   Keyboard,
   Platform,
   ActivityIndicator,
@@ -16,6 +15,8 @@ import {
   StyleSheet,
   useWindowDimensions,
 } from 'react-native';
+import * as Haptics from 'expo-haptics';
+import CachedImage from '../components/CachedImage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from '../components/LinearGradient';
 import AppBackground from '../components/AppBackground';
@@ -282,6 +283,8 @@ export default function AuthScreen() {
   };
 
   const handleRequestOtp = async () => {
+    if (loading) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     if (!acceptedTerms) {
       setErrorMsg('Please confirm 18+ Terms & Privacy to continue.');
       return;
@@ -311,6 +314,8 @@ export default function AuthScreen() {
   };
 
   const handleAuth = async (method: 'OTP' | 'Google' | 'Apple') => {
+    if (loading) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     if (!acceptedTerms) {
       setErrorMsg('Please confirm 18+ Terms & Privacy to continue.');
       return;
@@ -593,10 +598,13 @@ export default function AuthScreen() {
                     return (
                       <TouchableOpacity
                         key={uri}
-                        onPress={() => setSelectedAvatar(uri)}
+                        onPress={() => {
+                          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                          setSelectedAvatar(uri);
+                        }}
                         style={[styles.presetAvatarWrap, active && styles.presetAvatarActive]}
                       >
-                        <Image source={{ uri }} style={styles.presetAvatarImg} />
+                        <CachedImage source={uri} style={styles.presetAvatarImg} />
                         {active ? (
                           <View style={styles.presetCheck}>
                             <Check size={9} color="#06070B" />
@@ -752,6 +760,7 @@ export default function AuthScreen() {
                       keyboardType="number-pad"
                       textContentType="oneTimeCode"
                       autoComplete="sms-otp"
+                      autoFocus
                       maxLength={6}
                       style={styles.otpInputBox}
                     />
@@ -1124,7 +1133,7 @@ const styles = StyleSheet.create({
   checkboxChecked: { backgroundColor: '#F5D08A', borderColor: '#F5D08A' },
   consentText: { color: '#64748B', fontSize: 12 },
   consentLink: { color: '#CBD5E1', fontWeight: '600' },
-  modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.78)', justifyContent: 'flex-end' },
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(11, 15, 25, 0.85)', justifyContent: 'flex-end' },
   modalSheet: {
     width: '100%',
     maxWidth: 460,

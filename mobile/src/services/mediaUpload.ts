@@ -1,6 +1,23 @@
 import { NativeModules, Platform } from 'react-native';
+import * as ImageManipulator from 'expo-image-manipulator';
 import { supabase } from './supabase';
 import { ENV } from '../config/env';
+
+/**
+ * Compresses and resizes an image before upload.
+ */
+export async function compressImage(uri: string, maxSize = 1080): Promise<string> {
+  try {
+    const result = await ImageManipulator.manipulateAsync(
+      uri,
+      [{ resize: { width: maxSize } }],
+      { compress: 0.7, format: ImageManipulator.SaveFormat.JPEG }
+    );
+    return result.uri;
+  } catch {
+    return uri;
+  }
+}
 
 function getNativeImagePicker(): any | null {
   try {
