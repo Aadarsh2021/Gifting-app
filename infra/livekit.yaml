@@ -1,3 +1,5 @@
+# LOCAL DEVELOPMENT ONLY — Replace `keys` with strong rotated credentials in staging/production.
+# Staging and production backend processes fail closed if `devkey` / `secret` are used.
 port: 7880
 rtc:
   tcp_port: 7881

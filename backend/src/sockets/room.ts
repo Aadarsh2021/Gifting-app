@@ -1,13 +1,18 @@
 import { Server, Socket } from 'socket.io';
 import { isUuid, supabase } from '../lib/supabase';
 import {
+  MicRequestItem,
+  deletingUserIds,
   micRequestsByRoom,
   pkSessions,
-  roomHostIds,
   roomListeners,
   roomSeats,
-  roomThemesByRoom,
 } from '../lib/state';
+import {
+  LiveKitRoomService,
+  removeLiveKitParticipant,
+  revokeLiveKitParticipantPublish,
+} from '../services/livekit';
 import {
   RedisBackend,
   defaultRedisBackend,
@@ -38,6 +43,7 @@ import {
 export interface RoomHandlerDeps {
   supabaseClient?: RoomDbClient;
   redisBackend?: RedisBackend;
+  livekitService?: LiveKitRoomService | null;
 }
 
 function hasOtherActiveSocketInRoom(
@@ -69,6 +75,7 @@ export async function leaveRoomAndCleanup(
   if (!isValidRoomId(roomId)) return;
   const db = deps.supabaseClient !== undefined ? deps.supabaseClient : supabase;
   const redisBackend = deps.redisBackend ?? defaultRedisBackend;
+  const livekitService = deps.livekitService;
 
   const wasInRoom = socket.rooms.has(roomId);
   if (wasInRoom) {
@@ -85,12 +92,18 @@ export async function leaveRoomAndCleanup(
       // Ignore cleanup errors on disconnect
     }
 
-    const micQueue = micRequestsByRoom.get(roomId) || [];
-    if (micQueue.some((item) => item.userId === authedUserId)) {
-      const nextMicQ = micQueue.filter((item) => item.userId !== authedUserId);
-      micRequestsByRoom.set(roomId, nextMicQ);
-      void setMicQRedis(roomId, nextMicQ, redisBackend);
-      io.to(roomId).emit('mic:queue', nextMicQ);
+    try {
+      const micQueue = await getMicQRedis(roomId, redisBackend).catch(
+        () => micRequestsByRoom.get(roomId) || [],
+      );
+      if (micQueue.some((item) => item.userId === authedUserId)) {
+        const nextMicQ = micQueue.filter((item) => item.userId !== authedUserId);
+        micRequestsByRoom.set(roomId, nextMicQ);
+        await setMicQRedis(roomId, nextMicQ, redisBackend).catch(() => undefined);
+        io.to(roomId).emit('mic:queue', nextMicQ);
+      }
+    } catch {
+      // Best-effort mic queue cleanup on disconnect
     }
 
     try {
@@ -103,6 +116,7 @@ export async function leaveRoomAndCleanup(
           });
           if (res.ok && res.changed) {
             io.to(roomId).emit('seat:update', res.seats);
+            await revokeLiveKitParticipantPublish(roomId, authedUserId, livekitService);
           }
         }
       }
@@ -139,6 +153,7 @@ export function attachRoomHandlers(
 ) {
   const db = deps.supabaseClient !== undefined ? deps.supabaseClient : supabase;
   const redisBackend = deps.redisBackend ?? defaultRedisBackend;
+  const livekitService = deps.livekitService;
 
   const chatBucket = { count: 0, resetAt: Date.now() + 10_000 };
   const reactionBucket = { count: 0, resetAt: Date.now() + 10_000 };
@@ -190,6 +205,14 @@ export function attachRoomHandlers(
       socket.emit(errorEvent, { code: 'UNAUTHORIZED', message: 'Authentication required' });
       return false;
     }
+    if (deletingUserIds.has(authedUserId)) {
+      socket.emit(errorEvent, {
+        roomId,
+        code: 'ACCOUNT_DELETING',
+        message: 'Account deletion in progress',
+      });
+      return false;
+    }
     if (!socket.rooms.has(roomId)) {
       socket.emit(errorEvent, {
         roomId,
@@ -205,6 +228,14 @@ export function attachRoomHandlers(
     const roomId = typeof payload?.roomId === 'string' ? payload.roomId.trim() : '';
     if (!authedUserId) {
       socket.emit('room:error', { code: 'UNAUTHORIZED', message: 'Authentication required' });
+      return;
+    }
+    if (deletingUserIds.has(authedUserId)) {
+      socket.emit('room:error', {
+        roomId,
+        code: 'ACCOUNT_DELETING',
+        message: 'Account deletion in progress',
+      });
       return;
     }
     if (!isValidRoomId(roomId)) {
@@ -227,15 +258,14 @@ export function attachRoomHandlers(
         socket.join(roomId);
       }
 
-      if (!roomThemesByRoom.has(roomId)) {
-        const cachedTheme = await getThemeRedis(roomId, redisBackend);
-        if (cachedTheme) roomThemesByRoom.set(roomId, cachedTheme);
-        else if (access.room.theme_id) roomThemesByRoom.set(roomId, access.room.theme_id);
-      }
-      if (!micRequestsByRoom.has(roomId)) {
-        const cachedMicQ = await getMicQRedis(roomId, redisBackend);
-        if (cachedMicQ) micRequestsByRoom.set(roomId, cachedMicQ);
-      }
+      const resolvedTheme = await getThemeRedis(roomId, redisBackend).catch(
+        () => access.room.theme_id || 'midnight',
+      );
+      const themeId =
+        resolvedTheme === 'midnight' && access.room.theme_id ? access.room.theme_id : resolvedTheme;
+      const micQueue = await getMicQRedis(roomId, redisBackend).catch(
+        () => [] as MicRequestItem[],
+      );
 
       const seats = await hydrateSeatsFromSupabase(
         roomId,
@@ -272,8 +302,8 @@ export function attachRoomHandlers(
         seats,
         listeners,
         listenersList,
-        themeId: roomThemesByRoom.get(roomId) || access.room.theme_id || 'midnight',
-        micQueue: micRequestsByRoom.get(roomId) || [],
+        themeId,
+        micQueue,
         roomGame: null,
         pk:
           activePk && activePk.status === 'running'
@@ -317,7 +347,7 @@ export function attachRoomHandlers(
     }
 
     try {
-      await endRoomAuthoritative(roomId, io, db, redisBackend);
+      await endRoomAuthoritative(roomId, io, db, redisBackend, livekitService);
     } catch (err) {
       socket.emit('room:error', {
         roomId,
@@ -567,6 +597,10 @@ export function attachRoomHandlers(
         io.to(roomId).emit('seat:update', result.seats);
         if (result.previousUserId && result.previousUserId !== authedUserId) {
           io.to(`user:${result.previousUserId}`).emit('seat:removed', { roomId, seatNo });
+          await revokeLiveKitParticipantPublish(roomId, result.previousUserId, livekitService);
+          await removeLiveKitParticipant(roomId, result.previousUserId, {
+            service: livekitService,
+          });
         }
       }
     } catch (err) {
@@ -610,8 +644,13 @@ export function attachRoomHandlers(
       });
       if (result.ok && result.changed) {
         io.to(roomId).emit('seat:update', result.seats);
+        const departedUserId = result.previousUserId || authedUserId;
+        await revokeLiveKitParticipantPublish(roomId, departedUserId, livekitService);
         if (result.previousUserId && result.previousUserId !== authedUserId) {
           io.to(`user:${result.previousUserId}`).emit('seat:removed', { roomId, seatNo });
+          await removeLiveKitParticipant(roomId, result.previousUserId, {
+            service: livekitService,
+          });
         }
       }
     } catch (err) {
@@ -781,8 +820,16 @@ export function attachRoomHandlers(
       return;
     }
 
-    roomThemesByRoom.set(roomId, themeId);
-    void setThemeRedis(roomId, themeId, redisBackend);
+    try {
+      await setThemeRedis(roomId, themeId, redisBackend);
+    } catch (err) {
+      socket.emit('room:error', {
+        roomId,
+        code: 'THEME_UNAVAILABLE',
+        message: err instanceof Error ? err.message : 'Failed to persist room theme',
+      });
+      return;
+    }
     if (db) {
       try {
         await db.from('rooms').update({ theme_id: themeId }).eq('id', roomId);
@@ -800,19 +847,26 @@ export function attachRoomHandlers(
       const roomId = payload?.roomId;
       if (!requireRoomMembership(roomId, 'seat:error')) return;
 
-      const profile = await resolveUserProfile(authedUserId, roomId);
-      const list = micRequestsByRoom.get(roomId) || [];
-      if (!list.some((item) => item.userId === authedUserId)) {
-        list.push({
-          userId: authedUserId,
-          userName: profile.name,
-          avatar: profile.avatar,
-          requestedAt: Date.now(),
+      try {
+        const profile = await resolveUserProfile(authedUserId, roomId);
+        const list = [...(await getMicQRedis(roomId, redisBackend))];
+        if (!list.some((item) => item.userId === authedUserId)) {
+          list.push({
+            userId: authedUserId,
+            userName: profile.name,
+            avatar: profile.avatar,
+            requestedAt: Date.now(),
+          });
+          await setMicQRedis(roomId, list, redisBackend);
+        }
+        io.to(roomId).emit('mic:queue', list);
+      } catch (err) {
+        socket.emit('seat:error', {
+          roomId,
+          code: 'MIC_QUEUE_UNAVAILABLE',
+          message: err instanceof Error ? err.message : 'Mic queue temporarily unavailable',
         });
-        micRequestsByRoom.set(roomId, list);
-        void setMicQRedis(roomId, list, redisBackend);
       }
-      io.to(roomId).emit('mic:queue', list);
     },
   );
 
@@ -836,11 +890,29 @@ export function attachRoomHandlers(
         return;
       }
 
-      const list = micRequestsByRoom.get(roomId) || [];
+      let list: MicRequestItem[];
+      try {
+        list = await getMicQRedis(roomId, redisBackend);
+      } catch (err) {
+        socket.emit('seat:error', {
+          roomId,
+          code: 'MIC_QUEUE_UNAVAILABLE',
+          message: err instanceof Error ? err.message : 'Mic queue temporarily unavailable',
+        });
+        return;
+      }
       const target = list.find((item) => item.userId === targetUserId);
       const nextList = list.filter((item) => item.userId !== targetUserId);
-      micRequestsByRoom.set(roomId, nextList);
-      void setMicQRedis(roomId, nextList, redisBackend);
+      try {
+        await setMicQRedis(roomId, nextList, redisBackend);
+      } catch (err) {
+        socket.emit('seat:error', {
+          roomId,
+          code: 'MIC_QUEUE_UNAVAILABLE',
+          message: err instanceof Error ? err.message : 'Mic queue temporarily unavailable',
+        });
+        return;
+      }
       io.to(roomId).emit('mic:queue', nextList);
 
       if (payload?.approve && target) {

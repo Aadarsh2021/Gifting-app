@@ -5,12 +5,20 @@ import {
   RoomListener,
   RoomSeat,
   SeatInvite,
+  deletingUserIds,
   micRequestsByRoom,
+  pendingHostDisconnectTimers,
   pkSessions,
   roomHostIds,
   roomListeners,
   roomSeats,
+  seatInvites,
 } from '../lib/state';
+import {
+  LiveKitRoomService,
+  deleteLiveKitRoom,
+  removeLiveKitParticipant,
+} from './livekit';
 import {
   RedisBackend,
   RedisUnavailableError,
@@ -932,6 +940,7 @@ export async function endRoomAuthoritative(
   io?: Server,
   db: RoomDbClient = supabase,
   redisBackend: RedisBackend = defaultRedisBackend,
+  livekitService?: LiveKitRoomService | null,
 ): Promise<void> {
   if (!roomId) return;
 
@@ -958,6 +967,7 @@ export async function endRoomAuthoritative(
   pkSessions.delete(roomId);
   reconciliationPending.delete(roomId);
   await deleteRoomRedis(roomId, redisBackend);
+  await deleteLiveKitRoom(roomId, livekitService);
 
   if (io) {
     io.to(roomId).emit('room:ended', { roomId });
@@ -969,6 +979,7 @@ export async function endHostLiveRooms(
   io?: Server,
   db: RoomDbClient = supabase,
   redisBackend: RedisBackend = defaultRedisBackend,
+  livekitService?: LiveKitRoomService | null,
 ): Promise<string[]> {
   if (!hostUserId) return [];
   const endedRoomIds = new Set<string>();
@@ -1004,9 +1015,56 @@ export async function endHostLiveRooms(
   }
 
   for (const roomId of endedRoomIds) {
-    await endRoomAuthoritative(roomId, io, db, redisBackend);
+    await endRoomAuthoritative(roomId, io, db, redisBackend, livekitService);
   }
   return Array.from(endedRoomIds);
+}
+
+export function disconnectUserSockets(io: Server | undefined, userId: string): Set<string> {
+  const activeRooms = new Set<string>();
+  if (!io || !userId) return activeRooms;
+
+  const matchedSockets = new Set<any>();
+  const userRoomSocketIds = io.sockets?.adapter?.rooms?.get(`user:${userId}`);
+  const socketsMap = io.sockets?.sockets;
+
+  if (userRoomSocketIds && socketsMap) {
+    for (const sid of userRoomSocketIds) {
+      const sock = socketsMap.get(sid);
+      if (sock) matchedSockets.add(sock);
+    }
+  }
+
+  if (socketsMap) {
+    for (const sock of socketsMap.values()) {
+      if (String(sock?.data?.userId || '') === userId) {
+        matchedSockets.add(sock);
+      }
+    }
+  }
+
+  for (const sock of matchedSockets) {
+    if (sock?.rooms) {
+      for (const roomId of sock.rooms) {
+        if (roomId && roomId !== sock.id && !String(roomId).startsWith('user:')) {
+          activeRooms.add(String(roomId));
+        }
+      }
+    }
+    if (typeof sock?.disconnect === 'function') {
+      sock.disconnect(true);
+    }
+  }
+
+  if (typeof (io as any).in === 'function') {
+    try {
+      (io as any).in(`user:${userId}`)?.disconnectSockets?.(true);
+    } catch {
+      // Best-effort adapter-wide disconnect
+    }
+  }
+
+  return activeRooms;
 }
 
 export async function cleanupUserRoomsAndSeatsOnDelete(
@@ -1014,12 +1072,27 @@ export async function cleanupUserRoomsAndSeatsOnDelete(
   io?: Server,
   db: RoomDbClient = supabase,
   redisBackend: RedisBackend = defaultRedisBackend,
+  livekitService?: LiveKitRoomService | null,
 ): Promise<void> {
   if (!userId) return;
   assertDurableDbConfigured(db);
 
-  // 1. End any live rooms hosted by this user across DB, Redis, and memory
-  const endedIds = new Set(await endHostLiveRooms(userId, io, db, redisBackend));
+  const ownsDeletionGuard = !deletingUserIds.has(userId);
+  if (ownsDeletionGuard) {
+    deletingUserIds.add(userId);
+  }
+  const hostTimer = pendingHostDisconnectTimers.get(userId);
+  if (hostTimer) {
+    clearTimeout(hostTimer);
+    pendingHostDisconnectTimers.delete(userId);
+  }
+
+  // Disconnect active sockets immediately so the deleting user cannot emit further room/seat events
+  const activeSocketRooms = disconnectUserSockets(io, userId);
+
+  try {
+    // 1. End any live rooms hosted by this user across DB, Redis, memory, and LiveKit SFU
+    const endedIds = new Set(await endHostLiveRooms(userId, io, db, redisBackend, livekitService));
 
   // 2. Discover all rooms where this user holds a seat (DB + Redis + memory)
   const seatedRooms = new Map<string, Set<number>>();
@@ -1146,26 +1219,59 @@ export async function cleanupUserRoomsAndSeatsOnDelete(
       }
     }
   }
-  for (const roomId of micRoomIds) {
-    const current = await getMicQRedis(roomId, redisBackend);
-    const nextMicQ = current.filter((item) => item.userId !== userId);
-    await setMicQRedis(roomId, nextMicQ, redisBackend);
-    if (io) {
-      io.to(roomId).emit('mic:queue', nextMicQ);
+    for (const roomId of micRoomIds) {
+      const current = await getMicQRedis(roomId, redisBackend).catch(
+        () => micRequestsByRoom.get(roomId) || [],
+      );
+      const nextMicQ = current.filter((item) => item.userId !== userId);
+      try {
+        await setMicQRedis(roomId, nextMicQ, redisBackend);
+      } catch {
+        micRequestsByRoom.set(roomId, nextMicQ);
+      }
+      if (io) {
+        io.to(roomId).emit('mic:queue', nextMicQ);
+      }
     }
-  }
 
-  const inviteRooms = new Set<string>(seatedRooms.keys());
-  for (const roomId of listenerRoomIds) inviteRooms.add(roomId);
-  if (redisBackend.isConnected() && redisBackend.scanKeys) {
-    const inviteKeys = await redisBackend.scanKeys(`seat_invite:*:${userId}`);
-    for (const key of inviteKeys) {
-      const suffix = key.slice('seat_invite:'.length);
-      const roomId = suffix.slice(0, suffix.length - `:${userId}`.length);
-      if (roomId) inviteRooms.add(roomId);
+    const inviteRooms = new Set<string>(seatedRooms.keys());
+    for (const roomId of listenerRoomIds) inviteRooms.add(roomId);
+    for (const key of Array.from(seatInvites.keys())) {
+      if (key.endsWith(`:${userId}`)) {
+        const roomId = key.slice(0, key.length - `:${userId}`.length);
+        if (roomId) inviteRooms.add(roomId);
+        seatInvites.delete(key);
+      }
     }
-  }
-  for (const roomId of inviteRooms) {
-    await deleteSeatInviteRedis(roomId, userId, redisBackend);
+    if (redisBackend.isConnected() && redisBackend.scanKeys) {
+      const inviteKeys = await redisBackend.scanKeys(`seat_invite:*:${userId}`);
+      for (const key of inviteKeys) {
+        const suffix = key.slice('seat_invite:'.length);
+        const roomId = suffix.slice(0, suffix.length - `:${userId}`.length);
+        if (roomId) inviteRooms.add(roomId);
+      }
+    }
+    for (const roomId of inviteRooms) {
+      await deleteSeatInviteRedis(roomId, userId, redisBackend);
+    }
+
+    // 5. Remove LiveKit participant across any non-ended rooms where the user had active presence
+    const livekitCleanupRooms = new Set<string>();
+    for (const roomId of seatedRooms.keys()) livekitCleanupRooms.add(roomId);
+    for (const roomId of listenerRoomIds) livekitCleanupRooms.add(roomId);
+    for (const roomId of micRoomIds) livekitCleanupRooms.add(roomId);
+    for (const roomId of activeSocketRooms) {
+      if (!endedIds.has(roomId)) livekitCleanupRooms.add(roomId);
+    }
+    for (const roomId of livekitCleanupRooms) {
+      await removeLiveKitParticipant(roomId, userId, {
+        service: livekitService,
+        strictlyBeforeNextSecond: true,
+      });
+    }
+  } finally {
+    if (ownsDeletionGuard) {
+      deletingUserIds.delete(userId);
+    }
   }
 }

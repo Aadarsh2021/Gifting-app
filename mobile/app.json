@@ -21,7 +21,7 @@
       }
     },
     "android": {
-      "usesCleartextTraffic": true,
+      "usesCleartextTraffic": false,
       "package": "com.lushsoftware.indigo",
       "adaptiveIcon": {
         "foregroundImage": "./assets/android-icon-foreground.png",

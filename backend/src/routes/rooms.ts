@@ -3,6 +3,7 @@ import { Router, Request, Response } from 'express';
 import { requireAuth } from '../middleware/auth';
 import { sanitizeText } from '../middleware/moderation';
 import { isUuid, supabase } from '../lib/supabase';
+import { LiveKitRoomService } from '../services/livekit';
 import { defaultRedisBackend, RedisBackend, setHostIdRedis, setSeatsRedis } from '../services/redis';
 import {
   RoomDbClient,
@@ -17,6 +18,7 @@ export interface RoomsRouteDeps {
   requireAuthFn?: typeof requireAuth;
   supabaseClient?: RoomDbClient;
   redisBackend?: RedisBackend;
+  livekitService?: LiveKitRoomService | null;
 }
 
 const ALLOWED_CATEGORIES = new Set(['Party', 'Voice', 'Video', 'PK', 'Game', 'Music', 'Chill']);
@@ -26,6 +28,7 @@ export function createRoomsRouter(deps: RoomsRouteDeps = {}) {
   const authFn = deps.requireAuthFn ?? requireAuth;
   const db = deps.supabaseClient !== undefined ? deps.supabaseClient : supabase;
   const redisBackend = deps.redisBackend ?? defaultRedisBackend;
+  const livekitService = deps.livekitService;
 
   const handleCreateRoom = async (req: Request, res: Response) => {
     const authUser = await authFn(req, res);
@@ -133,7 +136,7 @@ export function createRoomsRouter(deps: RoomsRouteDeps = {}) {
     const authUser = await authFn(req, res);
     if (!authUser) return;
     try {
-      await endHostLiveRooms(authUser.id, req.app.get('io'), db, redisBackend);
+      await endHostLiveRooms(authUser.id, req.app.get('io'), db, redisBackend, livekitService);
       res.json({ ok: true });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to end live rooms' });
@@ -154,7 +157,7 @@ export function createRoomsRouter(deps: RoomsRouteDeps = {}) {
       return;
     }
     try {
-      await endRoomAuthoritative(roomId, req.app.get('io'), db, redisBackend);
+      await endRoomAuthoritative(roomId, req.app.get('io'), db, redisBackend, livekitService);
       res.json({ ok: true, roomId });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to end room' });

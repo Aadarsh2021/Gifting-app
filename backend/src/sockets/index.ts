@@ -1,6 +1,6 @@
 import { Server } from 'socket.io';
 import { supabase } from '../lib/supabase';
-import { pendingHostDisconnectTimers } from '../lib/state';
+import { deletingUserIds, pendingHostDisconnectTimers } from '../lib/state';
 import { endHostLiveRooms } from '../services/rooms';
 import { attachRoomHandlers, leaveRoomAndCleanup } from './room';
 import { attachGiftHandlers } from './gift';
@@ -20,6 +20,9 @@ export function attachSocketHandlers(io: Server): void {
       if (!fallbackId) {
         return next(new Error('Unauthorized: user identity required'));
       }
+      if (deletingUserIds.has(fallbackId)) {
+        return next(new Error('Unauthorized: account deletion in progress'));
+      }
       socket.data.userId = fallbackId;
       return next();
     }
@@ -33,6 +36,9 @@ export function attachSocketHandlers(io: Server): void {
       if (error || !data?.user) {
         return next(new Error('Unauthorized: invalid Supabase session token'));
       }
+      if (deletingUserIds.has(data.user.id)) {
+        return next(new Error('Unauthorized: account deletion in progress'));
+      }
       socket.data.userId = data.user.id;
       return next();
     } catch {
@@ -43,6 +49,10 @@ export function attachSocketHandlers(io: Server): void {
   io.on('connection', (socket) => {
     const authedUserId = String(socket.data.userId || '');
     if (authedUserId) {
+      if (deletingUserIds.has(authedUserId)) {
+        socket.disconnect(true);
+        return;
+      }
       socket.join(`user:${authedUserId}`);
       const existingTimer = pendingHostDisconnectTimers.get(authedUserId);
       if (existingTimer) {

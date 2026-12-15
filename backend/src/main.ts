@@ -9,6 +9,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import { Server } from 'socket.io';
 
+import { getDeploymentEnv, validateSingleInstanceDeployment } from './lib/env';
 import { supabase } from './lib/supabase';
 import { generalLimiter, strictLimiter } from './middleware/rateLimit';
 
@@ -34,8 +35,18 @@ import momentsRouter from './routes/moments';
 import { attachSocketHandlers } from './sockets/index';
 import { startPkInterval } from './sockets/pk_interval';
 import { ensureGiftsCatalogSeeded } from './services/gifts';
+import { validateLiveKitStartupConfig } from './services/livekit';
 import { loadPkSessionsFromDb } from './services/pk';
-import { isRedisConnected } from './services/redis';
+import { getRedisConnectionStatus, isRedisConnected } from './services/redis';
+
+// Startup Environment & Deployment Guards:
+// 1. LiveKit must fail closed in staging/production when real credentials or URL are missing.
+// 2. Socket.IO runs WITHOUT @socket.io/redis-adapter; staging/production MUST run exactly 1 backend replica.
+const deploymentGuard = validateSingleInstanceDeployment();
+if (!deploymentGuard.ok && deploymentGuard.reason) {
+  console.warn(deploymentGuard.reason);
+}
+validateLiveKitStartupConfig();
 
 const allowedOrigins = process.env.CORS_ORIGIN
   ? process.env.CORS_ORIGIN.split(',').map((o) => o.trim()).filter(Boolean)
@@ -107,8 +118,14 @@ startPkInterval(io);
 // Server Entry Point
 const PORT = process.env.PORT || 4000;
 server.listen(Number(PORT), '0.0.0.0', () => {
-  console.log(`[Indigo Backend] Running on http://0.0.0.0:${PORT}`);
-  console.log(`[Redis Status] Connected: ${isRedisConnected}`);
+  const redisStatus = getRedisConnectionStatus();
+  console.log(`[Indigo Backend] Running on http://0.0.0.0:${PORT} (env=${getDeploymentEnv()})`);
+  console.log(
+    '[Socket.IO Constraint] Running single-instance without @socket.io/redis-adapter; staging/production MUST use exactly 1 backend replica.',
+  );
+  console.log(
+    `[Redis Status] state=${redisStatus.state} connected=${isRedisConnected} target=${redisStatus.target}`,
+  );
   void loadPkSessionsFromDb();
   void ensureGiftsCatalogSeeded();
 });

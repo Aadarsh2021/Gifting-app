@@ -1,4 +1,5 @@
 import Constants from 'expo-constants';
+import { resolveAndValidateMobileEnv } from './envValidation';
 
 function getDevelopmentHost(): string | null {
   if (!__DEV__) return null;
@@ -20,7 +21,7 @@ function getDevelopmentHost(): string | null {
 
   try {
     const hostname = new URL(
-      hostUri.includes('://') ? hostUri : `http://${hostUri}`
+      hostUri.includes('://') ? hostUri : `http://${hostUri}`,
     ).hostname;
 
     if (
@@ -40,34 +41,22 @@ function getDevelopmentHost(): string | null {
 
 const developmentHost = getDevelopmentHost();
 
-const configuredApiUrl =
-  process.env.EXPO_PUBLIC_API_URL || 'http://10.0.2.2:4000';
-
-const configuredLiveKitUrl =
-  process.env.EXPO_PUBLIC_LIVEKIT_URL || 'ws://10.0.2.2:7880';
-
-console.log('[Indigo Network Config]', {
+export const ENV = resolveAndValidateMobileEnv({
+  appEnv: process.env.EXPO_PUBLIC_APP_ENV,
+  isDev: __DEV__,
   developmentHost,
-  API_URL: developmentHost
-    ? `http://${developmentHost}:4000`
-    : configuredApiUrl,
-  LIVEKIT_URL: developmentHost
-    ? `ws://${developmentHost}:7880`
-    : configuredLiveKitUrl,
+  apiUrl: process.env.EXPO_PUBLIC_API_URL,
+  livekitUrl: process.env.EXPO_PUBLIC_LIVEKIT_URL,
+  supabaseUrl: process.env.EXPO_PUBLIC_SUPABASE_URL,
+  supabaseAnonKey: process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY,
+  googleWebClientId: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID,
+  cloudinaryCloudName: process.env.EXPO_PUBLIC_CLOUDINARY_CLOUD_NAME,
+  cloudinaryUploadPreset: process.env.EXPO_PUBLIC_CLOUDINARY_UPLOAD_PRESET,
 });
 
-export const ENV = {
-  API_URL: developmentHost
-    ? `http://${developmentHost}:4000`
-    : configuredApiUrl,
-
-  LIVEKIT_URL: developmentHost
-    ? `ws://${developmentHost}:7880`
-    : configuredLiveKitUrl,
-
-  SUPABASE_URL: process.env.EXPO_PUBLIC_SUPABASE_URL || '',
-  SUPABASE_ANON_KEY: process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || '',
-  GOOGLE_WEB_CLIENT_ID: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || '',
-  CLOUDINARY_CLOUD_NAME: process.env.EXPO_PUBLIC_CLOUDINARY_CLOUD_NAME || '',
-  CLOUDINARY_UPLOAD_PRESET: process.env.EXPO_PUBLIC_CLOUDINARY_UPLOAD_PRESET || '',
-} as const;
+console.log('[Indigo Network Config]', {
+  APP_ENV: ENV.APP_ENV,
+  developmentHost,
+  API_URL: ENV.API_URL,
+  LIVEKIT_URL: ENV.LIVEKIT_URL,
+});
