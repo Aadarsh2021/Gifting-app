@@ -30,7 +30,6 @@ export function useRoomPK({
     is2xBuff,
     startLocalPK,
     setFourWayTarget,
-    boostFourWaySquad,
     syncPK,
     resetPK,
   } = usePKStore();
@@ -55,23 +54,9 @@ export function useRoomPK({
         state.syncPK({ status: 'finished', secondsLeft: 0, winner: w });
         setPenaltyWinner(w);
       } else {
-        const opponentBoost = nextSec % 6 === 0 ? (nextSec <= 30 ? 80 : 40) : 0;
-        const nextFourWay =
-          nextSec % 5 === 0
-            ? state.fourWaySquads.map((sq, idx) =>
-                idx === 0
-                  ? sq
-                  : {
-                      ...sq,
-                      score: sq.score + (idx === 1 ? 35 : 25) * (nextSec <= 30 ? 2 : 1),
-                    },
-              )
-            : state.fourWaySquads;
         state.syncPK({
           secondsLeft: nextSec,
           is2xBuff: nextSec <= 30,
-          blueScore: state.blueScore + opponentBoost,
-          fourWaySquads: nextFourWay,
         });
       }
     }, 1000);
@@ -110,7 +95,6 @@ export function useRoomPK({
     secondsLeft,
     is2xBuff,
     setFourWayTarget,
-    boostFourWaySquad,
     togglePK,
   };
 }

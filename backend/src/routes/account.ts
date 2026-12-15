@@ -1,48 +1,59 @@
 import { Router, Request, Response } from 'express';
 import { requireAuth } from '../middleware/auth';
 import { supabase } from '../lib/supabase';
-import { roomSeats } from '../lib/state';
+import { RedisBackend, defaultRedisBackend } from '../services/redis';
+import { RoomDbClient, cleanupUserRoomsAndSeatsOnDelete } from '../services/rooms';
 
-const router = Router();
+export interface AccountRouteDeps {
+  requireAuthFn?: typeof requireAuth;
+  supabaseClient?: RoomDbClient;
+  redisBackend?: RedisBackend;
+}
 
-export async function handleDeleteAccount(req: Request, res: Response) {
-  const authUser = await requireAuth(req, res);
-  if (!authUser || !supabase) return;
+export async function handleDeleteAccount(
+  req: Request,
+  res: Response,
+  deps: AccountRouteDeps = {},
+) {
+  const authFn = deps.requireAuthFn ?? requireAuth;
+  const db = deps.supabaseClient !== undefined ? deps.supabaseClient : supabase;
+  const redisBackend = deps.redisBackend ?? defaultRedisBackend;
+
+  const authUser = await authFn(req, res);
+  if (!authUser) return;
+  if (!db) {
+    res.status(503).json({ error: 'Database client unavailable' });
+    return;
+  }
 
   try {
-    const { error } = await supabase.auth.admin.deleteUser(authUser.id);
+    const io = req.app.get('io');
+    await cleanupUserRoomsAndSeatsOnDelete(authUser.id, io, db, redisBackend);
+
+    const { error } = await db.auth.admin.deleteUser(authUser.id);
     if (error) {
       res.status(500).json({ error: error.message });
       return;
     }
 
-    const io = req.app.get('io');
-    for (const [roomId, seats] of roomSeats.entries()) {
-      let changed = false;
-      for (const seat of seats) {
-        if (seat.userId === authUser.id) {
-          seat.userId = '';
-          seat.userName = 'Open';
-          seat.avatar = '';
-          seat.muted = true;
-          seat.speaking = false;
-          changed = true;
-        }
-      }
-      if (changed && io) io.to(roomId).emit('seat:update', seats);
-    }
     res.json({ deleted: true });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Account deletion failed' });
   }
 }
 
-router.delete('/', (req, res) => {
-  void handleDeleteAccount(req, res);
-});
+export function createAccountRouter(deps: AccountRouteDeps = {}) {
+  const router = Router();
 
-router.post('/delete', (req, res) => {
-  void handleDeleteAccount(req, res);
-});
+  router.delete('/', (req, res) => {
+    void handleDeleteAccount(req, res, deps);
+  });
 
-export default router;
+  router.post('/delete', (req, res) => {
+    void handleDeleteAccount(req, res, deps);
+  });
+
+  return router;
+}
+
+export default createAccountRouter();

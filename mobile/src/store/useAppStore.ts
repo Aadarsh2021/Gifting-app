@@ -4,7 +4,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppLanguage, Room } from '../types';
 import { isUuid, supabase } from '../services/supabase';
 import {
+  createRoomApi,
   endMyLiveRoomsApi,
+  endRoomApi,
   notifyRoomLiveApi,
   buyVipTierApi,
   claimVanityIdApi,
@@ -74,6 +76,7 @@ interface AppState {
   activeLanguage: string;
   rooms: Room[];
   isRoomsLoading: boolean;
+  roomsError: string | null;
   followingIds: string[];
   blockedUsers: string[];
   blockedUserIds: string[];
@@ -158,7 +161,7 @@ interface AppState {
   setCoins: (newBalance: number) => void;
   addRoom: (room: Room) => void;
   fetchRooms: () => Promise<void>;
-  createRoom: (room: Room & { seatCount?: number }) => Promise<void>;
+  createRoom: (room: Omit<Room, 'id'> & { id?: string; seatCount?: number }) => Promise<Room>;
   updateRoom: (roomId: string, patch: { title?: string; category?: Room['category'] }) => Promise<void>;
   endRoom: (roomId: string) => Promise<void>;
   endMyLiveRooms: () => Promise<void>;
@@ -256,6 +259,7 @@ export const useAppStore = create<AppState>()(
       activeLanguage: 'All',
   rooms: [],
   isRoomsLoading: true,
+  roomsError: null,
   followingIds: [],
   blockedUsers: [],
   blockedUserIds: [],
@@ -339,10 +343,13 @@ export const useAppStore = create<AppState>()(
     })),
   fetchRooms: async () => {
     if (!supabase) {
-      set({ isRoomsLoading: false });
+      set({
+        isRoomsLoading: false,
+        roomsError: 'Live rooms service is not configured.',
+      });
       return;
     }
-    set({ isRoomsLoading: true });
+    set({ isRoomsLoading: true, roomsError: null });
     try {
       const { data, error } = await supabase
         .from('rooms')
@@ -350,54 +357,50 @@ export const useAppStore = create<AppState>()(
         .eq('is_live', true)
         .order('listeners_count', { ascending: false })
         .limit(40);
-      if (error || !data) return;
+      if (error || !data) {
+        set({ roomsError: error?.message || 'Unable to load live rooms.' });
+        return;
+      }
       const remoteRooms = data.map((row) => mapSupabaseRoom(row as Record<string, unknown>));
-      set({ rooms: remoteRooms });
-    } catch {
-      // Graceful offline fallback keeps current rooms
+      set({ rooms: remoteRooms, roomsError: null });
+    } catch (err) {
+      set({
+        roomsError: err instanceof Error ? err.message : 'Unable to load live rooms.',
+      });
     } finally {
       set({ isRoomsLoading: false });
     }
   },
   createRoom: async (room) => {
     const currentUser = get().user;
-    const hostName = room.host || currentUser?.name || 'Host';
-    const hostAvatar = room.hostAvatar || currentUser?.avatar;
+    if (!currentUser || !isUuid(currentUser.id)) {
+      throw new Error('Please sign in again before starting a live room.');
+    }
+    const created = await createRoomApi({
+      title: room.title,
+      category: room.category,
+      language: room.lang,
+      mode: room.category === 'Video' || room.category === 'Game' ? 'video' : 'voice',
+      videoLayout: room.videoLayout,
+      maxSeats: room.seatCount ?? room.maxSeats ?? 12,
+      isFamilyOnly: Boolean(room.isFamilyOnly),
+      coverUrl: room.coverImage,
+    });
+    const hostAvatar = created.hostAvatar || room.hostAvatar || currentUser.avatar;
     const normalized: Room = {
-      ...room,
-      host: hostName,
-      hostId: currentUser && isUuid(currentUser.id) ? currentUser.id : room.hostId,
+      ...created,
       hostAvatar,
+      speakerAvatars: hostAvatar ? [hostAvatar] : room.speakerAvatars,
+      coverImage: created.coverImage || room.coverImage,
+      videoLayout: created.videoLayout || room.videoLayout,
     };
     get().addRoom(normalized);
-
-    if (supabase && currentUser && isUuid(currentUser.id)) {
-      try {
-        await supabase.from('rooms').upsert({
-          id: normalized.id,
-          host_id: currentUser.id,
-          host_name: hostName,
-          host_avatar: hostAvatar ?? null,
-          title: normalized.title,
-          category: normalized.category,
-          language: normalized.lang,
-          mode: normalized.category === 'Video' || normalized.category === 'Game' ? 'video' : 'voice',
-          video_layout: normalized.videoLayout ?? null,
-          max_seats: room.seatCount ?? normalized.maxSeats ?? 12,
-          is_live: true,
-          is_family_only: Boolean(normalized.isFamilyOnly),
-          listeners_count: Math.max(1, normalized.listeners || 1),
-          cover_url: normalized.coverImage ?? null,
-        });
-        void notifyRoomLiveApi({
-          roomId: normalized.id,
-          title: normalized.title,
-          hostName,
-        });
-      } catch {
-        // Offline graceful fallback
-      }
-    }
+    void notifyRoomLiveApi({
+      roomId: normalized.id,
+      title: normalized.title,
+      hostName: normalized.host,
+    });
+    return normalized;
   },
   updateRoom: async (roomId, patch) => {
     const currentUser = get().user;
@@ -426,16 +429,13 @@ export const useAppStore = create<AppState>()(
   },
   endRoom: async (roomId) => {
     const currentUser = get().user;
+    if (!currentUser || !isUuid(currentUser.id)) {
+      throw new Error('Authentication required to end a live room.');
+    }
+    await endRoomApi(roomId);
     set((state) => ({
       rooms: state.rooms.filter((r) => r.id !== roomId),
     }));
-    if (supabase && currentUser && isUuid(currentUser.id)) {
-      await supabase
-        .from('rooms')
-        .update({ is_live: false })
-        .eq('id', roomId)
-        .eq('host_id', currentUser.id);
-    }
   },
   endMyLiveRooms: async () => {
     const currentUser = get().user;
@@ -586,7 +586,7 @@ export const useAppStore = create<AppState>()(
       // Fetch user inventory and cp bond
       const [inventoryRes, cpRes] = await Promise.all([
         supabase.from('user_inventory').select('item_type, item_key').eq('user_id', authUser.id),
-        supabase.from('cp_bonds').select('partner_id, ring_name, level, status').eq('user_id', authUser.id).eq('status', 'active').maybeSingle()
+        supabase.from('cp_bonds').select('partner_id, ring_name, status').eq('user_id', authUser.id).eq('status', 'active').maybeSingle()
       ]);
 
       if (inventoryRes.data) {
@@ -616,7 +616,7 @@ export const useAppStore = create<AppState>()(
             name: 'CP Partner',
             avatar: `https://i.pravatar.cc/150?u=${cpRes.data.partner_id}`,
             ringName: cpRes.data.ring_name || 'Silver Promise',
-            level: cpRes.data.level || 1,
+            level: 1,
             cpPoints: 0,
           }
         });

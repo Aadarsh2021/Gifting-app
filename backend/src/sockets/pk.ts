@@ -1,12 +1,28 @@
 import { Server, Socket } from 'socket.io';
 import { PKSession, pkSessions } from '../lib/state';
 import { endPkSession, savePkSessionToDb } from '../services/pk';
-import { isRoomHostOrUnowned } from '../services/rooms';
+import { verifyRoomHost, RoomDbClient } from '../services/rooms';
+import { RedisBackend, defaultRedisBackend } from '../services/redis';
 
-export function attachPkHandlers(socket: Socket, io: Server, authedUserId: string) {
+const ALLOWED_PK_MODES = new Set(['voice', 'video', 'fourway']);
+
+export interface PkHandlerDeps {
+  supabaseClient?: RoomDbClient;
+  redisBackend?: RedisBackend;
+}
+
+export function attachPkHandlers(
+  socket: Socket,
+  io: Server,
+  authedUserId: string,
+  deps: PkHandlerDeps = {},
+) {
+  const db = deps.supabaseClient;
+  const redisBackend = deps.redisBackend ?? defaultRedisBackend;
+
   socket.on(
     'pk:start',
-    ({
+    async ({
       roomId,
       mode,
       opponentName,
@@ -15,10 +31,20 @@ export function attachPkHandlers(socket: Socket, io: Server, authedUserId: strin
       mode?: 'voice' | 'video' | 'fourway';
       opponentName?: string;
     }) => {
-      if (!isRoomHostOrUnowned(roomId, authedUserId)) return;
+      if (
+        !roomId ||
+        !socket.rooms.has(roomId) ||
+        !(await verifyRoomHost(roomId, authedUserId, db, redisBackend))
+      ) {
+        socket.emit('pk:error', { message: 'Only the room host can start PK' });
+        return;
+      }
+      const existing = pkSessions.get(roomId);
+      if (existing && existing.status === 'running') return;
+      const safeMode = mode && ALLOWED_PK_MODES.has(mode) ? mode : 'voice';
       const session: PKSession = {
         roomId,
-        mode: mode ?? 'voice',
+        mode: safeMode,
         opponentName: opponentName || 'Opponent',
         redScore: 0,
         blueScore: 0,
@@ -36,8 +62,16 @@ export function attachPkHandlers(socket: Socket, io: Server, authedUserId: strin
     },
   );
 
-  socket.on('pk:mode', ({ roomId, mode }: { roomId: string; mode: 'voice' | 'video' | 'fourway' }) => {
-    if (!isRoomHostOrUnowned(roomId, authedUserId)) return;
+  socket.on('pk:mode', async ({ roomId, mode }: { roomId: string; mode: 'voice' | 'video' | 'fourway' }) => {
+    if (
+      !roomId ||
+      !socket.rooms.has(roomId) ||
+      !(await verifyRoomHost(roomId, authedUserId, db, redisBackend))
+    ) {
+      socket.emit('pk:error', { message: 'Only the room host can change PK mode' });
+      return;
+    }
+    if (!ALLOWED_PK_MODES.has(mode)) return;
     const session = pkSessions.get(roomId);
     if (!session || session.status !== 'running') return;
     session.mode = mode;
@@ -50,48 +84,32 @@ export function attachPkHandlers(socket: Socket, io: Server, authedUserId: strin
     void savePkSessionToDb(session);
   });
 
-  socket.on('pk:end', ({ roomId }: { roomId: string }) => {
-    if (!isRoomHostOrUnowned(roomId, authedUserId)) return;
+  socket.on('pk:end', async ({ roomId }: { roomId: string }) => {
+    if (
+      !roomId ||
+      !socket.rooms.has(roomId) ||
+      !(await verifyRoomHost(roomId, authedUserId, db, redisBackend))
+    ) {
+      socket.emit('pk:error', { message: 'Only the room host can end PK' });
+      return;
+    }
     endPkSession(roomId, io);
   });
 
-  socket.on('pk:invite', (payload: { roomId: string; fromName: string; targetName: string }) => {
+  socket.on('pk:invite', async (payload: { roomId: string; fromName: string; targetName: string }) => {
+    if (
+      !payload?.roomId ||
+      !socket.rooms.has(payload.roomId) ||
+      !(await verifyRoomHost(payload.roomId, authedUserId, db, redisBackend))
+    ) {
+      socket.emit('pk:error', { message: 'Only the room host can send PK invites' });
+      return;
+    }
     io.to(payload.roomId).emit('pk:invite', payload);
   });
 
-  socket.on(
-    'pk:score',
-    ({
-      roomId,
-      side,
-      delta,
-      squadIdx,
-    }: {
-      roomId: string;
-      side: 'red' | 'blue';
-      delta: number;
-      squadIdx?: number;
-    }) => {
-      const session = pkSessions.get(roomId);
-      if (!session || session.status !== 'running') return;
-      const safeDelta = Number(delta);
-      if (!Number.isFinite(safeDelta) || safeDelta <= 0 || safeDelta > 500_000) return;
-      const secondsLeft = Math.max(0, Math.ceil((session.endsAt - Date.now()) / 1000));
-      const is2xBuff = secondsLeft <= 30;
-      const appliedDelta = Math.floor(safeDelta);
-
-      if (typeof squadIdx === 'number' && squadIdx >= 0 && squadIdx < 4) {
-        session.fourWayScores[squadIdx] += appliedDelta;
-      }
-      if (side === 'red') session.redScore += appliedDelta;
-      else session.blueScore += appliedDelta;
-
-      io.to(roomId).emit('pk:update', {
-        ...session,
-        secondsLeft,
-        is2xBuff,
-      });
-      void savePkSessionToDb(session);
-    },
-  );
+  // Client-supplied PK scores are rejected; only server-verified gifts update PK score
+  socket.on('pk:score', () => {
+    socket.emit('pk:error', { message: 'Direct PK score updates are not allowed' });
+  });
 }

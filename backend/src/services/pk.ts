@@ -78,11 +78,16 @@ export function applyGiftPkScore(
   const is2xBuff = secondsLeft <= 30;
   const finalCoins = is2xBuff ? appliedCoins * 2 : appliedCoins;
 
-  if (hasSquad && pkSquadIdx !== undefined) {
-    session.fourWayScores[pkSquadIdx] += finalCoins;
+  if (session.mode === 'fourway') {
+    if (hasSquad && pkSquadIdx !== undefined) {
+      session.fourWayScores[pkSquadIdx] += finalCoins;
+      if (pkSquadIdx === 0) session.redScore += finalCoins;
+      else session.blueScore += finalCoins;
+    }
+  } else {
+    if (pkSide === 'blue') session.blueScore += finalCoins;
+    else if (pkSide === 'red') session.redScore += finalCoins;
   }
-  if (pkSide === 'blue') session.blueScore += finalCoins;
-  else if (pkSide === 'red') session.redScore += finalCoins;
 
   if (io) {
     io.to(roomId).emit('pk:update', {
@@ -107,8 +112,13 @@ export function endPkSession(roomId: string, io?: Server) {
   if (session.mode === 'fourway') {
     const scores = session.fourWayScores;
     const maxScore = Math.max(...scores);
-    const topIdx = scores.indexOf(maxScore);
-    winner = topIdx === 0 ? 'red' : 'blue';
+    const topCount = scores.filter((s) => s === maxScore).length;
+    if (topCount > 1) {
+      winner = 'draw';
+    } else {
+      const topIdx = scores.indexOf(maxScore);
+      winner = topIdx === 0 ? 'red' : 'blue';
+    }
   }
   pkSessions.delete(roomId);
   if (supabase) {
@@ -116,6 +126,7 @@ export function endPkSession(roomId: string, io?: Server) {
   }
   if (io) {
     io.to(roomId).emit('pk:ended', {
+      roomId,
       winner,
       redScore: session.redScore,
       blueScore: session.blueScore,

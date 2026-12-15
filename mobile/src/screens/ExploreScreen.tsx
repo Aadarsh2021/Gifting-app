@@ -9,6 +9,7 @@ import {
   Animated,
   StyleSheet,
   useWindowDimensions,
+  Alert,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { FlashList } from '@shopify/flash-list';
@@ -32,6 +33,7 @@ import {
   Pencil,
   Trash2,
   Palette,
+  AlertTriangle,
 } from 'lucide-react-native';
 import { COLORS, RADIUS, SPACING, APP_THEMES } from '../theme/tokens';
 import { useAppStore } from '../store/useAppStore';
@@ -331,6 +333,7 @@ export default function ExploreScreen() {
     user,
     rooms,
     isRoomsLoading,
+    roomsError,
     activeLanguage,
     setActiveLanguage,
     followingIds,
@@ -750,6 +753,30 @@ export default function ExploreScreen() {
                 </View>
               )}
             />
+          ) : filtered.length === 0 && roomsError ? (
+            <ScrollView
+              contentContainerStyle={[
+                styles.emptyScroll,
+                { paddingHorizontal: Math.max(0, horizontalPad - cardGap), paddingBottom: bottomPad },
+              ]}
+              showsVerticalScrollIndicator={false}
+            >
+              {ListHeader}
+              <View style={styles.emptyBox}>
+                <AlertTriangle size={26} color="#F87171" />
+                <Text style={styles.emptyTitle}>Could not load live rooms</Text>
+                <Text style={styles.emptySub}>{roomsError}</Text>
+                <TouchableOpacity
+                  style={styles.resetBtn}
+                  onPress={() => {
+                    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                    void fetchRooms();
+                  }}
+                >
+                  <Text style={styles.resetText}>Retry</Text>
+                </TouchableOpacity>
+              </View>
+            </ScrollView>
           ) : filtered.length === 0 ? (
             <ScrollView
               contentContainerStyle={[
@@ -805,7 +832,12 @@ export default function ExploreScreen() {
                     setEditCategory(item.category);
                   }}
                   onEnd={() => {
-                    void endRoom(item.id);
+                    void endRoom(item.id).catch((err) => {
+                      Alert.alert(
+                        'Could not end room',
+                        err instanceof Error ? err.message : 'Please try again.',
+                      );
+                    });
                   }}
                 />
               )}

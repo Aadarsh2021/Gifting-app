@@ -76,7 +76,7 @@ export default function GiftTrayModal({
 }: Props) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
-  const { user, updateBalances, addTransaction } = useAppStore();
+  const { user } = useAppStore();
 
   const [activeTab, setActiveTab] = useState<GiftTab>('Popular');
   const [combo, setCombo] = useState<number>(10);
@@ -87,10 +87,11 @@ export default function GiftTrayModal({
   const [dialog, setDialog] = useState<AppDialogConfig | null>(null);
 
   const normalizedOptions = useMemo<GiftRecipientOption[]>(() => {
-    if (recipientOptions && recipientOptions.length > 0) return recipientOptions;
-    const fallbackName = targetRecipient || 'Host';
-    return [{ id: `default-${fallbackName}`, name: fallbackName, badge: 'HOST', accentColor: '#F5D08A' }];
-  }, [recipientOptions, targetRecipient]);
+    const filtered = (recipientOptions ?? []).filter(
+      (o) => Boolean(o.id) && o.id !== user?.id,
+    );
+    return filtered;
+  }, [recipientOptions, user?.id]);
 
   useEffect(() => {
     if (!visible) return;
@@ -108,8 +109,12 @@ export default function GiftTrayModal({
 
   const recipientName = allSeats ? 'All Seats' : activeOption?.name || targetRecipient || 'Host';
   const gifts = GIFTS_CATALOG.filter((g) => g.tab === activeTab);
-  const totalCost = selectedGift.coinCost * combo;
-  const pkModeActive = recipientOptions && recipientOptions.length > 0 && recipientOptions[0].pkSide !== undefined;
+  const unitCost = selectedGift.coinCost * combo;
+  const recipientCount = allSeats ? Math.max(1, normalizedOptions.length) : 1;
+  const totalCost = unitCost * recipientCount;
+  const hasRecipient = allSeats ? normalizedOptions.length > 0 : Boolean(activeOption?.id);
+  const pkModeActive =
+    normalizedOptions.length > 0 && normalizedOptions[0].pkSide !== undefined;
 
   const isCompact = width < 360;
   const isShort = height < 660;
@@ -122,10 +127,20 @@ export default function GiftTrayModal({
   );
 
   const handleSend = () => {
+    if (!hasRecipient) {
+      setDialog({
+        title: 'No recipient available',
+        message: 'Join a room with another seated participant to send gifts.',
+        tone: 'info',
+        confirmLabel: 'OK',
+      });
+      return;
+    }
+
     if (!user || user.coins < totalCost) {
       setDialog({
         title: 'Insufficient Coins',
-        message: `You need ${totalCost.toLocaleString()} Coins to send ${displayGiftName(selectedGift.name)} x${combo}. Top up with +10% UPI bonus.`,
+        message: `You need ${totalCost.toLocaleString()} Coins to send ${displayGiftName(selectedGift.name)} x${combo}${allSeats ? ` to ${recipientCount} seats` : ''}. Top up with +10% UPI bonus.`,
         tone: 'gold',
         cancelLabel: 'Cancel',
         confirmLabel: 'Recharge',
@@ -134,40 +149,35 @@ export default function GiftTrayModal({
       return;
     }
 
-    const multiplier = 1;
-    const luckyBonus = 0;
-    const hostPoints = Math.floor((totalCost * 75) / 100);
     const giftLabel = displayGiftName(selectedGift.name);
+    const receiverId = allSeats ? 'all-seats' : activeOption?.id ?? '';
+    if (!receiverId || receiverId === user.id) {
+      setDialog({
+        title: 'Invalid recipient',
+        message: 'You cannot send a gift to yourself.',
+        tone: 'info',
+        confirmLabel: 'OK',
+      });
+      return;
+    }
 
     getSocket().emit('gift:send', {
-      idempotencyKey: `${user.id}-${Date.now()}`,
+      idempotencyKey: `${user.id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       senderId: user.id,
       senderName: user.name,
-      receiverId: allSeats ? 'all-seats' : recipientName,
+      receiverId,
       roomId,
       giftId: selectedGift.id,
       combo,
-      allSeats: false,
+      allSeats,
       giftName: `${giftLabel} x${combo}`,
-      coins: totalCost,
-      luckyBonus,
-      multiplier,
-      pkSide: pkModeActive ? activeOption?.pkSide : undefined,
-      pkSquadIdx: pkModeActive ? activeOption?.fourWayIdx : undefined,
     });
 
-    const isSelfGift = !allSeats && recipientName === user.name;
-    updateBalances(-totalCost, isSelfGift ? hostPoints : 0);
-    addTransaction({
-      title: `Gift: ${giftLabel} x${combo} -> ${recipientName}`,
-      amount: `-${totalCost.toLocaleString()} Coins`,
-      kind: 'debit',
-    });
     onGiftSent?.(
       selectedGift,
       combo,
-      luckyBonus,
-      multiplier,
+      0,
+      1,
       recipientName,
       totalCost,
       allSeats ? undefined : activeOption,
@@ -205,55 +215,62 @@ export default function GiftTrayModal({
                 contentContainerStyle={styles.receiverScroll}
                 style={{ flex: 1 }}
               >
-                {normalizedOptions.map((opt) => {
-                  const isSelected = !allSeats && activeOption?.id === opt.id;
-                  const accent = opt.accentColor || '#F5D08A';
-                  return (
-                    <TouchableOpacity
-                      key={opt.id}
-                      onPress={() => {
-                        setAllSeats(false);
-                        setSelectedRecipientId(opt.id);
-                      }}
-                      activeOpacity={0.85}
-                      style={[
-                        styles.hostPill,
-                        isSelected && {
-                          borderColor: accent,
-                          backgroundColor: `${accent}22`,
-                        },
-                      ]}
-                    >
-                      <View style={[styles.miniAv, { backgroundColor: `${accent}30` }]}>
-                        <Text style={[styles.miniAvText, { color: accent }]}>
-                          {opt.name.charAt(0).toUpperCase()}
-                        </Text>
-                      </View>
-                      {opt.badge ? (
-                        <Text style={[styles.recipientBadge, { color: accent }]}>
-                          {opt.badge}
-                        </Text>
-                      ) : null}
-                      <Text
-                        style={[styles.hostPillText, isSelected && { color: '#FFFFFF', fontWeight: 'bold' }]}
-                        numberOfLines={1}
-                      >
-                        {opt.name} {isSelected && '✓'}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-                {/* MVP: All Seats disabled (server does not support seat-multiplied cost)
-                {!pkModeActive && false && (
-                  <TouchableOpacity
-                    onPress={() => setAllSeats((v) => !v)}
-                    style={[styles.allSeatsPill, allSeats && styles.allSeatsActive]}
-                  >
-                    <Text style={[styles.allSeatsText, allSeats && { color: '#05060A', fontWeight: 'bold' }]}>
-                      All Seats {allSeats && '✓'}
+                {normalizedOptions.length === 0 ? (
+                  <View style={[styles.hostPill, { opacity: 0.65 }]}>
+                    <Text style={styles.hostPillText} numberOfLines={1}>
+                      No other seated participants
                     </Text>
-                  </TouchableOpacity>
-                )} */}
+                  </View>
+                ) : (
+                  normalizedOptions.map((opt) => {
+                    const isSelected = !allSeats && activeOption?.id === opt.id;
+                    const accent = opt.accentColor || '#F5D08A';
+                    return (
+                      <TouchableOpacity
+                        key={opt.id}
+                        onPress={() => {
+                          setAllSeats(false);
+                          setSelectedRecipientId(opt.id);
+                        }}
+                        activeOpacity={0.85}
+                        style={[
+                          styles.hostPill,
+                          isSelected && {
+                            borderColor: accent,
+                            backgroundColor: `${accent}22`,
+                          },
+                        ]}
+                      >
+                        <View style={[styles.miniAv, { backgroundColor: `${accent}30` }]}>
+                          <Text style={[styles.miniAvText, { color: accent }]}>
+                            {opt.name.charAt(0).toUpperCase()}
+                          </Text>
+                        </View>
+                        {opt.badge ? (
+                          <Text style={[styles.recipientBadge, { color: accent }]}>
+                            {opt.badge}
+                          </Text>
+                        ) : null}
+                        <Text
+                          style={[styles.hostPillText, isSelected && { color: '#FFFFFF', fontWeight: 'bold' }]}
+                          numberOfLines={1}
+                        >
+                          {opt.name} {isSelected && '✓'}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })
+                )}
+                {!pkModeActive && normalizedOptions.length > 0 && (
+                  <View
+                    style={[styles.allSeatsPill, { opacity: 0.45 }]}
+                    accessibilityLabel="All Seats gifting coming soon"
+                  >
+                    <Text style={styles.allSeatsText}>
+                      All Seats (Soon)
+                    </Text>
+                  </View>
+                )}
               </ScrollView>
 
               <TouchableOpacity
@@ -359,7 +376,12 @@ export default function GiftTrayModal({
                 })}
               </View>
 
-              <TouchableOpacity onPress={handleSend} activeOpacity={0.9}>
+              <TouchableOpacity
+                onPress={handleSend}
+                activeOpacity={0.9}
+                disabled={!hasRecipient}
+                style={!hasRecipient ? { opacity: 0.45 } : undefined}
+              >
                 <LinearGradient
                   colors={['#FDE68A', '#E5A93C']}
                   start={{ x: 0, y: 0 }}

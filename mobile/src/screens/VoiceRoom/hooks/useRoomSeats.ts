@@ -46,13 +46,23 @@ export function useRoomSeats({
         return;
       }
 
+      if (mySeatNo !== null) {
+        setDialog({
+          title: 'Already on a Seat',
+          message: `Leave Seat #${mySeatNo} before taking another seat.`,
+          tone: 'info',
+          confirmLabel: 'OK',
+        });
+        return;
+      }
+
       getSocket().emit('seat:join', {
         roomId,
         seatNo: seat.seatNo,
         user: { id: participantId, name: user?.name ?? 'You', avatar: user?.avatar ?? '' },
       });
     },
-    [roomId, mySeatNo, participantId, user, setSelectedSeatNo],
+    [roomId, mySeatNo, participantId, user, setSelectedSeatNo, setDialog],
   );
 
   const toggleSeatLock = useCallback(
@@ -84,10 +94,22 @@ export function useRoomSeats({
   const removeFromSeat = useCallback(
     (seatNo: number) => {
       if (seatNo === 1) return;
-      getSocket().emit('seat:leave', { roomId, seatNo });
+      getSocket().emit('seat:remove', { roomId, seatNo });
       setSelectedSeatNo(null);
     },
     [roomId, setSelectedSeatNo],
+  );
+
+  const inviteToSeat = useCallback(
+    (targetUserId: string, seatNo?: number) => {
+      if (!targetUserId) return;
+      getSocket().emit('seat:invite', {
+        roomId,
+        targetUserId,
+        ...(seatNo !== undefined ? { seatNo } : {}),
+      });
+    },
+    [roomId],
   );
 
   const acceptMicRequest = useCallback(
@@ -108,17 +130,8 @@ export function useRoomSeats({
         targetUserId: requester.userId,
         approve: true,
       });
-      setMessages((prev: any) => [
-        ...prev.slice(-30),
-        {
-          id: `mq-${Date.now()}`,
-          user: 'Room',
-          text: `Host approved ${requester.userName} onto mic`,
-          kind: 'system',
-        },
-      ]);
     },
-    [roomId, seats, setMicQueueVisible, setDialog, setMessages],
+    [roomId, seats, setMicQueueVisible, setDialog],
   );
 
   return {
@@ -126,6 +139,7 @@ export function useRoomSeats({
     toggleSeatLock,
     toggleSeatMute,
     removeFromSeat,
+    inviteToSeat,
     acceptMicRequest,
   };
 }

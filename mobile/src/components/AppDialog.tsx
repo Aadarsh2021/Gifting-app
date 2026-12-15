@@ -19,6 +19,7 @@ export interface AppDialogConfig {
   confirmLabel?: string;
   cancelLabel?: string;
   onConfirm?: () => void;
+  onCancel?: () => void;
 }
 
 interface CardProps extends AppDialogConfig {
@@ -32,6 +33,7 @@ export function AppDialogCard({
   confirmLabel = 'Done',
   cancelLabel,
   onConfirm,
+  onCancel,
   onClose,
 }: CardProps) {
   const { width } = useWindowDimensions();
@@ -77,7 +79,10 @@ export function AppDialogCard({
           {cancelLabel ? (
             <TouchableOpacity
               activeOpacity={0.85}
-              onPress={onClose}
+              onPress={() => {
+                onClose();
+                onCancel?.();
+              }}
               style={styles.cancelBtn}
             >
               <Text style={styles.cancelText}>{cancelLabel}</Text>

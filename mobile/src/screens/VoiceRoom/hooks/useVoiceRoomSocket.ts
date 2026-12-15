@@ -44,13 +44,13 @@ export function useVoiceRoomSocket({
   const [seats, setSeats] = useState<SeatInfo[]>(() =>
     Array.from({ length: totalSeats }, (_, idx) => ({
       seatNo: idx + 1,
-      userId: idx === 0 ? 'host' : '',
-      userName: idx === 0 ? hostName : 'Open',
-      avatar: idx === 0 ? 'https://i.pravatar.cc/120?u=indigo-aarav' : '',
+      userId: '',
+      userName: 'Open',
+      avatar: '',
       locked: idx === totalSeats - 1,
-      muted: idx !== 0,
-      speaking: idx === 0,
-      coinsEarned: idx === 0 ? 4800 : 0,
+      muted: true,
+      speaking: false,
+      coinsEarned: 0,
     })),
   );
 
@@ -58,7 +58,12 @@ export function useVoiceRoomSocket({
   const mySeatNoRef = useRef<number | null>(null);
   const hasJoinedRef = useRef(false);
 
+  const [roomJoined, setRoomJoined] = useState(false);
+  const [roomError, setRoomError] = useState<string | null>(null);
   const [liveListeners, setLiveListeners] = useState<number>(1);
+  const [listenersList, setListenersList] = useState<
+    { userId: string; userName: string; avatar: string; joinedAt?: number }[]
+  >([]);
   const [wallpaperIdx, setWallpaperIdx] = useState(0);
   const [vipEntryBanner, setVipEntryBanner] = useState<string | null>(null);
   const [micQueue, setMicQueue] = useState<
@@ -73,13 +78,6 @@ export function useVoiceRoomSocket({
       user: 'Room',
       text: 'Tap any open seat to hop on the mic.',
       kind: 'system',
-    },
-    {
-      id: 'c1',
-      user: 'Aarav',
-      vipBadge: 'VIP 4',
-      text: "Let's play or start a 1v1 Video PK!",
-      kind: 'chat',
     },
   ]);
 
@@ -125,6 +123,10 @@ export function useVoiceRoomSocket({
   useEffect(() => {
     let active = true;
     let autoJoined = false;
+    hasJoinedRef.current = false;
+    setRoomJoined(false);
+    setRoomError(null);
+    setListenersList([]);
 
     const socket = getSocket();
     const handleSocketReconnect = () => {
@@ -158,6 +160,7 @@ export function useVoiceRoomSocket({
       roomId: string;
       seats?: SeatInfo[];
       listeners?: number;
+      listenersList?: { userId: string; userName: string; avatar: string; joinedAt?: number }[];
       themeId?: string;
       micQueue?: { userId: string; userName: string; avatar: string; requestedAt: number }[];
       pk?: {
@@ -170,8 +173,15 @@ export function useVoiceRoomSocket({
         is2xBuff: boolean;
       } | null;
     }) => {
+      if (payload.roomId && payload.roomId !== roomId) return;
+      hasJoinedRef.current = true;
+      setRoomJoined(true);
+      setRoomError(null);
       if (typeof payload.listeners === 'number' && payload.listeners > 0) {
         setLiveListeners(payload.listeners);
+      }
+      if (Array.isArray(payload.listenersList)) {
+        setListenersList(payload.listenersList);
       }
       if (payload.themeId) {
         const idx = ROOM_WALLPAPERS.findIndex((wp) => wp.name === payload.themeId);
@@ -195,6 +205,8 @@ export function useVoiceRoomSocket({
         const nextFourWay = Array.isArray(payload.pk.fourWayScores)
           ? currentFourWay.map((sq, idx) => ({
               ...sq,
+              name: payload.seats?.[idx]?.userId ? payload.seats[idx].userName : sq.name,
+              avatar: payload.seats?.[idx]?.avatar || sq.avatar,
               score: payload.pk?.fourWayScores?.[idx] ?? sq.score,
             }))
           : currentFourWay;
@@ -208,11 +220,12 @@ export function useVoiceRoomSocket({
           secondsLeft: payload.pk.secondsLeft,
           is2xBuff: payload.pk.is2xBuff,
         });
+      } else {
+        resetPK();
       }
       if (!payload.seats || payload.seats.length === 0) return;
-      hasJoinedRef.current = true;
       applySeats(payload.seats);
-      if (!autoJoined) {
+      if (isRoomHost && !autoJoined) {
         autoJoined = true;
         const alreadySeated = payload.seats.some((s) => s.userId === participantId);
         const seat1 = payload.seats[0];
@@ -260,16 +273,37 @@ export function useVoiceRoomSocket({
       senderName?: string;
       receiverId?: string;
       allSeats?: boolean;
+      recipientIds?: string[];
+      perRecipientCoins?: number;
       coins: number;
       multiplier?: number;
       senderNewBalance?: number | null;
       ledger?: { host_points?: number; lucky_bonus?: number };
     }) => {
       const luckyBonus = payload.ledger?.lucky_bonus ?? 0;
-      if (payload.senderId === user?.id) {
+      const hostPoints = payload.ledger?.host_points ?? Math.floor((payload.coins * 75) / 100);
+      const baseGiftName =
+        (payload.giftName ?? 'Gift').replace(/\s+x\d+$/i, '').trim() || 'Gift';
+      const isSelfSender = payload.senderId === user?.id || payload.senderId === participantId;
+
+      const matchedSeat = !payload.allSeats
+        ? seats.find((s) => s.userId && s.userId === payload.receiverId)
+        : undefined;
+      const recipientLabel = payload.allSeats
+        ? 'All Seats'
+        : matchedSeat?.userName ||
+          (payload.receiverId && payload.receiverId === hostUserId ? hostName : payload.receiverId) ||
+          hostName;
+
+      if (isSelfSender) {
         if (typeof payload.senderNewBalance === 'number') {
           useAppStore.getState().setCoins(payload.senderNewBalance);
         }
+        useAppStore.getState().addTransaction({
+          title: `Gift: ${baseGiftName} x${payload.combo ?? 1} -> ${recipientLabel}`,
+          amount: `-${payload.coins.toLocaleString()} Coins`,
+          kind: 'debit',
+        });
         if (luckyBonus > 0) {
           useAppStore.getState().addTransaction({
             title: 'Lucky Gift Bonus',
@@ -286,31 +320,10 @@ export function useVoiceRoomSocket({
             },
           ]);
         }
-        return;
       }
-      if (payload.senderId === participantId) {
-        if (luckyBonus > 0) {
-          updateBalances(luckyBonus, 0);
-          setMessages((prev) => [
-            ...prev.slice(-30),
-            {
-              id: `rx-lucky-${Date.now()}`,
-              user: 'Lucky Bonus',
-              text: `You won ${payload.multiplier ?? 2}x Lucky (+${luckyBonus.toLocaleString()} Coins)!`,
-              kind: 'system',
-            },
-          ]);
-        }
-        return;
-      }
-      const hostPoints = payload.ledger?.host_points ?? Math.floor((payload.coins * 75) / 100);
-      const recipientLabel = payload.allSeats
-        ? 'All Seats'
-        : payload.receiverId || hostName;
-      const baseGiftName =
-        (payload.giftName ?? 'Gift').replace(/\s+x\d+$/i, '').trim() || 'Gift';
+
       enqueueGift({
-        id: `rx-${Date.now()}`,
+        id: `rx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         giftId: payload.giftId,
         name: baseGiftName,
         comboCount: payload.combo ?? 1,
@@ -322,18 +335,26 @@ export function useVoiceRoomSocket({
         recipientName: recipientLabel,
         roomId,
       });
+
+      const perSeatCoins = payload.perRecipientCoins ?? payload.coins;
       setSeats((prev) =>
         prev.map((s) => {
           if (!s.userId) return s;
-          const matchesRecipient =
-            payload.allSeats ||
-            s.userName === recipientLabel ||
-            (s.seatNo === 1 && recipientLabel === hostName);
+          if (payload.allSeats) {
+            const targeted = Array.isArray(payload.recipientIds)
+              ? payload.recipientIds.includes(s.userId)
+              : s.userId !== payload.senderId;
+            return targeted
+              ? { ...s, coinsEarned: (s.coinsEarned ?? 0) + perSeatCoins }
+              : s;
+          }
+          const matchesRecipient = s.userId === payload.receiverId;
           return matchesRecipient
             ? { ...s, coinsEarned: (s.coinsEarned ?? 0) + payload.coins }
             : s;
         }),
       );
+
       setMessages((prev) => [
         ...prev.slice(-30),
         {
@@ -344,12 +365,17 @@ export function useVoiceRoomSocket({
           kind: 'gift',
         },
       ]);
-      if (
-        !payload.allSeats &&
-        payload.receiverId &&
-        (payload.receiverId === user?.id ||
-          (payload.receiverId === user?.name && payload.senderId !== user?.id))
-      ) {
+
+      const isRecipient =
+        (!payload.allSeats &&
+          Boolean(payload.receiverId) &&
+          payload.senderId !== user?.id &&
+          payload.receiverId === user?.id) ||
+        (Boolean(payload.allSeats) &&
+          Array.isArray(payload.recipientIds) &&
+          Boolean(user?.id) &&
+          payload.recipientIds.includes(user.id));
+      if (isRecipient) {
         updateBalances(0, hostPoints);
       }
     };
@@ -382,9 +408,18 @@ export function useVoiceRoomSocket({
       });
     };
 
-    const onRoomListeners = (payload: { roomId: string; count: number }) => {
-      if (payload.roomId === roomId && typeof payload.count === 'number') {
-        setLiveListeners(Math.max(1, payload.count));
+    const onRoomListeners = (payload: {
+      roomId: string;
+      count: number;
+      listenersList?: { userId: string; userName: string; avatar: string; joinedAt?: number }[];
+    }) => {
+      if (payload.roomId === roomId) {
+        if (typeof payload.count === 'number') {
+          setLiveListeners(Math.max(1, payload.count));
+        }
+        if (Array.isArray(payload.listenersList)) {
+          setListenersList(payload.listenersList);
+        }
       }
     };
 
@@ -484,12 +519,135 @@ export function useVoiceRoomSocket({
       });
     };
 
+    const onGiftAck = (payload: {
+      idempotencyKey?: string;
+      status?: 'ok' | 'duplicate';
+      senderNewBalance?: number | null;
+    }) => {
+      if (typeof payload?.senderNewBalance === 'number') {
+        useAppStore.getState().setCoins(payload.senderNewBalance);
+      }
+    };
+
+    const onRoomError = (payload: { roomId?: string; code?: string; message?: string }) => {
+      if (payload?.roomId && payload.roomId !== roomId) return;
+      if (!active) return;
+      const msg = payload?.message || 'Unable to join this room.';
+      setRoomError(msg);
+      setRoomJoined(false);
+      setDialog({
+        title: 'Room Unavailable',
+        message: msg,
+        tone: 'danger',
+        confirmLabel: 'Exit',
+        onConfirm: () => {
+          if (navigation.canGoBack()) navigation.goBack();
+          else navigation.navigate('Explore' as never);
+        },
+      });
+    };
+
+    const onSeatError = (payload: { roomId?: string; message?: string }) => {
+      if (payload?.roomId && payload.roomId !== roomId) return;
+      if (payload?.message) {
+        setDialog({
+          title: 'Seat Action Failed',
+          message: payload.message,
+          tone: 'info',
+          confirmLabel: 'OK',
+        });
+      }
+    };
+
+    const onChatError = (payload: { error?: string }) => {
+      if (payload?.error) {
+        setMessages((prev) => [
+          ...prev.slice(-30),
+          {
+            id: `chat-err-${Date.now()}`,
+            user: 'Room',
+            text: payload.error!,
+            kind: 'system',
+          },
+        ]);
+      }
+    };
+
+    const onSeatInvited = (payload: {
+      roomId?: string;
+      seatNo?: number;
+      hostName?: string;
+      expiresAt?: number;
+    }) => {
+      if (!active || !payload?.seatNo) return;
+      if (payload.roomId && payload.roomId !== roomId) return;
+      if (payload.expiresAt && Date.now() > payload.expiresAt) return;
+      const seatNo = payload.seatNo;
+      setDialog({
+        title: 'Mic Seat Invitation',
+        message: `${payload.hostName || 'Host'} invited you to Seat #${seatNo}.`,
+        tone: 'gold',
+        confirmLabel: 'Accept',
+        cancelLabel: 'Decline',
+        onConfirm: () => {
+          socket.emit('seat:accept', { roomId, seatNo });
+        },
+        onCancel: () => {
+          socket.emit('seat:reject', { roomId, seatNo });
+        },
+      });
+    };
+
+    const onSeatInviteSent = (payload: { roomId?: string; seatNo?: number }) => {
+      if (payload?.roomId && payload.roomId !== roomId) return;
+      setMessages((prev) => [
+        ...prev.slice(-30),
+        {
+          id: `inv-sent-${Date.now()}`,
+          user: 'Room',
+          text: `Sent invitation for Seat #${payload.seatNo ?? ''}.`,
+          kind: 'system',
+        },
+      ]);
+    };
+
+    const onSeatRejected = (payload: { roomId?: string; seatNo?: number }) => {
+      if (payload?.roomId && payload.roomId !== roomId) return;
+      setMessages((prev) => [
+        ...prev.slice(-30),
+        {
+          id: `inv-rej-${Date.now()}`,
+          user: 'Room',
+          text: `Seat #${payload.seatNo ?? ''} invitation was declined.`,
+          kind: 'system',
+        },
+      ]);
+    };
+
+    const onSeatRemoved = (payload: { roomId?: string; seatNo?: number }) => {
+      if (payload?.roomId && payload.roomId !== roomId) return;
+      setDialog({
+        title: 'Removed from Seat',
+        message: 'The host removed you from the mic seat.',
+        tone: 'info',
+        confirmLabel: 'OK',
+      });
+    };
+
     socket.on('connect', handleSocketReconnect);
     socket.on('room:joined', onRoomJoined);
+    socket.on('room:error', onRoomError);
     socket.on('room:listeners', onRoomListeners);
     socket.on('seat:update', onSeatUpdate);
+    socket.on('seat:error', onSeatError);
+    socket.on('seat:invited', onSeatInvited);
+    socket.on('seat:invite_sent', onSeatInviteSent);
+    socket.on('seat:rejected', onSeatRejected);
+    socket.on('seat:removed', onSeatRemoved);
     socket.on('chat:message', onChat);
+    socket.on('chat:error', onChatError);
     socket.on('gift:received', onGiftReceived);
+    socket.on('gift:ack', onGiftAck);
     socket.on('gift:error', onGiftError);
     socket.on('pk:update', onPKUpdate);
     socket.on('pk:ended', onPKEnded);
@@ -509,19 +667,29 @@ export function useVoiceRoomSocket({
     return () => {
       active = false;
       if (heartbeatTimer) clearInterval(heartbeatTimer);
-      if (mySeatNoRef.current !== null) {
+      if (hasJoinedRef.current && mySeatNoRef.current !== null) {
         socket.emit('seat:leave', {
           roomId,
           seatNo: mySeatNoRef.current,
         });
       }
-      socket.emit('room:leave', { roomId });
+      if (hasJoinedRef.current) {
+        socket.emit('room:leave', { roomId });
+      }
       socket.off('connect', handleSocketReconnect);
       socket.off('room:joined', onRoomJoined);
+      socket.off('room:error', onRoomError);
       socket.off('room:listeners', onRoomListeners);
       socket.off('seat:update', onSeatUpdate);
+      socket.off('seat:error', onSeatError);
+      socket.off('seat:invited', onSeatInvited);
+      socket.off('seat:invite_sent', onSeatInviteSent);
+      socket.off('seat:rejected', onSeatRejected);
+      socket.off('seat:removed', onSeatRemoved);
       socket.off('chat:message', onChat);
+      socket.off('chat:error', onChatError);
       socket.off('gift:received', onGiftReceived);
+      socket.off('gift:ack', onGiftAck);
       socket.off('gift:error', onGiftError);
       socket.off('pk:update', onPKUpdate);
       socket.off('pk:ended', onPKEnded);
@@ -563,7 +731,10 @@ export function useVoiceRoomSocket({
     sendChat,
     mySeatNo,
     mySeatNoRef,
+    roomJoined,
+    roomError,
     liveListeners,
+    listenersList,
     wallpaperIdx,
     setWallpaperIdx,
     vipEntryBanner,

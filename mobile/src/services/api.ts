@@ -1,6 +1,7 @@
 import { ENV } from '../config/env';
 import { getSupabaseAccessToken, supabase } from './supabase';
 import type { UserProfile } from '../store/useAppStore';
+import type { Room } from '../types';
 
 const REQUEST_TIMEOUT_MS = 15000;
 
@@ -57,24 +58,41 @@ async function parseError(res: Response, fallback: string): Promise<Error> {
   }
 }
 
-export async function fetchLiveKitToken(params: {
-  roomId: string;
-  userId: string;
-  userName: string;
+export async function fetchLiveKitTokenDetails(roomId: string): Promise<{
+  token: string;
   canPublish: boolean;
-}): Promise<string> {
+  expiresIn: number;
+}> {
   const headers = await getAuthHeaders();
   const res = await fetchWithAuthRetry(`${ENV.API_URL}/api/livekit/token`, {
     method: 'POST',
     headers,
-    body: JSON.stringify(params),
+    body: JSON.stringify({ roomId }),
   });
 
   if (!res.ok) {
     throw await parseError(res, 'LiveKit token request failed');
   }
 
-  const data = (await res.json()) as { token: string };
+  const data = (await res.json()) as {
+    token: string;
+    canPublish?: boolean;
+    expiresIn?: number;
+  };
+  return {
+    token: data.token,
+    canPublish: Boolean(data.canPublish),
+    expiresIn: typeof data.expiresIn === 'number' ? data.expiresIn : 900,
+  };
+}
+
+export async function fetchLiveKitToken(params: {
+  roomId: string;
+  userId?: string;
+  userName?: string;
+  canPublish?: boolean;
+}): Promise<string> {
+  const data = await fetchLiveKitTokenDetails(params.roomId);
   return data.token;
 }
 
@@ -423,6 +441,39 @@ export async function sendHostHeartbeatApi(): Promise<void> {
     method: 'POST',
     headers,
   }).catch(() => undefined);
+}
+
+export async function createRoomApi(params: {
+  title: string;
+  category: string;
+  language: string;
+  mode?: 'voice' | 'video';
+  videoLayout?: string;
+  maxSeats: number;
+  isFamilyOnly: boolean;
+  coverUrl?: string;
+}): Promise<Room> {
+  const headers = await getAuthHeaders();
+  const res = await fetchWithAuthRetry(`${ENV.API_URL}/api/rooms/create`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(params),
+  });
+  if (!res.ok) throw await parseError(res, 'Could not create live room');
+  const data = (await res.json()) as { room: Room };
+  return data.room;
+}
+
+export async function endRoomApi(roomId: string): Promise<void> {
+  const headers = await getAuthHeaders();
+  const res = await fetchWithAuthRetry(
+    `${ENV.API_URL}/api/rooms/${encodeURIComponent(roomId)}/end`,
+    {
+      method: 'POST',
+      headers,
+    },
+  );
+  if (!res.ok) throw await parseError(res, 'Could not end live room');
 }
 
 export async function endMyLiveRoomsApi(): Promise<void> {

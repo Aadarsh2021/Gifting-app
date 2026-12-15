@@ -1,8 +1,8 @@
 import { Server } from 'socket.io';
 import { supabase } from '../lib/supabase';
-import { pendingHostDisconnectTimers, roomSeats } from '../lib/state';
-import { endHostLiveRooms, persistSeatToSupabase } from '../services/rooms';
-import { attachRoomHandlers } from './room';
+import { pendingHostDisconnectTimers } from '../lib/state';
+import { endHostLiveRooms } from '../services/rooms';
+import { attachRoomHandlers, leaveRoomAndCleanup } from './room';
 import { attachGiftHandlers } from './gift';
 import { attachPkHandlers } from './pk';
 import { attachCallHandlers } from './calls';
@@ -10,7 +10,17 @@ import { attachCallHandlers } from './calls';
 export function attachSocketHandlers(io: Server): void {
   io.use(async (socket, next) => {
     if (!supabase) {
-      socket.data.userId = String(socket.handshake.auth?.userId || 'demo-user');
+      if (process.env.NODE_ENV === 'production') {
+        return next(new Error('Unauthorized: authentication service unavailable'));
+      }
+      const fallbackId =
+        typeof socket.handshake.auth?.userId === 'string'
+          ? socket.handshake.auth.userId.trim()
+          : '';
+      if (!fallbackId) {
+        return next(new Error('Unauthorized: user identity required'));
+      }
+      socket.data.userId = fallbackId;
       return next();
     }
     const token =
@@ -41,34 +51,10 @@ export function attachSocketHandlers(io: Server): void {
       }
     }
 
-    const leaveRoomAndCleanup = (roomId: string) => {
-      const seats = roomSeats.get(roomId);
-      if (seats && authedUserId) {
-        let changed = false;
-        for (const seat of seats) {
-          if (seat.userId === authedUserId) {
-            seat.userId = '';
-            seat.userName = 'Open';
-            seat.avatar = '';
-            seat.muted = true;
-            seat.speaking = false;
-            void persistSeatToSupabase(roomId, seat);
-            changed = true;
-          }
-        }
-        if (changed) {
-          io.to(roomId).emit('seat:update', seats);
-        }
-      }
-      socket.leave(roomId);
-      const count = io.sockets.adapter.rooms.get(roomId)?.size ?? 0;
-      io.to(roomId).emit('room:listeners', { roomId, count });
-    };
-
     socket.on('disconnecting', () => {
       for (const roomId of socket.rooms) {
-        if (roomId !== socket.id) {
-          leaveRoomAndCleanup(roomId);
+        if (roomId !== socket.id && !roomId.startsWith('user:') && !roomId.startsWith('call-')) {
+          void leaveRoomAndCleanup(socket, io, authedUserId, roomId);
         }
       }
     });
@@ -85,7 +71,9 @@ export function attachSocketHandlers(io: Server): void {
         pendingHostDisconnectTimers.delete(authedUserId);
         const activeCount = io.sockets.adapter.rooms.get(`user:${authedUserId}`)?.size ?? 0;
         if (activeCount === 0) {
-          void endHostLiveRooms(authedUserId, io);
+          void endHostLiveRooms(authedUserId, io).catch((err) => {
+            console.error('[Socket] Failed to end host live rooms on disconnect:', err);
+          });
         }
       }, 25000);
       pendingHostDisconnectTimers.set(authedUserId, timer);

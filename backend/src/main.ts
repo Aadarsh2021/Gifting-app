@@ -70,6 +70,7 @@ app.use(
 
 const server = http.createServer(app);
 export const io = new Server(server, { cors: { origin: allowedOrigins } });
+app.set('io', io);
 
 // Health Check Endpoint
 app.get('/health', (_req, res) => {

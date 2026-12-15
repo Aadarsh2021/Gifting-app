@@ -3,7 +3,11 @@ import crypto from 'node:crypto';
 import { requireAuth } from '../middleware/auth';
 import { supabase } from '../lib/supabase';
 import { COIN_PACKS } from '../lib/constants';
-import { checkoutOrders } from '../lib/state';
+import {
+  deleteCheckoutOrderRedis,
+  getCheckoutOrderRedis,
+  setCheckoutOrderRedis,
+} from '../services/redis';
 
 const router = Router();
 
@@ -75,17 +79,21 @@ router.post('/create-order', async (req, res) => {
       .eq('id', authUser.id)
       .maybeSingle();
 
-    checkoutOrders.set(orderData.id, {
-      orderId: orderData.id,
-      userId: authUser.id,
-      amountPaise,
-      inrAmount: pack.inr,
-      coins: pack.coins,
-      keyId,
-      userName: String(userRow?.name || 'Indigo User'),
-      userEmail: authUser.email,
-      userPhone: authUser.phone,
-    });
+    try {
+      await setCheckoutOrderRedis(orderData.id, {
+        orderId: orderData.id,
+        userId: authUser.id,
+        amountPaise,
+        inrAmount: pack.inr,
+        coins: pack.coins,
+        keyId,
+        userName: String(userRow?.name || 'Indigo User'),
+        userEmail: authUser.email,
+        userPhone: authUser.phone,
+      });
+    } catch (cacheErr) {
+      console.warn('[Payments] Failed to cache checkout order in Redis:', cacheErr instanceof Error ? cacheErr.message : 'unknown');
+    }
 
     const host = req.get('host') || `localhost:${process.env.PORT || 4000}`;
     const proto = req.get('x-forwarded-proto') || req.protocol || 'http';
@@ -110,7 +118,7 @@ router.post('/create-order', async (req, res) => {
 
 router.get('/checkout', async (req, res) => {
   const orderId = String(req.query.orderId || '');
-  let meta = checkoutOrders.get(orderId);
+  let meta = await getCheckoutOrderRedis(orderId).catch(() => null);
   if (!meta) {
     if (!supabase) {
       res.status(404).send('Order expired or not found.');
@@ -151,7 +159,7 @@ router.get('/checkout', async (req, res) => {
       userEmail: '',
       userPhone: '',
     };
-    checkoutOrders.set(orderId, meta);
+    await setCheckoutOrderRedis(orderId, meta).catch(() => undefined);
   }
 
   const safeConfig = JSON.stringify({
@@ -256,7 +264,7 @@ router.post('/verify', async (req, res) => {
     return;
   }
 
-  checkoutOrders.delete(razorpay_order_id);
+  await deleteCheckoutOrderRedis(razorpay_order_id).catch(() => undefined);
   const result = (data || {}) as {
     status?: string;
     coins_credited?: number;

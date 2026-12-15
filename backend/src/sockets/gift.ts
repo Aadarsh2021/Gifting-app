@@ -1,159 +1,309 @@
 import crypto from 'node:crypto';
 import { Server, Socket } from 'socket.io';
 import { GIFT_CATALOG } from '../lib/constants';
+import { pkSessions, roomHostIds, roomSeats } from '../lib/state';
 import { isUuid, supabase } from '../lib/supabase';
 import { ensureGiftsCatalogSeeded } from '../services/gifts';
 import { applyGiftPkScore } from '../services/pk';
 
-export function attachGiftHandlers(socket: Socket, io: Server, authedUserId: string) {
-  socket.on(
-    'gift:send',
-    async (payload: {
-      idempotencyKey: string;
-      senderId?: string;
-      senderName?: string;
-      receiverId: string;
-      roomId: string;
-      giftId: number;
-      combo?: number;
-      coins?: number;
-      luckyBonus?: number;
-      multiplier?: number;
-      pkSide?: 'red' | 'blue';
-      pkSquadIdx?: number;
-    }) => {
-      const gift = GIFT_CATALOG[Number(payload.giftId)];
-      if (!gift) {
-        socket.emit('gift:error', { message: 'Unknown gift selected' });
-        return;
+export interface GiftSendPayload {
+  idempotencyKey: string;
+  senderId?: string;
+  senderName?: string;
+  receiverId: string;
+  roomId: string;
+  giftId: number;
+  combo?: number;
+  coins?: number;
+  luckyBonus?: number;
+  multiplier?: number;
+  pkSide?: 'red' | 'blue';
+  pkSquadIdx?: number;
+}
+
+export interface GiftHandlerDeps {
+  supabaseClient?: typeof supabase;
+  seedCatalog?: typeof ensureGiftsCatalogSeeded;
+  applyPkScore?: typeof applyGiftPkScore;
+}
+
+/**
+ * Sustainable weighted Lucky Gift payout table (~13.7% expected sender return).
+ * Combined with 75% host points, total outflow stays ~88.7% (<100%) to prevent coin farming.
+ */
+export function computeLuckyOutcome(
+  gift: { isLucky: boolean; maxMultiplier: number },
+  unitCoinCost: number,
+  unitCount: number,
+): { multiplier: number; luckyBonus: number } {
+  if (!gift.isLucky || unitCoinCost <= 0 || unitCount <= 0) {
+    return { multiplier: 1, luckyBonus: 0 };
+  }
+  let bestMultiplier = 1;
+  let luckyBonus = 0;
+  for (let i = 0; i < unitCount; i++) {
+    const roll = crypto.randomInt(0, 10_000);
+    let tier = 1;
+    if (roll >= 9998) tier = 50;
+    else if (roll >= 9985) tier = 25;
+    else if (roll >= 9920) tier = 10;
+    else if (roll >= 9600) tier = 5;
+    else if (roll >= 8200) tier = 2;
+
+    const effectiveTier = tier > 1 ? Math.min(tier, gift.maxMultiplier) : 1;
+    if (effectiveTier > 1) {
+      luckyBonus += Math.floor(unitCoinCost * 0.25 * effectiveTier);
+      if (effectiveTier > bestMultiplier) {
+        bestMultiplier = effectiveTier;
       }
-      const safeCombo =
-        Number.isInteger(payload.combo) && (payload.combo ?? 0) >= 1 && (payload.combo ?? 0) <= 188
-          ? Number(payload.combo)
-          : 1;
-      const authoritativeCoins = gift.coinCost * safeCombo;
-      const wonLucky = gift.isLucky && crypto.randomInt(0, 100) >= 65;
-      const authoritativeMultiplier = wonLucky
-        ? crypto.randomInt(2, gift.maxMultiplier + 1)
-        : 1;
-      const authoritativeLuckyBonus =
-        authoritativeMultiplier > 1
-          ? Math.floor(authoritativeCoins * 0.25 * authoritativeMultiplier)
-          : 0;
-      const effectiveSenderId = authedUserId || payload.senderId || '';
+    }
+  }
+  return { multiplier: bestMultiplier, luckyBonus };
+}
 
-      if (supabase && isUuid(effectiveSenderId)) {
-        let resolvedReceiverUuid: string | null = isUuid(payload.receiverId)
-          ? payload.receiverId
-          : null;
+export function deriveServerPkTarget(
+  roomId: string,
+  receiverId: string,
+): { pkSide?: 'red' | 'blue'; pkSquadIdx?: number } {
+  const session = pkSessions.get(roomId);
+  if (!session || session.status !== 'running') return {};
 
-        if (!resolvedReceiverUuid && payload.receiverId && payload.receiverId !== 'all-seats') {
-          const { data: targetRow } = await supabase
-            .from('users')
-            .select('id')
-            .ilike('name', payload.receiverId)
-            .limit(1)
-            .maybeSingle();
-          if (targetRow?.id && isUuid(String(targetRow.id))) {
-            resolvedReceiverUuid = String(targetRow.id);
-          }
-        }
+  const seats = roomSeats.get(roomId) || [];
+  const hostId = roomHostIds.get(roomId);
+  const receiverSeat = seats.find((s) => s.userId === receiverId);
 
-        if (resolvedReceiverUuid) {
-          await ensureGiftsCatalogSeeded();
-          const rpcParams = {
-            p_idempotency_key: payload.idempotencyKey,
-            p_sender_id: effectiveSenderId,
-            p_receiver_id: resolvedReceiverUuid,
-            p_room_id: payload.roomId,
-            p_gift_id: Number(payload.giftId),
-            p_coins: authoritativeCoins,
-            p_lucky_bonus: authoritativeLuckyBonus,
-          };
-          let { data, error } = await supabase.rpc('send_gift_atomic', rpcParams);
-          let errorMessage = error?.message ?? null;
-          if (error && error.message.includes('gift_transactions_gift_id_fkey')) {
-            const seedErr = await ensureGiftsCatalogSeeded(true);
-            if (!seedErr) {
-              const retry = await supabase.rpc('send_gift_atomic', rpcParams);
-              data = retry.data;
-              error = retry.error;
-              errorMessage = error?.message ?? null;
-            } else {
-              errorMessage = `${error.message} (seed failed: ${seedErr})`;
-            }
-          }
-          if (errorMessage) {
-            socket.emit('gift:error', { message: errorMessage });
-            return;
-          }
-          let senderNewBalance: number | null = null;
-          const { data: senderRow } = await supabase
-            .from('users')
-            .select('coins')
-            .eq('id', effectiveSenderId)
-            .single();
-          if (senderRow && typeof senderRow.coins === 'number') {
-            senderNewBalance = senderRow.coins;
-          }
-          io.to(payload.roomId).emit('gift:received', {
-            ...payload,
-            senderId: effectiveSenderId,
-            coins: authoritativeCoins,
-            luckyBonus: authoritativeLuckyBonus,
-            multiplier: authoritativeMultiplier,
-            senderNewBalance,
-            ledger: data,
-          });
-          applyGiftPkScore(payload.roomId, authoritativeCoins, payload.pkSide, payload.pkSquadIdx, io);
-          return;
-        }
+  if (session.mode === 'fourway') {
+    if (receiverSeat && receiverSeat.seatNo >= 1 && receiverSeat.seatNo <= 4) {
+      const idx = receiverSeat.seatNo - 1;
+      return { pkSquadIdx: idx, pkSide: idx === 0 ? 'red' : 'blue' };
+    }
+    if (hostId && receiverId === hostId) {
+      return { pkSquadIdx: 0, pkSide: 'red' };
+    }
+    return {};
+  }
 
-        // Demo/all-seats recipient: still deduct sender's real coins atomically
-        const { error: deductError } = await supabase.rpc('play_room_game_atomic', {
-          p_user_id: effectiveSenderId,
-          p_bet: authoritativeCoins,
-          p_payout: authoritativeLuckyBonus,
-          p_idempotency_key: `gift-${payload.idempotencyKey}`,
-        });
-        if (deductError) {
-          socket.emit('gift:error', { message: deductError.message });
-          return;
-        }
-        let senderNewBalance: number | null = null;
-        const { data: senderRow } = await supabase
-          .from('users')
-          .select('coins')
-          .eq('id', effectiveSenderId)
-          .single();
-        if (senderRow && typeof senderRow.coins === 'number') {
-          senderNewBalance = senderRow.coins;
-        }
-        const hostPoints = Math.floor((authoritativeCoins * 75) / 100);
-        io.to(payload.roomId).emit('gift:received', {
-          ...payload,
-          senderId: effectiveSenderId,
-          coins: authoritativeCoins,
-          luckyBonus: authoritativeLuckyBonus,
-          multiplier: authoritativeMultiplier,
-          senderNewBalance,
-          ledger: { status: 'ok', host_points: hostPoints, lucky_bonus: authoritativeLuckyBonus },
-        });
-        applyGiftPkScore(payload.roomId, authoritativeCoins, payload.pkSide, payload.pkSquadIdx, io);
-        return;
+  if ((hostId && receiverId === hostId) || seats[0]?.userId === receiverId) {
+    return { pkSide: 'red' };
+  }
+  if (receiverSeat) {
+    return { pkSide: 'blue' };
+  }
+  return {};
+}
+
+function unwrapRpcObject<T extends Record<string, unknown>>(data: unknown): T | null {
+  const value = Array.isArray(data) ? data[0] : data;
+  if (!value || typeof value !== 'object') return null;
+  return value as T;
+}
+
+export function attachGiftHandlers(
+  socket: Socket,
+  io: Server,
+  authedUserId: string,
+  deps: GiftHandlerDeps = {},
+) {
+  const db = deps.supabaseClient !== undefined ? deps.supabaseClient : supabase;
+  const seedCatalog = deps.seedCatalog ?? ensureGiftsCatalogSeeded;
+  const applyPk = deps.applyPkScore ?? applyGiftPkScore;
+
+  socket.on('gift:send', async (payload: GiftSendPayload) => {
+    if (!payload || typeof payload !== 'object') {
+      socket.emit('gift:error', { message: 'Invalid gift payload' });
+      return;
+    }
+
+    const gift = GIFT_CATALOG[Number(payload.giftId)];
+    if (!gift) {
+      socket.emit('gift:error', { message: 'Unknown gift selected' });
+      return;
+    }
+
+    const idempotencyKey =
+      typeof payload.idempotencyKey === 'string' ? payload.idempotencyKey.trim() : '';
+    if (!idempotencyKey) {
+      socket.emit('gift:error', { message: 'Missing idempotency key' });
+      return;
+    }
+
+    const roomId = typeof payload.roomId === 'string' ? payload.roomId.trim() : '';
+    if (!roomId) {
+      socket.emit('gift:error', { message: 'Missing room ID' });
+      return;
+    }
+
+    if (!socket.rooms.has(roomId)) {
+      socket.emit('gift:error', { message: 'Join the room before sending gifts' });
+      return;
+    }
+
+    if (
+      payload.combo !== undefined &&
+      (!Number.isInteger(payload.combo) || payload.combo < 1 || payload.combo > 188)
+    ) {
+      socket.emit('gift:error', { message: 'Invalid gift combo' });
+      return;
+    }
+    const safeCombo = payload.combo ?? 1;
+    const authoritativeCoins = gift.coinCost * safeCombo;
+    const effectiveSenderId = authedUserId || '';
+
+    if (!db) {
+      socket.emit('gift:error', { message: 'Gift service unavailable' });
+      return;
+    }
+
+    if (!isUuid(effectiveSenderId)) {
+      socket.emit('gift:error', { message: 'Authentication required to send gifts' });
+      return;
+    }
+
+    const { data: roomRow, error: roomErr } = await db
+      .from('rooms')
+      .select('id, host_id, is_live')
+      .eq('id', roomId)
+      .maybeSingle();
+    if (roomErr || !roomRow) {
+      socket.emit('gift:error', { message: 'Room not found' });
+      return;
+    }
+    if (!roomRow.is_live) {
+      socket.emit('gift:error', { message: 'Room is no longer live' });
+      return;
+    }
+
+    const roomHostId = roomRow.host_id ? String(roomRow.host_id) : '';
+    if (roomHostId) {
+      roomHostIds.set(roomId, roomHostId);
+    }
+
+    await seedCatalog();
+
+    // All-seats gifting stays disabled until a single atomic multi-recipient RPC is implemented
+    if (payload.receiverId === 'all-seats') {
+      socket.emit('gift:error', { message: 'All-seats gifting is currently disabled' });
+      return;
+    }
+
+    // Single-recipient gifting: require immutable UUID, block self-gifting, verify room membership
+    const receiverUuid = typeof payload.receiverId === 'string' ? payload.receiverId.trim() : '';
+    if (!isUuid(receiverUuid)) {
+      socket.emit('gift:error', { message: 'Invalid recipient ID' });
+      return;
+    }
+
+    if (receiverUuid === effectiveSenderId) {
+      socket.emit('gift:error', { message: 'You cannot send a gift to yourself' });
+      return;
+    }
+
+    const memSeats = roomSeats.get(roomId) || [];
+    let isInRoom = receiverUuid === roomHostId || memSeats.some((s) => s.userId === receiverUuid);
+    if (!isInRoom) {
+      const { data: seatRow } = await db
+        .from('room_seats')
+        .select('user_id')
+        .eq('room_id', roomId)
+        .eq('user_id', receiverUuid)
+        .maybeSingle();
+      isInRoom = Boolean(seatRow?.user_id);
+    }
+    if (!isInRoom) {
+      socket.emit('gift:error', { message: 'Recipient is not active in this room' });
+      return;
+    }
+
+    const { data: receiverRow } = await db
+      .from('users')
+      .select('id')
+      .eq('id', receiverUuid)
+      .maybeSingle();
+    if (!receiverRow?.id) {
+      socket.emit('gift:error', { message: 'Recipient not found' });
+      return;
+    }
+
+    const { multiplier: authoritativeMultiplier, luckyBonus: authoritativeLuckyBonus } =
+      computeLuckyOutcome(gift, gift.coinCost, safeCombo);
+
+    const rpcParams = {
+      p_idempotency_key: idempotencyKey,
+      p_sender_id: effectiveSenderId,
+      p_receiver_id: receiverUuid,
+      p_room_id: roomId,
+      p_gift_id: Number(payload.giftId),
+      p_coins: authoritativeCoins,
+      p_lucky_bonus: authoritativeLuckyBonus,
+    };
+    let { data, error } = await db.rpc('send_gift_atomic', rpcParams);
+    let errorMessage = error?.message ?? null;
+    if (error && error.message.includes('gift_transactions_gift_id_fkey')) {
+      const seedErr = await seedCatalog(true);
+      if (!seedErr) {
+        const retry = await db.rpc('send_gift_atomic', rpcParams);
+        data = retry.data;
+        error = retry.error;
+        errorMessage = error?.message ?? null;
+      } else {
+        errorMessage = `${error.message} (seed failed: ${seedErr})`;
       }
+    }
+    if (errorMessage) {
+      socket.emit('gift:error', { message: errorMessage });
+      return;
+    }
 
-      const hostPoints = Math.floor((authoritativeCoins * 75) / 100);
-      io.to(payload.roomId).emit('gift:received', {
-        ...payload,
-        senderId: effectiveSenderId,
-        coins: authoritativeCoins,
-        luckyBonus: authoritativeLuckyBonus,
-        multiplier: authoritativeMultiplier,
-        senderNewBalance: null,
-        ledger: { status: 'ok', host_points: hostPoints, lucky_bonus: authoritativeLuckyBonus },
+    const rpcResult = unwrapRpcObject<{
+      status?: string;
+      host_points?: number;
+      lucky_bonus?: number;
+    }>(data);
+    if (!rpcResult || (rpcResult.status !== 'ok' && rpcResult.status !== 'duplicate')) {
+      socket.emit('gift:error', { message: 'Failed to process gift' });
+      return;
+    }
+
+    let senderNewBalance: number | null = null;
+    const { data: senderRow } = await db
+      .from('users')
+      .select('coins')
+      .eq('id', effectiveSenderId)
+      .single();
+    if (senderRow && typeof senderRow.coins === 'number') {
+      senderNewBalance = senderRow.coins;
+    }
+
+    if (rpcResult.status === 'duplicate') {
+      socket.emit('gift:ack', {
+        idempotencyKey,
+        status: 'duplicate',
+        senderNewBalance,
       });
-      applyGiftPkScore(payload.roomId, authoritativeCoins, payload.pkSide, payload.pkSquadIdx, io);
-    },
-  );
+      return;
+    }
+
+    socket.emit('gift:ack', {
+      idempotencyKey,
+      status: 'ok',
+      senderNewBalance,
+      hostPoints: rpcResult.host_points,
+      luckyBonus: authoritativeLuckyBonus,
+    });
+
+    io.to(roomId).emit('gift:received', {
+      ...payload,
+      senderId: effectiveSenderId,
+      receiverId: receiverUuid,
+      allSeats: false,
+      coins: authoritativeCoins,
+      luckyBonus: authoritativeLuckyBonus,
+      multiplier: authoritativeMultiplier,
+      senderNewBalance,
+      ledger: rpcResult,
+    });
+
+    const { pkSide, pkSquadIdx } = deriveServerPkTarget(roomId, receiverUuid);
+    applyPk(roomId, authoritativeCoins, pkSide, pkSquadIdx, io);
+  });
 }

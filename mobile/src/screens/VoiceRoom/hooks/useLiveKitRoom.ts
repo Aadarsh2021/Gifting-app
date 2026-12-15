@@ -1,17 +1,36 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { TrackReference } from '@livekit/components-react';
-import { fetchLiveKitToken } from '../../../services/api';
+import { fetchLiveKitTokenDetails } from '../../../services/api';
+
+export type LiveKitConnectionStatus =
+  | 'idle'
+  | 'connecting'
+  | 'connected'
+  | 'reconnecting'
+  | 'error';
 
 export function useLiveKitRoom({
   roomId,
-  participantId,
-  userName,
+  roomJoined,
+  roomError,
+  isHost,
+  mySeatNo,
 }: {
   roomId: string;
   participantId: string;
   userName: string;
+  roomJoined: boolean;
+  roomError: string | null;
+  isHost: boolean;
+  mySeatNo: number | null;
 }) {
   const [lkToken, setLkToken] = useState<string | null>(null);
+  const [lkCanPublish, setLkCanPublish] = useState(false);
+  const [lkStatus, setLkStatus] = useState<LiveKitConnectionStatus>('idle');
+  const [lkError, setLkError] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
+  const lastFetchedKeyRef = useRef<string | null>(null);
+
   const [micMuted, setMicMuted] = useState(false);
   const [speakerOn, setSpeakerOn] = useState(true);
   const [aiNoiseCancel, setAiNoiseCancel] = useState(true);
@@ -19,28 +38,68 @@ export function useLiveKitRoom({
   const [cameraTracks, setCameraTracks] = useState<TrackReference[]>([]);
 
   useEffect(() => {
+    lastFetchedKeyRef.current = null;
+    setLkToken(null);
+    setLkCanPublish(false);
+    setLkStatus('idle');
+    setLkError(null);
+  }, [roomId]);
+
+  const desiredPublish = isHost || mySeatNo !== null;
+  const fetchKey = `${roomId}:${desiredPublish}:${retryTick}`;
+
+  useEffect(() => {
+    if (!roomJoined || roomError) return;
+    if (lastFetchedKeyRef.current === fetchKey) return;
+    lastFetchedKeyRef.current = fetchKey;
+
     let active = true;
-    if (!lkToken) {
-      fetchLiveKitToken({
-        roomId,
-        userId: participantId,
-        userName,
-        canPublish: true,
+    setLkStatus('connecting');
+    setLkError(null);
+
+    fetchLiveKitTokenDetails(roomId)
+      .then((res) => {
+        if (!active) return;
+        setLkToken(res.token);
+        setLkCanPublish(res.canPublish);
       })
-        .then((token) => {
-          if (active) setLkToken(token);
-        })
-        .catch((err) => {
-          console.warn('LiveKit token fetch failed (Ensure backend is running on port 4000):', err);
-        });
-    }
+      .catch((err) => {
+        if (!active) return;
+        setLkStatus('error');
+        setLkError(
+          err instanceof Error ? err.message : 'Unable to connect to room audio',
+        );
+      });
+
     return () => {
       active = false;
     };
-  }, [roomId, participantId, userName, lkToken]);
+  }, [roomId, roomJoined, roomError, fetchKey]);
+
+  const retryLiveKit = useCallback(() => {
+    lastFetchedKeyRef.current = null;
+    setRetryTick((t) => t + 1);
+  }, []);
+
+  const handleRoomStateChange = useCallback(
+    (status: LiveKitConnectionStatus, errorMsg?: string) => {
+      setLkStatus(status);
+      if (status === 'error') {
+        setLkError(errorMsg || 'LiveKit audio connection failed');
+      } else if (status === 'connected') {
+        setLkError(null);
+      }
+    },
+    [],
+  );
 
   return {
     lkToken,
+    lkCanPublish,
+    lkStatus,
+    lkError,
+    retryLiveKit,
+    handleRoomStateChange,
     micMuted,
     setMicMuted,
     speakerOn,

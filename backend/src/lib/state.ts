@@ -34,6 +34,22 @@ export interface RoomSeat {
   coinsEarned: number;
 }
 
+export interface RoomListener {
+  userId: string;
+  userName: string;
+  avatar: string;
+  joinedAt: number;
+}
+
+export interface SeatInvite {
+  roomId: string;
+  seatNo: number;
+  hostId: string;
+  hostName: string;
+  targetUserId: string;
+  expiresAt: number;
+}
+
 export interface CheckoutOrderMeta {
   orderId: string;
   userId: string;
@@ -57,7 +73,10 @@ export const pkSessions = new Map<string, PKSession>();
 export const usersByIdentifier = new Map<string, AuthUserRecord>();
 export const roomSeats = new Map<string, RoomSeat[]>();
 export const roomHostIds = new Map<string, string>();
+export const roomListeners = new Map<string, RoomListener[]>();
+export const seatInvites = new Map<string, SeatInvite>();
 export const checkoutOrders = new Map<string, CheckoutOrderMeta>();
 export const micRequestsByRoom = new Map<string, MicRequestItem[]>();
 export const roomThemesByRoom = new Map<string, string>();
 export const pendingHostDisconnectTimers = new Map<string, NodeJS.Timeout>();
+export const deletingUserIds = new Set<string>();

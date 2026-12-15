@@ -29,7 +29,6 @@ interface PKBarProps {
   syncPK: (patch: any) => void;
   getSocket: () => any;
   setFourWayTarget: (idx: number) => void;
-  boostFourWaySquad: (idx: number, delta: number) => void;
   setPenaltyWinner: (w: PKWinner | null) => void;
   isShort?: boolean;
 }
@@ -57,7 +56,6 @@ export const PKBar = memo(function PKBar({
   syncPK,
   getSocket,
   setFourWayTarget,
-  boostFourWaySquad,
   setPenaltyWinner,
   isShort = false,
 }: PKBarProps) {
@@ -283,12 +281,6 @@ export const PKBar = memo(function PKBar({
               >
                 <View style={styles.fourWayTopRow}>
                   <Text style={[styles.fourWayRankText, { color: sq.color }]}>#{rank}</Text>
-                  <TouchableOpacity
-                    onPress={() => boostFourWaySquad(idx, 100)}
-                    style={[styles.fourWayBoostBtn, { backgroundColor: sq.color }]}
-                  >
-                    <Text style={styles.fourWayBoostText}>+100</Text>
-                  </TouchableOpacity>
                 </View>
                 <Text style={styles.fourWayName} numberOfLines={1}>
                   {sq.name}

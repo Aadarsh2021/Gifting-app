@@ -1,107 +1,698 @@
 import Redis from 'ioredis';
-import { CheckoutOrderMeta, MicRequestItem, RoomSeat, checkoutOrders, micRequestsByRoom, roomSeats, roomThemesByRoom } from '../lib/state';
+import { isStrictDeploymentEnv } from '../lib/env';
+import {
+  CheckoutOrderMeta,
+  MicRequestItem,
+  RoomListener,
+  RoomSeat,
+  SeatInvite,
+  checkoutOrders,
+  micRequestsByRoom,
+  roomHostIds,
+  roomListeners,
+  roomSeats,
+  roomThemesByRoom,
+  seatInvites,
+} from '../lib/state';
+
+export const MAX_REDIS_RETRY_DELAY_MS = 30_000;
+export const BASE_REDIS_RETRY_DELAY_MS = 500;
+
+export function computeRedisRetryDelay(times: number): number {
+  const attempt = Math.max(1, Math.floor(times));
+  const exponent = Math.min(attempt - 1, 10);
+  return Math.min(BASE_REDIS_RETRY_DELAY_MS * Math.pow(2, exponent), MAX_REDIS_RETRY_DELAY_MS);
+}
+
+export function sanitizeRedisTarget(rawUrl?: string): string {
+  if (!rawUrl || !rawUrl.trim()) return 'unconfigured';
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname || 'unknown-host';
+    const port = parsed.port || (parsed.protocol === 'rediss:' ? '6380' : '6379');
+    return `${host}:${port}`;
+  } catch {
+    return 'invalid-redis-url';
+  }
+}
+
+export type RedisConnectionState =
+  | 'idle'
+  | 'connecting'
+  | 'ready'
+  | 'reconnecting'
+  | 'closed'
+  | 'ended'
+  | 'error';
+
+export interface RedisConnectionStatus {
+  connected: boolean;
+  reconnecting: boolean;
+  state: RedisConnectionState;
+  target: string;
+  lastError?: string;
+}
+
+export interface RedisEventEmitterLike {
+  on(event: string, listener: (...args: any[]) => void): unknown;
+}
+
+export class RedisUnavailableError extends Error {
+  constructor(message = 'Redis operation failed') {
+    super(message);
+    this.name = 'RedisUnavailableError';
+  }
+}
+
+function toRedisUnavailableError(err: unknown, fallbackMessage: string): RedisUnavailableError {
+  if (err instanceof RedisUnavailableError) return err;
+  const msg = err instanceof Error ? err.message : fallbackMessage;
+  return new RedisUnavailableError(msg || fallbackMessage);
+}
 
 const redisUrl = process.env.REDIS_URL || 'redis://127.0.0.1:6379';
+const redisTarget = sanitizeRedisTarget(redisUrl);
+
 export const redis = new Redis(redisUrl, {
   lazyConnect: true,
   maxRetriesPerRequest: 1,
-  retryStrategy: () => null,
+  enableOfflineQueue: false,
+  retryStrategy: computeRedisRetryDelay,
 });
 
 export let isRedisConnected = false;
-redis.on('connect', () => {
-  isRedisConnected = true;
-  console.log('[Redis] Connected to Redis instance');
-});
-redis.on('error', (err) => {
-  isRedisConnected = false;
-  console.warn('[Redis] Connection warning (using in-memory fallback):', err.message);
-});
-void redis.connect().catch(() => undefined);
+export let isRedisReconnecting = false;
+export let redisConnectionState: RedisConnectionState = 'idle';
+let lastRedisError: string | undefined;
 
-export async function getSeatsRedis(roomId: string): Promise<RoomSeat[] | null> {
-  if (isRedisConnected) {
+export function getRedisConnectionStatus(): RedisConnectionStatus {
+  return {
+    connected: isRedisConnected,
+    reconnecting: isRedisReconnecting,
+    state: redisConnectionState,
+    target: redisTarget,
+    lastError: lastRedisError,
+  };
+}
+
+export function attachRedisLifecycleListeners(
+  client: RedisEventEmitterLike,
+  targetLabel: string,
+  onStatusUpdate?: (status: RedisConnectionStatus) => void,
+): RedisConnectionStatus {
+  const status: RedisConnectionStatus = {
+    connected: false,
+    reconnecting: false,
+    state: 'idle',
+    target: targetLabel,
+  };
+
+  const notify = () => {
+    onStatusUpdate?.({ ...status });
+  };
+
+  client.on('connect', () => {
+    status.connected = false;
+    status.state = 'connecting';
+    console.info(JSON.stringify({ component: 'redis', event: 'connect', target: targetLabel }));
+    notify();
+  });
+
+  client.on('ready', () => {
+    status.connected = true;
+    status.reconnecting = false;
+    status.state = 'ready';
+    status.lastError = undefined;
+    console.info(JSON.stringify({ component: 'redis', event: 'ready', target: targetLabel }));
+    notify();
+  });
+
+  client.on('reconnecting', (delayMs?: number) => {
+    status.connected = false;
+    status.reconnecting = true;
+    status.state = 'reconnecting';
+    console.warn(
+      JSON.stringify({
+        component: 'redis',
+        event: 'reconnecting',
+        target: targetLabel,
+        delayMs: typeof delayMs === 'number' ? delayMs : undefined,
+      }),
+    );
+    notify();
+  });
+
+  client.on('close', () => {
+    status.connected = false;
+    status.state = 'closed';
+    console.warn(JSON.stringify({ component: 'redis', event: 'close', target: targetLabel }));
+    notify();
+  });
+
+  client.on('end', () => {
+    status.connected = false;
+    status.reconnecting = false;
+    status.state = 'ended';
+    console.warn(JSON.stringify({ component: 'redis', event: 'end', target: targetLabel }));
+    notify();
+  });
+
+  client.on('error', (err: unknown) => {
+    status.connected = false;
+    status.state = 'error';
+    const message = err instanceof Error ? err.message : 'Unknown Redis error';
+    status.lastError = message;
+    console.warn(
+      JSON.stringify({
+        component: 'redis',
+        event: 'error',
+        target: targetLabel,
+        message,
+      }),
+    );
+    notify();
+  });
+
+  return status;
+}
+
+attachRedisLifecycleListeners(redis, redisTarget, (next) => {
+  isRedisConnected = next.connected;
+  isRedisReconnecting = next.reconnecting;
+  redisConnectionState = next.state;
+  lastRedisError = next.lastError;
+});
+
+void redis.connect().catch((err: unknown) => {
+  const message = err instanceof Error ? err.message : 'Initial Redis connection failed';
+  isRedisConnected = false;
+  lastRedisError = message;
+  console.warn(
+    JSON.stringify({
+      component: 'redis',
+      event: 'initial_connect_failed',
+      target: redisTarget,
+      message,
+    }),
+  );
+});
+
+export interface RedisBackend {
+  isConnected(): boolean;
+  get(key: string): Promise<string | null>;
+  set(key: string, value: string, ttlSeconds: number): Promise<void>;
+  setNxPx(key: string, value: string, ttlMs: number): Promise<boolean>;
+  renewIfEquals(key: string, value: string, ttlMs: number): Promise<boolean>;
+  delIfEquals(key: string, value: string): Promise<void>;
+  del(...keys: string[]): Promise<void>;
+  scanKeys?(pattern: string): Promise<string[]>;
+}
+
+const RENEW_LOCK_LUA =
+  'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("pexpire", KEYS[1], ARGV[2]) else return 0 end';
+
+const RELEASE_LOCK_LUA =
+  'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end';
+
+function assertDefaultRedisReady(): void {
+  if (!isRedisConnected) {
+    throw new RedisUnavailableError('Redis client is not ready');
+  }
+}
+
+export const defaultRedisBackend: RedisBackend = {
+  isConnected: () => isRedisConnected,
+  async get(key: string) {
+    assertDefaultRedisReady();
     try {
-      const data = await redis.get(`seats:${roomId}`);
-      if (data) return JSON.parse(data) as RoomSeat[];
-    } catch {}
+      return await redis.get(key);
+    } catch (err) {
+      throw toRedisUnavailableError(err, 'Redis GET failed');
+    }
+  },
+  async set(key: string, value: string, ttlSeconds: number) {
+    assertDefaultRedisReady();
+    try {
+      await redis.set(key, value, 'EX', ttlSeconds);
+    } catch (err) {
+      throw toRedisUnavailableError(err, 'Redis SET failed');
+    }
+  },
+  async setNxPx(key: string, value: string, ttlMs: number) {
+    assertDefaultRedisReady();
+    try {
+      const res = await redis.set(key, value, 'PX', ttlMs, 'NX');
+      return res === 'OK';
+    } catch (err) {
+      throw toRedisUnavailableError(err, 'Redis lock acquisition failed');
+    }
+  },
+  async renewIfEquals(key: string, value: string, ttlMs: number) {
+    assertDefaultRedisReady();
+    try {
+      const res = await redis.eval(RENEW_LOCK_LUA, 1, key, value, String(ttlMs));
+      return Number(res) === 1;
+    } catch (err) {
+      throw toRedisUnavailableError(err, 'Redis lock renewal failed');
+    }
+  },
+  async delIfEquals(key: string, value: string) {
+    assertDefaultRedisReady();
+    try {
+      await redis.eval(RELEASE_LOCK_LUA, 1, key, value);
+    } catch (err) {
+      throw toRedisUnavailableError(err, 'Redis lock release failed');
+    }
+  },
+  async del(...keys: string[]) {
+    assertDefaultRedisReady();
+    if (keys.length === 0) return;
+    try {
+      await redis.del(...keys);
+    } catch (err) {
+      throw toRedisUnavailableError(err, 'Redis DEL failed');
+    }
+  },
+  async scanKeys(pattern: string) {
+    assertDefaultRedisReady();
+    try {
+      const keys: string[] = [];
+      let cursor = '0';
+      do {
+        const [nextCursor, batch] = await redis.scan(cursor, 'MATCH', pattern, 'COUNT', 100);
+        cursor = nextCursor;
+        for (const k of batch) keys.push(k);
+      } while (cursor !== '0');
+      return keys;
+    } catch (err) {
+      throw toRedisUnavailableError(err, 'Redis SCAN failed');
+    }
+  },
+};
+
+export async function getSeatsRedis(
+  roomId: string,
+  backend: RedisBackend = defaultRedisBackend,
+): Promise<RoomSeat[] | null> {
+  if (backend.isConnected()) {
+    const data = await backend.get(`seats:${roomId}`);
+    if (data) {
+      const parsed = JSON.parse(data) as RoomSeat[];
+      roomSeats.set(roomId, parsed);
+      return parsed;
+    }
   }
   return roomSeats.get(roomId) || null;
 }
 
-export async function setSeatsRedis(roomId: string, seats: RoomSeat[]): Promise<void> {
+export async function setSeatsRedis(
+  roomId: string,
+  seats: RoomSeat[],
+  backend: RedisBackend = defaultRedisBackend,
+): Promise<void> {
+  if (backend.isConnected()) {
+    await backend.set(`seats:${roomId}`, JSON.stringify(seats), 86400);
+  }
   roomSeats.set(roomId, seats);
-  if (isRedisConnected) {
-    try {
-      await redis.set(`seats:${roomId}`, JSON.stringify(seats), 'EX', 86400);
-    } catch {}
+}
+
+export async function getHostIdRedis(
+  roomId: string,
+  backend: RedisBackend = defaultRedisBackend,
+): Promise<string | null> {
+  if (backend.isConnected()) {
+    const data = await backend.get(`host:${roomId}`);
+    if (data) {
+      roomHostIds.set(roomId, data);
+      return data;
+    }
+  }
+  return roomHostIds.get(roomId) || null;
+}
+
+export async function setHostIdRedis(
+  roomId: string,
+  hostId: string,
+  backend: RedisBackend = defaultRedisBackend,
+): Promise<void> {
+  if (backend.isConnected()) {
+    await backend.set(`host:${roomId}`, hostId, 86400);
+  }
+  roomHostIds.set(roomId, hostId);
+}
+
+export async function getListenersRedis(
+  roomId: string,
+  backend: RedisBackend = defaultRedisBackend,
+): Promise<RoomListener[] | null> {
+  if (backend.isConnected()) {
+    const data = await backend.get(`listeners:${roomId}`);
+    if (data) {
+      const parsed = JSON.parse(data) as RoomListener[];
+      roomListeners.set(roomId, parsed);
+      return parsed;
+    }
+  }
+  return roomListeners.get(roomId) || null;
+}
+
+export async function setListenersRedis(
+  roomId: string,
+  listeners: RoomListener[],
+  backend: RedisBackend = defaultRedisBackend,
+): Promise<void> {
+  if (backend.isConnected()) {
+    await backend.set(`listeners:${roomId}`, JSON.stringify(listeners), 86400);
+  }
+  roomListeners.set(roomId, listeners);
+}
+
+export async function getSeatInviteRedis(
+  roomId: string,
+  targetUserId: string,
+  backend: RedisBackend = defaultRedisBackend,
+): Promise<SeatInvite | null> {
+  const memKey = `${roomId}:${targetUserId}`;
+  if (backend.isConnected()) {
+    const data = await backend.get(`seat_invite:${memKey}`);
+    if (data) {
+      const parsed = JSON.parse(data) as SeatInvite;
+      seatInvites.set(memKey, parsed);
+      return parsed;
+    }
+    return null;
+  }
+  return seatInvites.get(memKey) || null;
+}
+
+export async function setSeatInviteRedis(
+  invite: SeatInvite,
+  ttlSeconds = 45,
+  backend: RedisBackend = defaultRedisBackend,
+): Promise<void> {
+  const memKey = `${invite.roomId}:${invite.targetUserId}`;
+  if (backend.isConnected()) {
+    await backend.set(`seat_invite:${memKey}`, JSON.stringify(invite), ttlSeconds);
+  }
+  seatInvites.set(memKey, invite);
+}
+
+export async function deleteSeatInviteRedis(
+  roomId: string,
+  targetUserId: string,
+  backend: RedisBackend = defaultRedisBackend,
+): Promise<void> {
+  const memKey = `${roomId}:${targetUserId}`;
+  seatInvites.delete(memKey);
+  if (backend.isConnected()) {
+    await backend.del(`seat_invite:${memKey}`);
   }
 }
 
-export async function getThemeRedis(roomId: string): Promise<string> {
-  if (isRedisConnected) {
+export async function getThemeRedis(
+  roomId: string,
+  backend: RedisBackend = defaultRedisBackend,
+  strict = isStrictDeploymentEnv(),
+): Promise<string> {
+  if (strict) {
+    if (!backend.isConnected()) {
+      throw new RedisUnavailableError('Redis unavailable for room theme read');
+    }
     try {
-      const data = await redis.get(`theme:${roomId}`);
-      if (data) return data;
-    } catch {}
+      const data = await backend.get(`theme:${roomId}`);
+      return data || 'midnight';
+    } catch (err) {
+      throw toRedisUnavailableError(err, 'Failed to read room theme from Redis');
+    }
   }
-  return roomThemesByRoom.get(roomId) || 'Obsidian';
+
+  if (backend.isConnected()) {
+    try {
+      const data = await backend.get(`theme:${roomId}`);
+      if (data) {
+        roomThemesByRoom.set(roomId, data);
+        return data;
+      }
+    } catch (err) {
+      console.warn(
+        JSON.stringify({
+          component: 'redis',
+          op: 'getThemeRedis',
+          fallback: 'in-memory',
+          message: err instanceof Error ? err.message : 'Redis error',
+        }),
+      );
+    }
+  }
+  return roomThemesByRoom.get(roomId) || 'midnight';
 }
 
-export async function setThemeRedis(roomId: string, themeId: string): Promise<void> {
+export async function setThemeRedis(
+  roomId: string,
+  themeId: string,
+  backend: RedisBackend = defaultRedisBackend,
+  strict = isStrictDeploymentEnv(),
+): Promise<void> {
+  if (strict) {
+    if (!backend.isConnected()) {
+      throw new RedisUnavailableError('Redis unavailable for room theme write');
+    }
+    try {
+      await backend.set(`theme:${roomId}`, themeId, 86400);
+      roomThemesByRoom.set(roomId, themeId);
+      return;
+    } catch (err) {
+      throw toRedisUnavailableError(err, 'Failed to persist room theme in Redis');
+    }
+  }
+
+  if (backend.isConnected()) {
+    try {
+      await backend.set(`theme:${roomId}`, themeId, 86400);
+    } catch (err) {
+      console.warn(
+        JSON.stringify({
+          component: 'redis',
+          op: 'setThemeRedis',
+          fallback: 'in-memory',
+          message: err instanceof Error ? err.message : 'Redis error',
+        }),
+      );
+    }
+  }
   roomThemesByRoom.set(roomId, themeId);
-  if (isRedisConnected) {
-    try {
-      await redis.set(`theme:${roomId}`, themeId, 'EX', 86400);
-    } catch {}
-  }
 }
 
-export async function getMicQRedis(roomId: string): Promise<MicRequestItem[]> {
-  if (isRedisConnected) {
+export async function getMicQRedis(
+  roomId: string,
+  backend: RedisBackend = defaultRedisBackend,
+  strict = isStrictDeploymentEnv(),
+): Promise<MicRequestItem[]> {
+  if (strict) {
+    if (!backend.isConnected()) {
+      throw new RedisUnavailableError('Redis unavailable for mic queue read');
+    }
     try {
-      const data = await redis.get(`micq:${roomId}`);
-      if (data) return JSON.parse(data) as MicRequestItem[];
-    } catch {}
+      const data = await backend.get(`micq:${roomId}`);
+      return data ? (JSON.parse(data) as MicRequestItem[]) : [];
+    } catch (err) {
+      throw toRedisUnavailableError(err, 'Failed to read mic queue from Redis');
+    }
+  }
+
+  if (backend.isConnected()) {
+    try {
+      const data = await backend.get(`micq:${roomId}`);
+      if (data) {
+        const parsed = JSON.parse(data) as MicRequestItem[];
+        micRequestsByRoom.set(roomId, parsed);
+        return parsed;
+      }
+    } catch (err) {
+      console.warn(
+        JSON.stringify({
+          component: 'redis',
+          op: 'getMicQRedis',
+          fallback: 'in-memory',
+          message: err instanceof Error ? err.message : 'Redis error',
+        }),
+      );
+    }
   }
   return micRequestsByRoom.get(roomId) || [];
 }
 
-export async function setMicQRedis(roomId: string, queue: MicRequestItem[]): Promise<void> {
-  micRequestsByRoom.set(roomId, queue);
-  if (isRedisConnected) {
+export async function setMicQRedis(
+  roomId: string,
+  queue: MicRequestItem[],
+  backend: RedisBackend = defaultRedisBackend,
+  strict = isStrictDeploymentEnv(),
+): Promise<void> {
+  if (strict) {
+    if (!backend.isConnected()) {
+      throw new RedisUnavailableError('Redis unavailable for mic queue write');
+    }
     try {
-      await redis.set(`micq:${roomId}`, JSON.stringify(queue), 'EX', 86400);
-    } catch {}
+      await backend.set(`micq:${roomId}`, JSON.stringify(queue), 86400);
+      micRequestsByRoom.set(roomId, queue);
+      return;
+    } catch (err) {
+      throw toRedisUnavailableError(err, 'Failed to persist mic queue in Redis');
+    }
   }
+
+  if (backend.isConnected()) {
+    try {
+      await backend.set(`micq:${roomId}`, JSON.stringify(queue), 86400);
+    } catch (err) {
+      console.warn(
+        JSON.stringify({
+          component: 'redis',
+          op: 'setMicQRedis',
+          fallback: 'in-memory',
+          message: err instanceof Error ? err.message : 'Redis error',
+        }),
+      );
+    }
+  }
+  micRequestsByRoom.set(roomId, queue);
 }
 
-export async function getCheckoutOrderRedis(orderId: string): Promise<CheckoutOrderMeta | null> {
-  if (isRedisConnected) {
+export async function getCheckoutOrderRedis(
+  orderId: string,
+  backend: RedisBackend = defaultRedisBackend,
+  strict = isStrictDeploymentEnv(),
+): Promise<CheckoutOrderMeta | null> {
+  if (strict) {
+    if (!backend.isConnected()) {
+      throw new RedisUnavailableError('Redis unavailable for checkout order read');
+    }
     try {
-      const data = await redis.get(`checkout:${orderId}`);
+      const data = await backend.get(`checkout:${orderId}`);
+      return data ? (JSON.parse(data) as CheckoutOrderMeta) : null;
+    } catch (err) {
+      throw toRedisUnavailableError(err, 'Failed to read checkout order from Redis');
+    }
+  }
+
+  if (backend.isConnected()) {
+    try {
+      const data = await backend.get(`checkout:${orderId}`);
       if (data) return JSON.parse(data) as CheckoutOrderMeta;
-    } catch {}
+    } catch (err) {
+      console.warn(
+        JSON.stringify({
+          component: 'redis',
+          op: 'getCheckoutOrderRedis',
+          fallback: 'in-memory',
+          message: err instanceof Error ? err.message : 'Redis error',
+        }),
+      );
+    }
   }
   return checkoutOrders.get(orderId) || null;
 }
 
-export async function setCheckoutOrderRedis(orderId: string, order: CheckoutOrderMeta): Promise<void> {
-  checkoutOrders.set(orderId, order);
-  if (isRedisConnected) {
+export async function setCheckoutOrderRedis(
+  orderId: string,
+  order: CheckoutOrderMeta,
+  backend: RedisBackend = defaultRedisBackend,
+  strict = isStrictDeploymentEnv(),
+): Promise<void> {
+  if (strict) {
+    if (!backend.isConnected()) {
+      throw new RedisUnavailableError('Redis unavailable for checkout order write');
+    }
     try {
-      await redis.set(`checkout:${orderId}`, JSON.stringify(order), 'EX', 3600);
-    } catch {}
+      await backend.set(`checkout:${orderId}`, JSON.stringify(order), 3600);
+      return;
+    } catch (err) {
+      throw toRedisUnavailableError(err, 'Failed to persist checkout order in Redis');
+    }
+  }
+
+  if (backend.isConnected()) {
+    try {
+      await backend.set(`checkout:${orderId}`, JSON.stringify(order), 3600);
+    } catch (err) {
+      console.warn(
+        JSON.stringify({
+          component: 'redis',
+          op: 'setCheckoutOrderRedis',
+          fallback: 'in-memory',
+          message: err instanceof Error ? err.message : 'Redis error',
+        }),
+      );
+    }
+  }
+  checkoutOrders.set(orderId, order);
+}
+
+export async function deleteCheckoutOrderRedis(
+  orderId: string,
+  backend: RedisBackend = defaultRedisBackend,
+  strict = isStrictDeploymentEnv(),
+): Promise<void> {
+  checkoutOrders.delete(orderId);
+  if (strict) {
+    if (!backend.isConnected()) {
+      throw new RedisUnavailableError('Redis unavailable for checkout order delete');
+    }
+    try {
+      await backend.del(`checkout:${orderId}`);
+      return;
+    } catch (err) {
+      throw toRedisUnavailableError(err, 'Failed to delete checkout order from Redis');
+    }
+  }
+
+  if (backend.isConnected()) {
+    try {
+      await backend.del(`checkout:${orderId}`);
+    } catch (err) {
+      console.warn(
+        JSON.stringify({
+          component: 'redis',
+          op: 'deleteCheckoutOrderRedis',
+          message: err instanceof Error ? err.message : 'Redis error',
+        }),
+      );
+    }
   }
 }
 
-export async function deleteRoomRedis(roomId: string): Promise<void> {
+export async function deleteRoomRedis(
+  roomId: string,
+  backend: RedisBackend = defaultRedisBackend,
+): Promise<void> {
   roomSeats.delete(roomId);
+  roomHostIds.delete(roomId);
+  roomListeners.delete(roomId);
   roomThemesByRoom.delete(roomId);
   micRequestsByRoom.delete(roomId);
-  if (isRedisConnected) {
+  for (const key of Array.from(seatInvites.keys())) {
+    if (key.startsWith(`${roomId}:`)) {
+      seatInvites.delete(key);
+    }
+  }
+  if (backend.isConnected()) {
     try {
-      await redis.del(`seats:${roomId}`, `theme:${roomId}`, `micq:${roomId}`);
-    } catch {}
+      await backend.del(
+        `seats:${roomId}`,
+        `theme:${roomId}`,
+        `micq:${roomId}`,
+        `host:${roomId}`,
+        `listeners:${roomId}`,
+      );
+    } catch (err) {
+      console.warn(
+        JSON.stringify({
+          component: 'redis',
+          op: 'deleteRoomRedis',
+          roomId,
+          message: err instanceof Error ? err.message : 'Redis error',
+        }),
+      );
+    }
   }
 }

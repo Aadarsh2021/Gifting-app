@@ -21,7 +21,9 @@ import {
   Platform,
   StyleSheet,
   useWindowDimensions,
+  ActivityIndicator,
 } from 'react-native';
+import AppDialog, { AppDialogConfig } from '../components/AppDialog';
 import CachedImage from '../components/CachedImage';
 import { LinearGradient } from '../components/LinearGradient';
 import {
@@ -148,9 +150,10 @@ function GoLiveLauncher() {
   const [seatCount, setSeatCount] = useState<number>(12);
   const [coverIdx, setCoverIdx] = useState(0);
   const [isFamilyOnly, setIsFamilyOnly] = useState(false);
+  const [isCreating, setIsCreating] = useState(false);
+  const [dialog, setDialog] = useState<AppDialogConfig | null>(null);
 
   const launchRoom = async ({
-    roomId,
     title: roomTitle,
     category: roomCat,
     videoLayout: roomVideoLayout,
@@ -158,38 +161,48 @@ function GoLiveLauncher() {
     seatCount: seats,
     isFamilyOnly: familyOnly,
     coverImage,
-  }: GoLivePayload) => {
-    const hostName = user?.name || 'You';
-    const hostAvatar = user?.avatar || 'https://i.pravatar.cc/120?u=indigo-you';
-    await createRoom({
-      id: roomId,
-      title: roomTitle,
-      lang: roomLang,
-      host: hostName,
-      listeners: 1,
-      category: roomCat,
-      videoLayout: roomVideoLayout,
-      maxSeats: seats,
-      seatCount: seats,
-      isFamilyOnly: familyOnly,
-      coverImage: coverImage || COVER_OPTIONS[0].uri,
-      hostAvatar,
-      speakerAvatars: [hostAvatar],
-    });
-    navigation.navigate('VoiceRoom', {
-      roomId,
-      title: roomTitle,
-      seatCount: seats,
-      hostName,
-      category: roomCat,
-      videoLayout: roomVideoLayout,
-    });
+  }: Omit<GoLivePayload, 'roomId'>) => {
+    if (isCreating) return;
+    setIsCreating(true);
+    try {
+      const hostName = user?.name || 'You';
+      const hostAvatar = user?.avatar || 'https://i.pravatar.cc/120?u=indigo-you';
+      const created = await createRoom({
+        title: roomTitle,
+        lang: roomLang,
+        host: hostName,
+        listeners: 1,
+        category: roomCat,
+        videoLayout: roomVideoLayout,
+        maxSeats: seats,
+        seatCount: seats,
+        isFamilyOnly: familyOnly,
+        coverImage: coverImage || COVER_OPTIONS[0].uri,
+        hostAvatar,
+        speakerAvatars: [hostAvatar],
+      });
+      navigation.navigate('VoiceRoom', {
+        roomId: created.id,
+        title: created.title,
+        seatCount: created.maxSeats ?? seats,
+        hostName: created.host,
+        category: created.category,
+        videoLayout: created.videoLayout ?? roomVideoLayout,
+      });
+    } catch (err) {
+      setDialog({
+        title: 'Could Not Start Room',
+        message: err instanceof Error ? err.message : 'Unable to start live room right now.',
+        tone: 'danger',
+        confirmLabel: 'OK',
+      });
+    } finally {
+      setIsCreating(false);
+    }
   };
 
   const handleGoLive = () => {
-    const roomId = `room-${Math.floor(1000 + Math.random() * 9000)}`;
     void launchRoom({
-      roomId,
       title: title.trim() || 'Midnight Music & Chill',
       category,
       videoLayout: category === 'Video' ? videoLayout : undefined,
@@ -376,18 +389,25 @@ function GoLiveLauncher() {
         </TouchableOpacity>
 
         {/* Primary Go Live CTA */}
-        <TouchableOpacity activeOpacity={0.9} onPress={handleGoLive} style={{ marginTop: 4 }}>
+        <TouchableOpacity activeOpacity={0.9} onPress={handleGoLive} disabled={isCreating} style={{ marginTop: 4 }}>
           <LinearGradient
             colors={['#FDE68A', '#E5A93C']}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 0 }}
             style={styles.goLiveBtn}
           >
-            <Text style={styles.goLiveBtnText}>Start Live Room</Text>
-            <ArrowRight size={17} color="#05060A" />
+            {isCreating ? (
+              <ActivityIndicator size="small" color="#05060A" />
+            ) : (
+              <>
+                <Text style={styles.goLiveBtnText}>Start Live Room</Text>
+                <ArrowRight size={17} color="#05060A" />
+              </>
+            )}
           </LinearGradient>
         </TouchableOpacity>
       </ScrollView>
+      <AppDialog dialog={dialog} onClose={() => setDialog(null)} />
     </KeyboardAvoidingView>
   );
 }

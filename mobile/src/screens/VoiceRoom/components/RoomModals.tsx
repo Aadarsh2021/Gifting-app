@@ -16,13 +16,20 @@ import {
   ROOM_WALLPAPERS,
   SFX_TRIGGERS,
 } from '../constants';
-import { ProgramItem } from '../types';
+import { ProgramItem, SeatInfo } from '../types';
 
 export interface MicRequestItem {
   userId: string;
   userName: string;
   avatar: string;
   requestedAt?: number;
+}
+
+export interface RoomListenerItem {
+  userId: string;
+  userName: string;
+  avatar: string;
+  joinedAt?: number;
 }
 
 export interface RoomModalsProps {
@@ -56,8 +63,9 @@ export interface RoomModalsProps {
   listenersVisible: boolean;
   onCloseListeners: () => void;
   liveListeners: number;
-  invitedListeners: string[];
-  onInviteListenerToMic: (name: string) => void;
+  listenersList: RoomListenerItem[];
+  seats: SeatInfo[];
+  onInviteListenerToMic: (listener: RoomListenerItem) => void;
   onOpenProfile: (profile: PublicProfileData) => void;
 }
 
@@ -92,7 +100,8 @@ export function RoomModals({
   listenersVisible,
   onCloseListeners,
   liveListeners,
-  invitedListeners,
+  listenersList,
+  seats,
   onInviteListenerToMic,
   onOpenProfile,
 }: RoomModalsProps) {
@@ -417,36 +426,51 @@ export function RoomModals({
               style={{ maxHeight: modalMaxH }}
               contentContainerStyle={{ gap: 8 }}
             >
-              {['Simran', 'Meera', 'Vikram', 'Neha'].map((listener) => {
-                const alreadyInvited = invitedListeners.includes(listener);
-                return (
-                  <View key={listener} style={styles.listenerRow}>
-                    <TouchableOpacity
-                      style={styles.listenerInfo}
-                      onPress={() => {
-                        onCloseListeners();
-                        onOpenProfile({ name: listener });
-                      }}
-                    >
-                      <View style={styles.listenerAv}>
-                        <Text style={styles.listenerInitial}>{listener.charAt(0)}</Text>
-                      </View>
-                      <Text style={styles.listenerName}>{listener}</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      disabled={alreadyInvited}
-                      onPress={() => onInviteListenerToMic(listener)}
-                      style={[styles.inviteBtn, alreadyInvited && styles.invitedBtn]}
-                    >
-                      <Text
-                        style={[styles.inviteBtnText, alreadyInvited && { color: '#05060A' }]}
+              {listenersList.length === 0 ? (
+                <Text style={styles.emptyQueueText}>No listeners connected right now.</Text>
+              ) : (
+                listenersList.map((listener) => {
+                  const isSeated = seats.some((s) => s.userId && s.userId === listener.userId);
+                  const canInvite =
+                    isRoomHost && listener.userId !== participantId && !isSeated;
+                  return (
+                    <View key={listener.userId} style={styles.listenerRow}>
+                      <TouchableOpacity
+                        style={styles.listenerInfo}
+                        onPress={() => {
+                          onCloseListeners();
+                          onOpenProfile({
+                            userId: listener.userId,
+                            name: listener.userName,
+                            avatar: listener.avatar,
+                          });
+                        }}
                       >
-                        {alreadyInvited ? 'On Mic' : '+ Invite'}
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-                );
-              })}
+                        <View style={styles.listenerAv}>
+                          <Text style={styles.listenerInitial}>
+                            {(listener.userName || 'G').charAt(0).toUpperCase()}
+                          </Text>
+                        </View>
+                        <Text style={styles.listenerName}>{listener.userName}</Text>
+                      </TouchableOpacity>
+                      {isSeated ? (
+                        <View style={[styles.inviteBtn, styles.invitedBtn]}>
+                          <Text style={[styles.inviteBtnText, { color: '#05060A' }]}>
+                            On Mic
+                          </Text>
+                        </View>
+                      ) : canInvite ? (
+                        <TouchableOpacity
+                          onPress={() => onInviteListenerToMic(listener)}
+                          style={styles.inviteBtn}
+                        >
+                          <Text style={styles.inviteBtnText}>+ Invite</Text>
+                        </TouchableOpacity>
+                      ) : null}
+                    </View>
+                  );
+                })
+              )}
             </ScrollView>
           </View>
         </View>
