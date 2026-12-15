@@ -1,0 +1,262 @@
+import React, { memo } from 'react';
+import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet } from 'react-native';
+import { ListChecks, Send } from 'lucide-react-native';
+import { ChatMessage } from '../../../types';
+import { FloatingParticle } from '../types';
+import { QUICK_CHIPS, QUICK_REACTIONS } from '../constants';
+
+interface ChatDockProps {
+  messages: ChatMessage[];
+  chatInput: string;
+  setChatInput: (text: string) => void;
+  onSendChat: (overrideText?: string) => void;
+  onQuickReaction: (emoji: string) => void;
+  onVoteTask: () => void;
+  chatScrollRef: any;
+  blockedUsers: string[];
+  blockedUserIds: string[];
+  user: any;
+  equippedChatBubble?: string;
+}
+
+export const ChatDock = memo(function ChatDock({
+  messages,
+  chatInput,
+  setChatInput,
+  onSendChat,
+  onQuickReaction,
+  onVoteTask,
+  chatScrollRef,
+  blockedUsers,
+  blockedUserIds,
+  user,
+  equippedChatBubble,
+}: ChatDockProps) {
+  return (
+    <>
+      <View style={styles.chatAreaWrap}>
+        <ScrollView
+          ref={chatScrollRef}
+          style={styles.chatBox}
+          contentContainerStyle={styles.chatContent}
+          onContentSizeChange={() => chatScrollRef.current?.scrollToEnd({ animated: true })}
+          showsVerticalScrollIndicator={false}
+        >
+          {messages
+            .filter(
+              (m) =>
+                !blockedUsers.includes(m.user) &&
+                !(m.userId && blockedUserIds.includes(m.userId)),
+            )
+            .map((m) => {
+              const isOwnChat =
+                m.kind === 'chat' &&
+                ((m.userId && user?.id && m.userId === user.id) ||
+                  (user?.name && m.user === user.name));
+              const ownBubbleStyle =
+                isOwnChat && equippedChatBubble !== 'default'
+                  ? equippedChatBubble === 'gold'
+                    ? { backgroundColor: 'rgba(245,208,138,0.16)', borderWidth: 1, borderColor: 'rgba(245,208,138,0.45)' }
+                    : equippedChatBubble === 'neon'
+                      ? { backgroundColor: 'rgba(129,140,248,0.18)', borderWidth: 1, borderColor: 'rgba(129,140,248,0.48)' }
+                      : { backgroundColor: 'rgba(251,113,133,0.18)', borderWidth: 1, borderColor: 'rgba(251,113,133,0.48)' }
+                  : undefined;
+              return (
+                <View
+                  key={m.id}
+                  style={[
+                    styles.chatBubble,
+                    m.kind === 'gift' && styles.chatBubbleGift,
+                    m.kind === 'system' && styles.chatBubbleSys,
+                    ownBubbleStyle,
+                  ]}
+                >
+                  <Text style={styles.chatLine}>
+                    {m.vipBadge ? <Text style={styles.vipChatTag}>[{m.vipBadge}] </Text> : null}
+                    <Text
+                      style={[
+                        styles.chatUser,
+                        m.kind === 'gift' && { color: '#F5D08A' },
+                        m.kind === 'system' && { color: '#34D399' },
+                      ]}
+                    >
+                      {m.user}:{' '}
+                    </Text>
+                    {m.text}
+                  </Text>
+                </View>
+              );
+            })}
+        </ScrollView>
+      </View>
+
+      {/* Quick Reaction & Chat Strip */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.reactionBar}
+        contentContainerStyle={styles.reactionBarContent}
+      >
+        {QUICK_REACTIONS.map((emoji) => (
+          <TouchableOpacity
+            key={emoji}
+            style={styles.emojiBtn}
+            onPress={() => onQuickReaction(emoji)}
+          >
+            <Text style={styles.emojiText}>{emoji}</Text>
+          </TouchableOpacity>
+        ))}
+        {QUICK_CHIPS.map((chip) => (
+          <TouchableOpacity
+            key={chip}
+            style={styles.quickChip}
+            onPress={() => onSendChat(chip)}
+          >
+            <Text style={styles.quickChipText}>{chip}</Text>
+          </TouchableOpacity>
+        ))}
+        <TouchableOpacity style={styles.programChip} onPress={onVoteTask}>
+          <ListChecks size={12} color="#F5D08A" />
+          <Text style={styles.programChipText}>Vote Task</Text>
+        </TouchableOpacity>
+      </ScrollView>
+
+      {/* Chat Input */}
+      <View style={styles.chatInputRow}>
+        <TextInput
+          style={styles.input}
+          placeholder="Say something..."
+          placeholderTextColor="#64748B"
+          value={chatInput}
+          onChangeText={setChatInput}
+          onSubmitEditing={() => onSendChat()}
+          returnKeyType="send"
+        />
+        <TouchableOpacity
+          style={styles.sendChatBtn}
+          onPress={() => onSendChat()}
+          hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+          accessibilityRole="button"
+          accessibilityLabel="Send chat message"
+        >
+          <Send size={15} color="#05060A" />
+        </TouchableOpacity>
+      </View>
+    </>
+  );
+});
+
+const styles = StyleSheet.create({
+  chatAreaWrap: {
+    height: 120,
+    marginTop: 6,
+  },
+  chatBox: {
+    flex: 1,
+  },
+  chatContent: {
+    gap: 4,
+    paddingRight: 8,
+  },
+  chatBubble: {
+    backgroundColor: 'rgba(5,6,10,0.55)',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    alignSelf: 'flex-start',
+    maxWidth: '92%',
+  },
+  chatBubbleGift: {
+    backgroundColor: 'rgba(245,208,138,0.12)',
+    borderColor: 'rgba(245,208,138,0.3)',
+    borderWidth: 1,
+  },
+  chatBubbleSys: {
+    backgroundColor: 'rgba(52,211,153,0.12)',
+    borderColor: 'rgba(52,211,153,0.3)',
+    borderWidth: 1,
+  },
+  chatLine: {
+    color: '#E2E8F0',
+    fontSize: 11,
+    lineHeight: 15,
+  },
+  vipChatTag: {
+    color: '#F5D08A',
+    fontWeight: '800',
+    fontSize: 10,
+  },
+  chatUser: {
+    fontWeight: '700',
+    color: '#94A3B8',
+  },
+  reactionBar: {
+    maxHeight: 28,
+    marginTop: 4,
+  },
+  reactionBarContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  emojiBtn: {
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  emojiText: {
+    fontSize: 12,
+  },
+  quickChip: {
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  quickChipText: {
+    color: '#CBD5E1',
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  programChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(245,208,138,0.14)',
+    borderColor: 'rgba(245,208,138,0.35)',
+    borderWidth: 1,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  programChipText: {
+    color: '#F5D08A',
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  chatInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 4,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 2,
+  },
+  input: {
+    flex: 1,
+    color: '#F8FAFC',
+    fontSize: 12,
+    paddingVertical: 4,
+  },
+  sendChatBtn: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: '#F5D08A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});

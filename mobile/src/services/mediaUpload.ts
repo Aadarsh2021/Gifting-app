@@ -1,13 +1,29 @@
 import { NativeModules, Platform } from 'react-native';
-import * as ImageManipulator from 'expo-image-manipulator';
 import { supabase } from './supabase';
 import { ENV } from '../config/env';
+
+function getNativeImageManipulator(): any | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { requireOptionalNativeModule } = require('expo-modules-core');
+    const hasNative =
+      Boolean(requireOptionalNativeModule?.('ExpoImageManipulator')) ||
+      Boolean(NativeModules?.ExpoImageManipulator);
+    if (!hasNative) return null;
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    return require('expo-image-manipulator');
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Compresses and resizes an image before upload.
  */
 export async function compressImage(uri: string, maxSize = 1080): Promise<string> {
   try {
+    const ImageManipulator = getNativeImageManipulator();
+    if (!ImageManipulator?.manipulateAsync) return uri;
     const result = await ImageManipulator.manipulateAsync(
       uri,
       [{ resize: { width: maxSize } }],
@@ -21,8 +37,10 @@ export async function compressImage(uri: string, maxSize = 1080): Promise<string
 
 function getNativeImagePicker(): any | null {
   try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { requireOptionalNativeModule } = require('expo-modules-core');
     const hasNative =
-      Boolean((globalThis as { expo?: { modules?: Record<string, unknown> } })?.expo?.modules?.ExponentImagePicker) ||
+      Boolean(requireOptionalNativeModule?.('ExponentImagePicker')) ||
       Boolean(NativeModules?.ExponentImagePicker);
     if (!hasNative) return null;
     // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -129,14 +147,12 @@ export async function pickAndUploadImage(
     }
 
     const asset = result.assets[0];
-    const uri: string = asset.uri;
-    const response = await fetch(uri);
-    const blob = await response.blob();
-
-    if (blob.size > MAX_PHOTO_SIZE_BYTES) {
+    const uri: string = await compressImage(asset.uri);
+    const knownSize = typeof asset.fileSize === 'number' ? asset.fileSize : null;
+    if (knownSize !== null && knownSize > MAX_PHOTO_SIZE_BYTES) {
       return {
         url: null,
-        error: `Photo size (${(blob.size / (1024 * 1024)).toFixed(1)}MB) exceeds 5MB limit. Please select a smaller photo.`,
+        error: `Photo size (${(knownSize / (1024 * 1024)).toFixed(1)}MB) exceeds 5MB limit. Please select a smaller photo.`,
       };
     }
 
@@ -150,12 +166,20 @@ export async function pickAndUploadImage(
     );
     if (cUrl) return { url: cUrl };
 
-    // Fallback: Supabase Storage
+    // Fallback: Supabase Storage (use ArrayBuffer on React Native for reliable byte upload)
+    const response = await fetch(uri);
+    const arrayBuffer = await response.arrayBuffer();
+    if (arrayBuffer.byteLength > MAX_PHOTO_SIZE_BYTES) {
+      return {
+        url: null,
+        error: `Photo size (${(arrayBuffer.byteLength / (1024 * 1024)).toFixed(1)}MB) exceeds 5MB limit. Please select a smaller photo.`,
+      };
+    }
     const path = `${userId}/${folder}/${Date.now()}.${ext}`;
 
     const { error: uploadError } = await supabase.storage
       .from('media')
-      .upload(path, blob, { contentType: mimeType, upsert: true });
+      .upload(path, arrayBuffer, { contentType: mimeType, upsert: true });
 
     if (uploadError) {
       return { url: null, error: uploadError.message };
@@ -221,9 +245,6 @@ export async function pickAndUploadAudio(
     }
 
     // Native Media Picker via expo-image-picker (requires fresh Dev Build APK)
-    let fileUri: string | null = null;
-    let mimeType = 'video/mp4';
-
     const ImagePicker = getNativeImagePicker();
     if (!ImagePicker?.launchImageLibraryAsync) {
       return {
@@ -242,27 +263,25 @@ export async function pickAndUploadAudio(
       mediaTypes: ['videos'],
       quality: 0.8,
     });
-    if (!result.canceled && result.assets?.[0]?.uri) {
-      fileUri = result.assets[0].uri;
-      mimeType = result.assets[0].mimeType || 'video/mp4';
-    }
-
-    if (!fileUri) {
+    const selectedAsset = !result.canceled ? result.assets?.[0] : undefined;
+    if (!selectedAsset?.uri) {
       return { url: null, durationSec: 0 };
     }
+    const fileUri: string = selectedAsset.uri;
+    const mimeType: string = selectedAsset.mimeType || 'video/mp4';
 
-    const response = await fetch(fileUri);
-    const blob = await response.blob();
-
-    if (blob.size > MAX_AUDIO_SIZE_BYTES) {
+    const knownSize = typeof selectedAsset.fileSize === 'number' ? selectedAsset.fileSize : null;
+    if (knownSize !== null && knownSize > MAX_AUDIO_SIZE_BYTES) {
       return {
         url: null,
         durationSec: 0,
-        error: `Audio size (${(blob.size / (1024 * 1024)).toFixed(1)}MB) exceeds 5MB limit. Please select a shorter voice clip.`,
+        error: `Audio size (${(knownSize / (1024 * 1024)).toFixed(1)}MB) exceeds 5MB limit. Please select a shorter voice clip.`,
       };
     }
 
-    const estSec = Math.min(MAX_AUDIO_DURATION_SEC, Math.max(5, Math.round(blob.size / 16000)));
+    const estSec = knownSize
+      ? Math.min(MAX_AUDIO_DURATION_SEC, Math.max(5, Math.round(knownSize / 16000)))
+      : 15;
 
     // Try Cloudinary First
     const ext = mimeType.split('/')[1] || 'mp4';
@@ -273,12 +292,21 @@ export async function pickAndUploadAudio(
     );
     if (cUrl) return { url: cUrl, durationSec: estSec };
 
-    // Fallback: Supabase Storage
+    // Fallback: Supabase Storage (use ArrayBuffer on React Native)
+    const response = await fetch(fileUri);
+    const arrayBuffer = await response.arrayBuffer();
+    if (arrayBuffer.byteLength > MAX_AUDIO_SIZE_BYTES) {
+      return {
+        url: null,
+        durationSec: 0,
+        error: `Audio size (${(arrayBuffer.byteLength / (1024 * 1024)).toFixed(1)}MB) exceeds 5MB limit. Please select a shorter voice clip.`,
+      };
+    }
     const path = `${userId}/audio/${Date.now()}.${ext}`;
 
     const { error: uploadError } = await supabase.storage
       .from('media')
-      .upload(path, blob, { contentType: mimeType, upsert: true });
+      .upload(path, arrayBuffer, { contentType: mimeType, upsert: true });
 
     if (uploadError) {
       return { url: null, durationSec: 0, error: uploadError.message };

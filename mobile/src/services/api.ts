@@ -2,7 +2,7 @@ import { ENV } from '../config/env';
 import { getSupabaseAccessToken, supabase } from './supabase';
 import type { UserProfile } from '../store/useAppStore';
 
-const REQUEST_TIMEOUT_MS = 8000;
+const REQUEST_TIMEOUT_MS = 15000;
 
 async function fetchWithTimeout(
   url: string,

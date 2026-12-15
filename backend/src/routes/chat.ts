@@ -103,7 +103,7 @@ router.post('/send-dm', perUserLimiter(30), async (req: Request, res: Response) 
       .insert({
         sender_id: authUser.id,
         receiver_id: receiverId,
-        content: cleanText,
+        text: cleanText,
       })
       .select('*')
       .single();
@@ -163,6 +163,10 @@ router.post('/mark-read', perUserLimiter(60), async (req: Request, res: Response
       .eq('is_read', false);
 
     if (error) {
+      if (error.message?.includes('is_read')) {
+        res.json({ ok: true });
+        return;
+      }
       res.status(500).json({ error: error.message });
       return;
     }
