@@ -1,8 +1,17 @@
-export const COIN_PACKS: Record<string, { inr: number; coins: number }> = {
-  p1: { inr: 49, coins: 500 },
-  p2: { inr: 199, coins: 2200 },
-  p3: { inr: 499, coins: 5800 },
-  p4: { inr: 999, coins: 12000 },
+export interface CoinPackConfig {
+  inr: number;
+  coins: number;
+  baseCoins: number;
+  bonusCoins: number;
+  bonusLabel: string;
+  popular?: boolean;
+}
+
+export const COIN_PACKS: Record<string, CoinPackConfig> = {
+  p1: { inr: 49, coins: 500, baseCoins: 500, bonusCoins: 0, bonusLabel: '' },
+  p2: { inr: 199, coins: 2200, baseCoins: 2000, bonusCoins: 200, bonusLabel: '+10% Bonus' },
+  p3: { inr: 499, coins: 5800, baseCoins: 5000, bonusCoins: 800, bonusLabel: '+15% Bonus', popular: true },
+  p4: { inr: 999, coins: 12000, baseCoins: 10000, bonusCoins: 2000, bonusLabel: '+20% Bonus' },
 };
 
 export const VIP_TIERS: Record<number, { cost: number; days: number }> = {
@@ -60,15 +69,20 @@ export const CP_PRICE = 199;
 
 export const REFERRAL_BONUS = 250;
 
-export const GIFT_CATALOG: Record<number, { name: string; coinCost: number; isLucky: boolean; maxMultiplier: number }> = {
-  1: { name: 'Rose', coinCost: 10, isLucky: false, maxMultiplier: 1 },
-  2: { name: 'Chai Cup', coinCost: 25, isLucky: false, maxMultiplier: 1 },
-  3: { name: 'Heart Mic', coinCost: 99, isLucky: false, maxMultiplier: 1 },
-  4: { name: 'Lucky Crown', coinCost: 100, isLucky: true, maxMultiplier: 50 },
-  5: { name: 'Lucky Diya', coinCost: 250, isLucky: true, maxMultiplier: 25 },
-  6: { name: 'Sports Car', coinCost: 2000, isLucky: false, maxMultiplier: 1 },
-  7: { name: 'Royal Castle', coinCost: 10000, isLucky: false, maxMultiplier: 1 },
-  8: { name: 'Golden Jet', coinCost: 25000, isLucky: false, maxMultiplier: 1 },
+export type GiftStoreCategory = 'Luxury' | 'Effects' | 'Festival';
+
+export const GIFT_CATALOG: Record<
+  number,
+  { name: string; coinCost: number; isLucky: boolean; maxMultiplier: number; category: GiftStoreCategory }
+> = {
+  1: { name: 'Rose', coinCost: 10, isLucky: false, maxMultiplier: 1, category: 'Festival' },
+  2: { name: 'Chai Cup', coinCost: 25, isLucky: false, maxMultiplier: 1, category: 'Festival' },
+  3: { name: 'Heart Mic', coinCost: 99, isLucky: false, maxMultiplier: 1, category: 'Effects' },
+  4: { name: 'Lucky Crown', coinCost: 100, isLucky: true, maxMultiplier: 50, category: 'Effects' },
+  5: { name: 'Lucky Diya', coinCost: 250, isLucky: true, maxMultiplier: 25, category: 'Festival' },
+  6: { name: 'Sports Car', coinCost: 2000, isLucky: false, maxMultiplier: 1, category: 'Luxury' },
+  7: { name: 'Royal Castle', coinCost: 10000, isLucky: false, maxMultiplier: 1, category: 'Luxury' },
+  8: { name: 'Golden Jet', coinCost: 25000, isLucky: false, maxMultiplier: 1, category: 'Luxury' },
 };
 
 export const DAILY_TASK_CATALOG = [

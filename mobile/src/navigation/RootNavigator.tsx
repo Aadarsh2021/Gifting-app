@@ -36,6 +36,9 @@ import WalletScreen from '../screens/WalletScreen';
 import MomentsScreen from '../screens/MomentsScreen';
 import ChatScreen from '../screens/ChatScreen';
 import NotFoundScreen from '../screens/NotFoundScreen';
+import RankingsScreen from '../screens/RankingsScreen';
+import WalletRechargeScreen from '../screens/WalletRechargeScreen';
+import GiftsStoreScreen from '../screens/GiftsStoreScreen';
 import GoLiveLauncher from '../screens/GoLiveLauncher';
 import BootSplash from '../components/BootSplash';
 import { useAppStore } from '../store/useAppStore';
@@ -58,6 +61,9 @@ export type RootStackParamList = {
     videoLayout?: VideoLayoutMode;
     notice?: string;
   };
+  Rankings: undefined;
+  WalletRecharge: undefined;
+  GiftsStore: undefined;
   NotFound: undefined;
 };
 
@@ -103,6 +109,9 @@ const SafeChatScreen = withFeatureBoundary(ChatScreen, 'Chat');
 const SafeWalletScreen = withFeatureBoundary(WalletScreen, 'Profile & Wallet');
 const SafeAuthScreen = withFeatureBoundary(AuthScreen, 'Sign In');
 const SafeVoiceRoomScreen = withFeatureBoundary(VoiceRoomScreen, 'Live Room');
+const SafeRankingsScreen = withFeatureBoundary(RankingsScreen, 'Rankings');
+const SafeWalletRechargeScreen = withFeatureBoundary(WalletRechargeScreen, 'My Wallet');
+const SafeGiftsStoreScreen = withFeatureBoundary(GiftsStoreScreen, 'Gifts Store');
 const SafeNotFoundScreen = withFeatureBoundary(NotFoundScreen, 'Page');
 
 function MainTabs() {
@@ -115,8 +124,8 @@ function MainTabs() {
       screenOptions={{
         headerShown: false,
         tabBarStyle: {
-          backgroundColor: '#05060A',
-          borderTopColor: 'rgba(255,255,255,0.07)',
+          backgroundColor: '#07060D',
+          borderTopColor: 'rgba(245, 208, 138, 0.18)',
           borderTopWidth: 0.8,
           height: 58 + bottomPad,
           paddingBottom: bottomPad,
@@ -493,6 +502,9 @@ export default function RootNavigator() {
             <>
               <Stack.Screen name="MainTabs" component={MainTabs} />
               {FEATURES.voiceRoom && <Stack.Screen name="VoiceRoom" component={SafeVoiceRoomScreen} />}
+              <Stack.Screen name="Rankings" component={SafeRankingsScreen} />
+              <Stack.Screen name="WalletRecharge" component={SafeWalletRechargeScreen} />
+              <Stack.Screen name="GiftsStore" component={SafeGiftsStoreScreen} />
               <Stack.Screen name="NotFound" component={SafeNotFoundScreen} />
             </>
           )}

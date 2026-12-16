@@ -176,3 +176,94 @@ export function redeemReferralApi(
     fallbackError: 'Failed to redeem referral code',
   });
 }
+
+export interface ServerCoinPack {
+  id: string;
+  inr: number;
+  coins: number;
+  baseCoins: number;
+  bonusCoins: number;
+  bonusLabel: string;
+  popular: boolean;
+}
+
+export interface ServerWalletTx {
+  id: string;
+  title: string;
+  amount: string;
+  kind: 'credit' | 'debit' | 'payout';
+  status: 'paid' | 'pending' | 'failed';
+  createdAt: string;
+  orderId?: string;
+}
+
+export interface ServerGiftItem {
+  id: number;
+  name: string;
+  coinCost: number;
+  isLucky: boolean;
+  maxMultiplier: number;
+  category: 'Luxury' | 'Effects' | 'Festival';
+}
+
+export function fetchCoinPacksApi(): Promise<{
+  packs: ServerCoinPack[];
+  firstRechargeEligible: boolean;
+  currentCoins: number;
+  gatewayConfigured: boolean;
+}> {
+  return apiJson('/api/payments/packs', {
+    fallbackError: 'Failed to load recharge packages',
+  });
+}
+
+export function fetchWalletTransactionsApi(): Promise<{
+  coins: number;
+  points: number;
+  transactions: ServerWalletTx[];
+}> {
+  return apiJson('/api/payments/transactions', {
+    fallbackError: 'Failed to load transaction history',
+  });
+}
+
+export function fetchOrderStatusApi(orderId: string): Promise<{
+  orderId: string;
+  status: string;
+  coins: number;
+  inrAmount: number;
+  userCoins: number;
+}> {
+  return apiJson(`/api/payments/order/${encodeURIComponent(orderId)}/status`, {
+    fallbackError: 'Failed to check order status',
+  });
+}
+
+export function fetchGiftsCatalogApi(): Promise<{
+  gifts: ServerGiftItem[];
+  categories: string[];
+  coins: number;
+}> {
+  return apiJson('/api/economy/gifts', {
+    fallbackError: 'Failed to load gifts catalog',
+  });
+}
+
+export function purchaseStoreGiftApi(params: {
+  giftId: number;
+  quantity: number;
+  idempotencyKey: string;
+}): Promise<{
+  status: string;
+  coins: number;
+  giftId: number;
+  giftName: string;
+  quantity: number;
+  totalCost: number;
+}> {
+  return apiJson('/api/economy/gifts/purchase', {
+    method: 'POST',
+    body: params,
+    fallbackError: 'Failed to complete gift purchase',
+  });
+}

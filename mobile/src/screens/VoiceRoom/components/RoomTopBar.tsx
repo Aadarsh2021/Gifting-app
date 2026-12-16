@@ -1,8 +1,10 @@
 import React, { memo } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
-import { Flag, Palette, ListChecks, Users, X } from 'lucide-react-native';
+import { Crown, Flame, Flag, Palette, ListChecks, Users, X, Music, Star } from 'lucide-react-native';
 import SeatAvatar from './SeatAvatar';
 import { SEAT_AVATARS } from '../constants';
+import { LinearGradient } from '../../../components/LinearGradient';
+import { COLORS } from '../../../theme/tokens';
 
 interface RoomTopBarProps {
   title: string;
@@ -30,7 +32,6 @@ export const RoomTopBar = memo(function RoomTopBar({
   title,
   roomId,
   hostName,
-  hostUserId,
   hostAvatar,
   hostSpeaking = false,
   isRoomHost,
@@ -48,69 +49,118 @@ export const RoomTopBar = memo(function RoomTopBar({
   onExit,
 }: RoomTopBarProps) {
   return (
-    <View style={styles.topBar}>
-      <View style={styles.hostLeft}>
-        <TouchableOpacity style={styles.hostAvatar} onPress={onOpenHostProfile}>
-          <SeatAvatar uri={hostAvatar || SEAT_AVATARS[0]} label={hostName} isSpeaking={hostSpeaking} />
-        </TouchableOpacity>
-        <TouchableOpacity style={{ flexShrink: 1, minWidth: 0 }} onPress={onOpenHostProfile}>
-          <Text style={styles.roomTitle} numberOfLines={1}>
-            {title}
-          </Text>
-          <Text style={styles.roomSub} numberOfLines={1}>
-            {isGameRoom ? '🎮 Game Room • ' : ''}
-            {roomId} • {activeBgm === 'Off' ? 'Clean Audio' : `♪ ${activeBgm}`}
-          </Text>
-        </TouchableOpacity>
-        {isRoomHost ? (
-          <View style={[styles.followPill, styles.hostPill]}>
-            <Text style={[styles.followText, { color: '#F5D08A' }]}>HOST</Text>
-          </View>
-        ) : (
-          <TouchableOpacity
-            onPress={onToggleFollow}
-            style={[styles.followPill, following && styles.followingPill]}
-          >
-            <Text style={[styles.followText, following && { color: '#CBD5E1' }]}>
-              {following ? 'Following' : '+ Follow'}
+    <View style={styles.wrapper}>
+      {/* Primary Row: Host Pill + Action Controls */}
+      <View style={styles.topBar}>
+        <View style={styles.hostPillCard}>
+          <TouchableOpacity style={styles.hostAvatarRing} onPress={onOpenHostProfile}>
+            <SeatAvatar
+              uri={hostAvatar || SEAT_AVATARS[0]}
+              label={hostName}
+              isSpeaking={hostSpeaking}
+            />
+          </TouchableOpacity>
+
+          <TouchableOpacity style={styles.hostMeta} onPress={onOpenHostProfile}>
+            <View style={styles.titleRow}>
+              <Text style={styles.roomTitle} numberOfLines={1}>
+                {title}
+              </Text>
+              <Crown size={11} color={COLORS.goldSoft} />
+            </View>
+            <Text style={styles.roomSub} numberOfLines={1}>
+              {hostName} • ID: {roomId.slice(0, 8)}
             </Text>
           </TouchableOpacity>
-        )}
+
+          {isRoomHost ? (
+            <View style={styles.hostBadge}>
+              <Text style={styles.hostBadgeText}>HOST</Text>
+            </View>
+          ) : (
+            <TouchableOpacity onPress={onToggleFollow} activeOpacity={0.85}>
+              {following ? (
+                <View style={styles.followingPill}>
+                  <Text style={styles.followingText}>Following</Text>
+                </View>
+              ) : (
+                <LinearGradient
+                  colors={['#FDE68A', '#E5A93C']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={styles.followPill}
+                >
+                  <Text style={styles.followText}>+ Follow</Text>
+                </LinearGradient>
+              )}
+            </TouchableOpacity>
+          )}
+        </View>
+
+        <View style={styles.topRight}>
+          {!isRoomHost ? (
+            <TouchableOpacity
+              style={styles.topIconBtn}
+              onPress={onReport}
+              hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
+              accessibilityRole="button"
+              accessibilityLabel="Report room"
+            >
+              <Flag size={13} color="#F87171" />
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity
+              style={styles.topIconBtn}
+              onPress={onStageDeck}
+              hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
+              accessibilityRole="button"
+              accessibilityLabel="Room themes and audio deck"
+            >
+              <Palette size={13} color={COLORS.goldSoft} />
+            </TouchableOpacity>
+          )}
+          {!isCompact ? (
+            <TouchableOpacity
+              style={styles.topIconBtn}
+              onPress={onProgram}
+              hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
+              accessibilityRole="button"
+              accessibilityLabel="Vote next task"
+            >
+              <ListChecks size={13} color={COLORS.goldSoft} />
+            </TouchableOpacity>
+          ) : null}
+          <TouchableOpacity
+            style={styles.closeBtn}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            accessibilityRole="button"
+            accessibilityLabel={isRoomHost ? 'End room' : 'Exit room'}
+            onPress={onExit}
+          >
+            <X size={15} color="#F8FAFC" />
+          </TouchableOpacity>
+        </View>
       </View>
 
-      <View style={styles.topRight}>
-        {!isRoomHost ? (
-          <TouchableOpacity
-            style={styles.topIconBtn}
-            onPress={onReport}
-            hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
-            accessibilityRole="button"
-            accessibilityLabel="Report room"
-          >
-            <Flag size={13} color="#F87171" />
-          </TouchableOpacity>
-        ) : (
-          <TouchableOpacity
-            style={styles.topIconBtn}
-            onPress={onStageDeck}
-            hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
-            accessibilityRole="button"
-            accessibilityLabel="Room themes and audio deck"
-          >
-            <Palette size={13} color="#F5D08A" />
-          </TouchableOpacity>
-        )}
-        {!isCompact ? (
-          <TouchableOpacity
-            style={styles.topIconBtn}
-            onPress={onProgram}
-            hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
-            accessibilityRole="button"
-            accessibilityLabel="Vote next task"
-          >
-            <ListChecks size={13} color="#F5D08A" />
-          </TouchableOpacity>
-        ) : null}
+      {/* Secondary Metric Strip: Heat, Audio/Mode, Listeners */}
+      <View style={styles.metricsRow}>
+        <View style={styles.metricsLeft}>
+          <View style={styles.metricPill}>
+            <Flame size={11} color="#FB923C" />
+            <Text style={styles.metricText}>{liveListeners}</Text>
+          </View>
+          <View style={styles.metricPill}>
+            {isGameRoom ? (
+              <Star size={11} color={COLORS.goldSoft} />
+            ) : (
+              <Music size={11} color={COLORS.neonPurpleGlow} />
+            )}
+            <Text style={styles.metricText} numberOfLines={1}>
+              {isGameRoom ? 'Game Live' : activeBgm === 'Off' ? 'Royal Stage' : activeBgm}
+            </Text>
+          </View>
+        </View>
+
         <TouchableOpacity
           style={styles.viewerPill}
           onPress={onListeners}
@@ -118,17 +168,8 @@ export const RoomTopBar = memo(function RoomTopBar({
           accessibilityRole="button"
           accessibilityLabel="View room listeners"
         >
-          <Users size={11} color="#F8FAFC" />
-          <Text style={styles.viewerText}>{liveListeners}</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={styles.closeBtn}
-          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-          accessibilityRole="button"
-          accessibilityLabel={isRoomHost ? 'End room' : 'Exit room'}
-          onPress={onExit}
-        >
-          <X size={16} color="#F8FAFC" />
+          <Users size={11} color={COLORS.goldSoft} />
+          <Text style={styles.viewerText}>+{liveListeners}</Text>
         </TouchableOpacity>
       </View>
     </View>
@@ -136,51 +177,92 @@ export const RoomTopBar = memo(function RoomTopBar({
 });
 
 const styles = StyleSheet.create({
+  wrapper: {
+    gap: 6,
+  },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
   },
-  hostLeft: {
+  hostPillCard: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
     flexShrink: 1,
     minWidth: 0,
+    backgroundColor: 'rgba(16, 11, 28, 0.84)',
+    borderWidth: 1,
+    borderColor: COLORS.goldBorder,
+    borderRadius: 999,
+    paddingLeft: 4,
+    paddingRight: 5,
+    paddingVertical: 4,
   },
-  hostAvatar: {
-    width: 38,
-    height: 38,
+  hostAvatarRing: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 1.5,
+    borderColor: COLORS.goldSoft,
+    overflow: 'hidden',
+  },
+  hostMeta: {
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
   },
   roomTitle: {
-    color: '#F8FAFC',
-    fontSize: 13.5,
+    color: COLORS.textPrimary,
+    fontSize: 12.5,
     fontWeight: '700',
+    flexShrink: 1,
   },
   roomSub: {
-    color: '#94A3B8',
-    fontSize: 10.5,
+    color: COLORS.textSecondary,
+    fontSize: 10,
     fontWeight: '500',
   },
-  followPill: {
-    paddingHorizontal: 8,
-    paddingVertical: 3.5,
-    borderRadius: 999,
-    backgroundColor: '#F5D08A',
-  },
-  hostPill: {
-    backgroundColor: 'rgba(245,208,138,0.18)',
-    borderColor: 'rgba(245,208,138,0.45)',
+  hostBadge: {
+    backgroundColor: 'rgba(245, 208, 138, 0.16)',
     borderWidth: 1,
+    borderColor: COLORS.goldBorderStrong,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
   },
-  followingPill: {
-    backgroundColor: 'rgba(255,255,255,0.08)',
-  },
-  followText: {
-    color: '#05060A',
+  hostBadgeText: {
+    color: COLORS.goldSoft,
     fontSize: 10,
     fontWeight: '800',
+  },
+  followPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  followText: {
+    color: '#05050A',
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  followingPill: {
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  followingText: {
+    color: '#CBD5E1',
+    fontSize: 10.5,
+    fontWeight: '700',
   },
   topRight: {
     flexDirection: 'row',
@@ -191,30 +273,62 @@ const styles = StyleSheet.create({
     width: 30,
     height: 30,
     borderRadius: 15,
-    backgroundColor: 'rgba(255,255,255,0.08)',
+    backgroundColor: 'rgba(16, 11, 28, 0.84)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  viewerPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 999,
-    backgroundColor: 'rgba(255,255,255,0.08)',
-  },
-  viewerText: {
-    color: '#F8FAFC',
-    fontSize: 11,
-    fontWeight: '700',
   },
   closeBtn: {
     width: 30,
     height: 30,
     borderRadius: 15,
-    backgroundColor: 'rgba(239, 68, 68, 0.25)',
+    backgroundColor: 'rgba(16, 11, 28, 0.84)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.12)',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  metricsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  metricsLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  metricPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(16, 11, 28, 0.78)',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 208, 138, 0.2)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  metricText: {
+    color: '#E2E8F0',
+    fontSize: 10.5,
+    fontWeight: '700',
+  },
+  viewerPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(16, 11, 28, 0.82)',
+    borderWidth: 1,
+    borderColor: COLORS.goldBorder,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  viewerText: {
+    color: COLORS.goldSoft,
+    fontSize: 10.5,
+    fontWeight: '800',
   },
 });

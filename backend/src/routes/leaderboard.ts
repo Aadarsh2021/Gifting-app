@@ -65,13 +65,13 @@ router.get('/', async (req, res) => {
   }
 
   const topHosts = Array.from(userById.values())
-    .map((u) => ({ ...u, score: hostScores.get(u.id) ?? u.charmXp }))
-    .sort((a, b) => b.score - a.score)
+    .map((u) => ({ ...u, score: hostScores.get(u.id) ?? 0 }))
+    .sort((a, b) => b.score - a.score || b.charmXp - a.charmXp)
     .slice(0, 20);
 
   const topGifters = Array.from(userById.values())
-    .map((u) => ({ ...u, score: gifterScores.get(u.id) ?? u.wealthXp }))
-    .sort((a, b) => b.score - a.score)
+    .map((u) => ({ ...u, score: gifterScores.get(u.id) ?? 0 }))
+    .sort((a, b) => b.score - a.score || b.wealthXp - a.wealthXp)
     .slice(0, 20);
 
   res.json({

@@ -9,6 +9,7 @@ import {
   CP_RING_PRICES,
   CP_PRICE,
   REFERRAL_BONUS,
+  GIFT_CATALOG,
 } from '../lib/constants';
 
 const router = Router();
@@ -241,6 +242,106 @@ router.post('/referral/redeem', async (req, res) => {
     status: 'success',
     coins: Number(userRow.coins ?? 0),
     bonus: REFERRAL_BONUS,
+  });
+});
+
+export function validateGiftStorePurchase(
+  giftId: unknown,
+  quantity: unknown,
+  idempotencyKey: unknown,
+):
+  | { ok: true; giftId: number; quantity: number; totalCost: number; giftName: string; idempotencyKey: string }
+  | { ok: false; error: string; status: number } {
+  const gId = Number(giftId);
+  const qty = Number(quantity);
+  const key = typeof idempotencyKey === 'string' ? idempotencyKey.trim() : '';
+
+  if (!Number.isInteger(gId) || !GIFT_CATALOG[gId]) {
+    return { ok: false, error: 'Invalid gift selected', status: 400 };
+  }
+  if (!Number.isInteger(qty) || qty < 1 || qty > 99) {
+    return { ok: false, error: 'Quantity must be between 1 and 99', status: 400 };
+  }
+  if (!key || key.length < 8 || key.length > 120) {
+    return { ok: false, error: 'Valid idempotencyKey is required', status: 400 };
+  }
+
+  const gift = GIFT_CATALOG[gId];
+  return {
+    ok: true,
+    giftId: gId,
+    quantity: qty,
+    totalCost: gift.coinCost * qty,
+    giftName: gift.name,
+    idempotencyKey: key,
+  };
+}
+
+router.get('/gifts', async (req, res) => {
+  const authUser = await requireAuth(req, res);
+  if (!authUser || !supabase) return;
+
+  const { data: userRow } = await supabase
+    .from('users')
+    .select('coins')
+    .eq('id', authUser.id)
+    .maybeSingle();
+
+  const gifts = Object.entries(GIFT_CATALOG).map(([id, g]) => ({
+    id: Number(id),
+    name: g.name,
+    coinCost: g.coinCost,
+    isLucky: g.isLucky,
+    maxMultiplier: g.maxMultiplier,
+    category: g.category,
+  }));
+
+  res.json({
+    gifts,
+    categories: ['All', 'Luxury', 'Effects', 'Festival'],
+    coins: Number(userRow?.coins ?? 0),
+  });
+});
+
+router.post('/gifts/purchase', async (req, res) => {
+  const authUser = await requireAuth(req, res);
+  if (!authUser || !supabase) return;
+
+  const { giftId, quantity, idempotencyKey } = req.body as {
+    giftId?: unknown;
+    quantity?: unknown;
+    idempotencyKey?: unknown;
+  };
+
+  const validated = validateGiftStorePurchase(giftId, quantity, idempotencyKey);
+  if (!validated.ok) {
+    res.status(validated.status).json({ error: validated.error });
+    return;
+  }
+
+  const { data, error } = await supabase.rpc('purchase_store_gift_atomic', {
+    p_user_id: authUser.id,
+    p_gift_id: validated.giftId,
+    p_quantity: validated.quantity,
+    p_total_cost: validated.totalCost,
+    p_idempotency_key: validated.idempotencyKey,
+  });
+
+  if (error) {
+    const msg = error.message || 'Gift purchase failed';
+    const status = /insufficient/i.test(msg) ? 402 : 400;
+    res.status(status).json({ error: msg });
+    return;
+  }
+
+  const result = (data || {}) as { status?: string; coins?: number };
+  res.json({
+    status: result.status || 'ok',
+    coins: Number(result.coins ?? 0),
+    giftId: validated.giftId,
+    giftName: validated.giftName,
+    quantity: validated.quantity,
+    totalCost: validated.totalCost,
   });
 });
 

@@ -12,6 +12,231 @@ import {
 
 const router = Router();
 
+export function verifyRazorpaySignature(
+  orderId: string,
+  paymentId: string,
+  signature: string,
+  keySecret: string,
+): boolean {
+  if (!orderId || !paymentId || !signature || !keySecret) return false;
+  const expectedSig = crypto
+    .createHmac('sha256', keySecret)
+    .update(`${orderId}|${paymentId}`)
+    .digest('hex');
+  const sigBuf = Buffer.from(signature);
+  const expBuf = Buffer.from(expectedSig);
+  return sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf);
+}
+
+export function verifyRazorpayWebhookSignature(
+  rawBody: string,
+  signature: string,
+  webhookSecret: string,
+): boolean {
+  if (!rawBody || !signature || !webhookSecret) return false;
+  const expectedSig = crypto
+    .createHmac('sha256', webhookSecret)
+    .update(rawBody)
+    .digest('hex');
+  const sigBuf = Buffer.from(signature);
+  const expBuf = Buffer.from(expectedSig);
+  return sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf);
+}
+
+router.get('/packs', async (req, res) => {
+  const authUser = await requireAuth(req, res);
+  if (!authUser || !supabase) return;
+
+  const [{ data: userRow }, { count: paidCount }] = await Promise.all([
+    supabase.from('users').select('coins').eq('id', authUser.id).maybeSingle(),
+    supabase
+      .from('coin_orders')
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', authUser.id)
+      .eq('status', 'paid'),
+  ]);
+
+  const packs = Object.entries(COIN_PACKS).map(([id, pack]) => ({
+    id,
+    inr: pack.inr,
+    coins: pack.coins,
+    baseCoins: pack.baseCoins,
+    bonusCoins: pack.bonusCoins,
+    bonusLabel: pack.bonusLabel,
+    popular: Boolean(pack.popular),
+  }));
+
+  res.json({
+    packs,
+    firstRechargeEligible: (paidCount ?? 0) === 0,
+    currentCoins: Number(userRow?.coins ?? 0),
+    gatewayConfigured: Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET),
+  });
+});
+
+router.get('/transactions', async (req, res) => {
+  const authUser = await requireAuth(req, res);
+  if (!authUser || !supabase) return;
+
+  const [{ data: userRow }, { data: orders }, { data: payouts }, { data: gifts }, { data: ledger }] =
+    await Promise.all([
+      supabase.from('users').select('coins, points').eq('id', authUser.id).maybeSingle(),
+      supabase
+        .from('coin_orders')
+        .select('id, pack_id, coins, inr_amount, gateway_order_id, status, created_at')
+        .eq('user_id', authUser.id)
+        .order('created_at', { ascending: false })
+        .limit(25),
+      supabase
+        .from('payout_requests')
+        .select('id, upi_id, inr_amount, points_debited, status, created_at')
+        .eq('user_id', authUser.id)
+        .order('created_at', { ascending: false })
+        .limit(20),
+      supabase
+        .from('gift_transactions')
+        .select('id, sender_id, receiver_id, coins_spent, points_credited, created_at')
+        .or(`sender_id.eq.${authUser.id},receiver_id.eq.${authUser.id}`)
+        .order('created_at', { ascending: false })
+        .limit(20),
+      supabase
+        .from('wallet_ledger')
+        .select('id, entry_type, amount_coins, balance_after, reference_id, created_at')
+        .eq('user_id', authUser.id)
+        .order('created_at', { ascending: false })
+        .limit(25),
+    ]);
+
+  type TxRow = {
+    id: string;
+    title: string;
+    amount: string;
+    kind: 'credit' | 'debit' | 'payout';
+    status: 'paid' | 'pending' | 'failed';
+    createdAt: string;
+    orderId?: string;
+  };
+
+  const items: TxRow[] = [];
+
+  for (const o of orders || []) {
+    const rawStatus = String(o.status || 'created');
+    const status: TxRow['status'] =
+      rawStatus === 'paid' ? 'paid' : rawStatus === 'failed' ? 'failed' : 'pending';
+    items.push({
+      id: `ord-${o.id}`,
+      title: `Coin Recharge (₹${Number(o.inr_amount)})`,
+      amount: `+${Number(o.coins).toLocaleString()} Coins`,
+      kind: 'credit',
+      status,
+      createdAt: String(o.created_at),
+      orderId: o.gateway_order_id ? String(o.gateway_order_id) : undefined,
+    });
+  }
+
+  for (const p of payouts || []) {
+    const rawStatus = String(p.status || 'pending');
+    const status: TxRow['status'] =
+      rawStatus === 'paid' || rawStatus === 'completed'
+        ? 'paid'
+        : rawStatus === 'rejected' || rawStatus === 'failed'
+          ? 'failed'
+          : 'pending';
+    items.push({
+      id: `pay-${p.id}`,
+      title: `Host Payout (${String(p.upi_id || 'UPI')})`,
+      amount: `₹${Number(p.inr_amount).toFixed(2)}`,
+      kind: 'payout',
+      status,
+      createdAt: String(p.created_at),
+    });
+  }
+
+  for (const g of gifts || []) {
+    const isSender = g.sender_id === authUser.id;
+    items.push({
+      id: `gift-${g.id}`,
+      title: isSender ? 'Room Gift Sent' : 'Gift Earnings',
+      amount: isSender
+        ? `-${Number(g.coins_spent).toLocaleString()} Coins`
+        : `+${Number(g.points_credited).toLocaleString()} Pts`,
+      kind: isSender ? 'debit' : 'credit',
+      status: 'paid',
+      createdAt: String(g.created_at),
+    });
+  }
+
+  for (const l of ledger || []) {
+    if (l.entry_type === 'gift_store_purchase') {
+      items.push({
+        id: `led-${l.id}`,
+        title: 'Gifts Store Purchase',
+        amount: `${Number(l.amount_coins).toLocaleString()} Coins`,
+        kind: 'debit',
+        status: 'paid',
+        createdAt: String(l.created_at),
+      });
+    }
+  }
+
+  items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  res.json({
+    coins: Number(userRow?.coins ?? 0),
+    points: Number(userRow?.points ?? 0),
+    transactions: items.slice(0, 40),
+  });
+});
+
+router.get('/order/:orderId/status', async (req, res) => {
+  const authUser = await requireAuth(req, res);
+  if (!authUser || !supabase) return;
+
+  const orderId = String(req.params.orderId || '').trim();
+  if (!orderId) {
+    res.status(400).json({ error: 'Order ID required' });
+    return;
+  }
+
+  const [{ data: orderRow, error }, { data: userRow }] = await Promise.all([
+    supabase
+      .from('coin_orders')
+      .select('id, pack_id, coins, inr_amount, gateway_order_id, status, created_at')
+      .eq('gateway_order_id', orderId)
+      .eq('user_id', authUser.id)
+      .maybeSingle(),
+    supabase.from('users').select('coins').eq('id', authUser.id).maybeSingle(),
+  ]);
+
+  if (error || !orderRow) {
+    res.status(404).json({ error: 'Order not found' });
+    return;
+  }
+
+  let currentStatus = String(orderRow.status || 'created');
+  let currentUserCoins = Number(userRow?.coins ?? 0);
+
+  if (currentStatus === 'created') {
+    const recovered = await recoverOrderFromRazorpay(
+      authUser.id,
+      orderId,
+      Number(orderRow.inr_amount ?? 0),
+    );
+    if (recovered) {
+      currentStatus = recovered.status;
+      currentUserCoins = recovered.userCoins;
+    }
+  }
+
+  res.json({
+    orderId: String(orderRow.gateway_order_id),
+    status: currentStatus,
+    coins: Number(orderRow.coins ?? 0),
+    inrAmount: Number(orderRow.inr_amount ?? 0),
+    userCoins: currentUserCoins,
+  });
+});
+
 router.post('/create-order', async (req, res) => {
   const authUser = await requireAuth(req, res);
   if (!authUser || !supabase) return;
@@ -247,14 +472,7 @@ router.post('/verify', async (req, res) => {
     return;
   }
 
-  const expectedSig = crypto
-    .createHmac('sha256', keySecret)
-    .update(`${razorpay_order_id}|${razorpay_payment_id}`)
-    .digest('hex');
-
-  const sigBuf = Buffer.from(razorpay_signature);
-  const expBuf = Buffer.from(expectedSig);
-  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+  if (!verifyRazorpaySignature(razorpay_order_id, razorpay_payment_id, razorpay_signature, keySecret)) {
     res.status(400).json({ error: 'Invalid payment signature' });
     return;
   }
@@ -284,5 +502,197 @@ router.post('/verify', async (req, res) => {
     coins: Number(result.coins ?? 0),
   });
 });
+
+router.post('/webhook', async (req, res) => {
+  if (!supabase) {
+    res.status(503).json({ error: 'Database unavailable' });
+    return;
+  }
+
+  const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET || '';
+  if (!webhookSecret) {
+    res.status(503).json({ error: 'Webhook secret not configured' });
+    return;
+  }
+
+  const signature = String(req.headers['x-razorpay-signature'] || '');
+  const rawBody =
+    typeof (req as { rawBody?: unknown }).rawBody === 'string'
+      ? String((req as { rawBody?: string }).rawBody)
+      : typeof req.body === 'string'
+        ? req.body
+        : '';
+  if (!rawBody || !verifyRazorpayWebhookSignature(rawBody, signature, webhookSecret)) {
+    res.status(400).json({ error: 'Invalid webhook signature' });
+    return;
+  }
+
+  const result = await processRazorpayWebhook(req.body);
+  if (!result.ok) {
+    res.status(result.status).json({ error: result.error });
+    return;
+  }
+
+  res.json({ ok: true, action: result.action });
+});
+
+export type WebhookProcessResult =
+  | { ok: true; action: 'credited' | 'duplicate' | 'failed_marked' | 'expired_marked' | 'ignored' }
+  | { ok: false; status: number; error: string };
+
+export async function processRazorpayWebhook(
+  payloadBody: unknown,
+  dbClient = supabase,
+): Promise<WebhookProcessResult> {
+  if (!dbClient) {
+    return { ok: false, status: 503, error: 'Database unavailable' };
+  }
+
+  const body = (payloadBody && typeof payloadBody === 'object' ? payloadBody : {}) as {
+    event?: string;
+    payload?: {
+      payment?: {
+        entity?: {
+          id?: string;
+          order_id?: string;
+          amount?: number;
+          currency?: string;
+          status?: string;
+        };
+      };
+      order?: {
+        entity?: {
+          id?: string;
+        };
+      };
+    };
+  };
+
+  const event = String(body.event || '');
+  const paymentEntity = body.payload?.payment?.entity;
+  const gatewayOrderId = String(paymentEntity?.order_id || body.payload?.order?.entity?.id || '');
+  const gatewayPaymentId = String(paymentEntity?.id || '');
+
+  if ((event === 'payment.captured' || event === 'order.paid') && gatewayOrderId && gatewayPaymentId) {
+    const { data: orderRow, error: orderErr } = await dbClient
+      .from('coin_orders')
+      .select('user_id, inr_amount, status')
+      .eq('gateway_order_id', gatewayOrderId)
+      .maybeSingle();
+
+    if (orderErr) {
+      return { ok: false, status: 500, error: orderErr.message };
+    }
+    if (!orderRow?.user_id) {
+      return { ok: true, action: 'ignored' };
+    }
+
+    const expectedPaise = Math.round(Number(orderRow.inr_amount ?? 0) * 100);
+    const paidAmount = Number(paymentEntity?.amount ?? 0);
+    const paidCurrency = String(paymentEntity?.currency || 'INR');
+    if (expectedPaise <= 0 || paidAmount !== expectedPaise || paidCurrency !== 'INR') {
+      logger.warn('payments', 'webhook_amount_mismatch', {
+        gatewayOrderId,
+        expectedPaise,
+        paidAmount,
+        paidCurrency,
+      });
+      return { ok: false, status: 400, error: 'Webhook amount or currency mismatch' };
+    }
+
+    const { data, error: rpcErr } = await dbClient.rpc('credit_coin_order_atomic', {
+      p_user_id: String(orderRow.user_id),
+      p_gateway_order_id: gatewayOrderId,
+      p_gateway_payment_id: gatewayPaymentId,
+    });
+    if (rpcErr) {
+      return { ok: false, status: 500, error: rpcErr.message };
+    }
+    await deleteCheckoutOrderRedis(gatewayOrderId).catch(() => undefined);
+    const rpcStatus = String((data as { status?: string } | null)?.status || 'ok');
+    return { ok: true, action: rpcStatus === 'duplicate' ? 'duplicate' : 'credited' };
+  }
+
+  if (event === 'payment.failed' && gatewayOrderId) {
+    await dbClient
+      .from('coin_orders')
+      .update({ status: 'failed' })
+      .eq('gateway_order_id', gatewayOrderId)
+      .eq('status', 'created');
+    return { ok: true, action: 'failed_marked' };
+  }
+
+  if (event === 'order.expired' && gatewayOrderId) {
+    await dbClient
+      .from('coin_orders')
+      .update({ status: 'expired' })
+      .eq('gateway_order_id', gatewayOrderId)
+      .eq('status', 'created');
+    return { ok: true, action: 'expired_marked' };
+  }
+
+  return { ok: true, action: 'ignored' };
+}
+
+export async function recoverOrderFromRazorpay(
+  userId: string,
+  gatewayOrderId: string,
+  inrAmount: number,
+  options?: {
+    keyId?: string;
+    keySecret?: string;
+    fetchImpl?: typeof fetch;
+    dbClient?: typeof supabase;
+  },
+): Promise<{ status: 'paid'; userCoins: number; coinsCredited: number } | null> {
+  const keyId = options?.keyId ?? process.env.RAZORPAY_KEY_ID ?? '';
+  const keySecret = options?.keySecret ?? process.env.RAZORPAY_KEY_SECRET ?? '';
+  const dbClient = options?.dbClient ?? supabase;
+  const fetchFn = options?.fetchImpl ?? fetch;
+
+  if (!keyId || !keySecret || !dbClient) return null;
+
+  try {
+    const authBasic = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
+    const rzRes = await fetchFn(
+      `https://api.razorpay.com/v1/orders/${encodeURIComponent(gatewayOrderId)}/payments`,
+      {
+        method: 'GET',
+        headers: { Authorization: `Basic ${authBasic}` },
+      },
+    );
+    if (!rzRes.ok) return null;
+
+    const payload = (await rzRes.json()) as {
+      items?: Array<{ id?: string; status?: string; amount?: number; currency?: string }>;
+    };
+    const expectedPaise = Math.round(inrAmount * 100);
+    const captured = (payload.items || []).find(
+      (p) =>
+        p.status === 'captured' &&
+        Number(p.amount) === expectedPaise &&
+        String(p.currency || 'INR') === 'INR' &&
+        Boolean(p.id),
+    );
+    if (!captured?.id) return null;
+
+    const { data, error } = await dbClient.rpc('credit_coin_order_atomic', {
+      p_user_id: userId,
+      p_gateway_order_id: gatewayOrderId,
+      p_gateway_payment_id: captured.id,
+    });
+    if (error) return null;
+
+    await deleteCheckoutOrderRedis(gatewayOrderId).catch(() => undefined);
+    const result = (data || {}) as { coins?: number; coins_credited?: number };
+    return {
+      status: 'paid',
+      userCoins: Number(result.coins ?? 0),
+      coinsCredited: Number(result.coins_credited ?? 0),
+    };
+  } catch {
+    return null;
+  }
+}
 
 export default router;

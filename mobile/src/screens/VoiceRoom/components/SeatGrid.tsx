@@ -1,9 +1,12 @@
 import React, { memo } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, Animated, StyleSheet } from 'react-native';
-import { Mic, MicOff, Lock, Crown, Coins } from 'lucide-react-native';
+import { Mic, MicOff, Lock, Coins } from 'lucide-react-native';
 import SeatAvatar from './SeatAvatar';
 import { SEAT_AVATARS } from '../constants';
 import { SeatInfo } from '../types';
+import { RoyalAvatarFrame } from '../../../components/RoyalAvatarFrame';
+import { LinearGradient } from '../../../components/LinearGradient';
+import { COLORS } from '../../../theme/tokens';
 
 function formatSeatCoins(coins?: number): string {
   if (!coins || coins <= 0) return '0';
@@ -40,144 +43,248 @@ export const SeatGrid = memo(function SeatGrid({
   onSeatPress,
   onSeatLongPress,
 }: SeatGridProps) {
+  const hostSeat = seats.find((s) => s.seatNo === 1) ?? seats[0];
+  const guestSeats = seats.filter((s) => s.seatNo !== hostSeat?.seatNo);
+
   const cols = totalSeats > 15 ? (isTablet ? 6 : 5) : isTablet ? 6 : 4;
   const seatGap = totalSeats > 15 ? 6 : 8;
   const seatItemWidth = Math.floor((containerWidth - seatGap * (cols - 1)) / cols);
   const seatCircleSize = totalSeats > 15 ? (isCompact ? 42 : 46) : isCompact ? 46 : 52;
+  const hostAvatarSize = isShort ? 54 : isCompact ? 60 : 66;
 
   return (
-    <ScrollView
-      showsVerticalScrollIndicator={false}
-      style={totalSeats > 15 ? { maxHeight: isShort ? 172 : 208, flexGrow: 0 } : { flexGrow: 0 }}
-      contentContainerStyle={[styles.seatGrid, { gap: seatGap }]}
-    >
-      {seats.map((seat, idx) => {
-        const isHost = seat.seatNo === 1;
-        const isMe = seat.seatNo === mySeatNo;
-        const myWaveColor =
-          equippedMicWave === 'solar'
-            ? '#F5D08A'
-            : equippedMicWave === 'neon'
-              ? '#818CF8'
-              : equippedMicWave === 'crimson'
-                ? '#FB7185'
-                : '#34D399';
-        const ringColor = isMe
-          ? myWaveColor
-          : isHost
-            ? '#F5D08A'
-            : seat.speaking
-              ? seat.seatNo % 2 === 0
-                ? '#818CF8'
-                : '#F472B6'
-              : 'rgba(255,255,255,0.12)';
-
-        return (
-          <TouchableOpacity
-            key={seat.seatNo}
-            style={[styles.seatItem, { width: seatItemWidth }]}
-            activeOpacity={0.82}
-            onPress={() => onSeatPress(seat)}
-            onLongPress={() => onSeatLongPress(seat.seatNo)}
-          >
-            <View
-              style={[
-                styles.seatCircleWrap,
-                { width: seatCircleSize + 6, height: seatCircleSize + 6 },
-              ]}
-            >
-              {seat.speaking && seat.userId ? (
-                <Animated.View
-                  style={[
-                    styles.speakHalo,
-                    {
-                      width: seatCircleSize + 6,
-                      height: seatCircleSize + 6,
-                      borderRadius: (seatCircleSize + 6) / 2,
-                      borderColor: ringColor,
-                      opacity: speakPulse,
-                    },
-                  ]}
+    <View style={styles.stageWrap}>
+      {/* Hero Host Seat #1 */}
+      {hostSeat ? (
+        <TouchableOpacity
+          style={styles.heroHostWrap}
+          activeOpacity={0.86}
+          onPress={() => onSeatPress(hostSeat)}
+          onLongPress={() => onSeatLongPress(hostSeat.seatNo)}
+        >
+          <View style={styles.heroFrameBox}>
+            <RoyalAvatarFrame size={hostAvatarSize} variant="gold" showCrown showLaurels>
+              {hostSeat.userId ? (
+                <SeatAvatar
+                  uri={
+                    hostSeat.seatNo !== mySeatNo
+                      ? hostSeat.avatar || SEAT_AVATARS[0]
+                      : undefined
+                  }
+                  label={hostSeat.userName}
+                  isSpeaking={hostSeat.speaking}
                 />
-              ) : null}
+              ) : (
+                <Mic size={20} color={COLORS.goldSoft} />
+              )}
+            </RoyalAvatarFrame>
+            {seatReactions[hostSeat.seatNo] ? (
+              <View style={styles.heroReactionBubble}>
+                <Text style={{ fontSize: 16 }}>{seatReactions[hostSeat.seatNo]}</Text>
+              </View>
+            ) : null}
+          </View>
+
+          <LinearGradient
+            colors={['#7E22CE', '#4C1D95']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.hostRolePill}
+          >
+            <Text style={styles.hostRoleText}>Host</Text>
+          </LinearGradient>
+
+          <Text style={styles.heroHostName} numberOfLines={1}>
+            {hostSeat.seatNo === mySeatNo ? 'You (Host)' : hostSeat.userName || 'Host'}
+          </Text>
+
+          {hostSeat.userId && (hostSeat.coinsEarned ?? 0) > 0 ? (
+            <View style={styles.coinTag}>
+              <Coins size={8.5} color={COLORS.goldSoft} />
+              <Text style={styles.coinTagText}>{formatSeatCoins(hostSeat.coinsEarned)}</Text>
+            </View>
+          ) : null}
+        </TouchableOpacity>
+      ) : null}
+
+      {/* Guest Circular Golden Seats Grid */}
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        style={
+          totalSeats > 15
+            ? { maxHeight: isShort ? 156 : 192, flexGrow: 0 }
+            : { maxHeight: isShort ? 154 : 186, flexGrow: 0 }
+        }
+        contentContainerStyle={[styles.seatGrid, { gap: seatGap }]}
+      >
+        {guestSeats.map((seat, idx) => {
+          const isMe = seat.seatNo === mySeatNo;
+          const myWaveColor =
+            equippedMicWave === 'solar'
+              ? COLORS.goldSoft
+              : equippedMicWave === 'neon'
+                ? COLORS.neonPurpleGlow
+                : equippedMicWave === 'crimson'
+                  ? '#FB7185'
+                  : '#34D399';
+          const ringColor = isMe
+            ? myWaveColor
+            : seat.speaking
+              ? '#FDE047'
+              : seat.userId
+                ? COLORS.goldSoft
+                : 'rgba(245, 208, 138, 0.34)';
+
+          const displayNo = seat.seatNo - 1;
+
+          return (
+            <TouchableOpacity
+              key={seat.seatNo}
+              style={[styles.seatItem, { width: seatItemWidth }]}
+              activeOpacity={0.82}
+              onPress={() => onSeatPress(seat)}
+              onLongPress={() => onSeatLongPress(seat.seatNo)}
+            >
               <View
                 style={[
-                  styles.seatCircle,
-                  {
-                    width: seatCircleSize,
-                    height: seatCircleSize,
-                    borderRadius: seatCircleSize / 2,
-                    borderColor: ringColor,
-                  },
+                  styles.seatCircleWrap,
+                  { width: seatCircleSize + 6, height: seatCircleSize + 6 },
                 ]}
               >
-                {seat.userId ? (
-                  <SeatAvatar
-                    uri={!isMe ? (seat.avatar || SEAT_AVATARS[idx % SEAT_AVATARS.length]) : undefined}
-                    label={seat.userName}
-                    isSpeaking={seat.speaking}
+                {seat.speaking && seat.userId ? (
+                  <Animated.View
+                    style={[
+                      styles.speakHalo,
+                      {
+                        width: seatCircleSize + 6,
+                        height: seatCircleSize + 6,
+                        borderRadius: (seatCircleSize + 6) / 2,
+                        borderColor: ringColor,
+                        opacity: speakPulse,
+                      },
+                    ]}
                   />
-                ) : seat.locked ? (
-                  <Lock size={15} color="#F5D08A" />
-                ) : (
-                  <Mic size={15} color="#64748B" />
-                )}
-              </View>
-              {isHost ? (
-                <View style={styles.crownPin}>
-                  <Crown size={9} color="#05060A" />
+                ) : null}
+                <View
+                  style={[
+                    styles.seatCircle,
+                    {
+                      width: seatCircleSize,
+                      height: seatCircleSize,
+                      borderRadius: seatCircleSize / 2,
+                      borderColor: ringColor,
+                    },
+                  ]}
+                >
+                  {seat.userId ? (
+                    <SeatAvatar
+                      uri={!isMe ? seat.avatar || SEAT_AVATARS[(idx + 1) % SEAT_AVATARS.length] : undefined}
+                      label={seat.userName}
+                      isSpeaking={seat.speaking}
+                    />
+                  ) : seat.locked ? (
+                    <Lock size={14} color={COLORS.goldSoft} />
+                  ) : (
+                    <Mic size={14} color="rgba(245, 208, 138, 0.55)" />
+                  )}
                 </View>
-              ) : seat.userId && seat.muted ? (
-                <View style={styles.mutePin}>
-                  <MicOff size={9} color="#FFFFFF" />
-                </View>
-              ) : null}
-              {seatReactions[seat.seatNo] ? (
-                <View style={styles.seatReactionBubble}>
-                  <Text style={{ fontSize: 15 }}>{seatReactions[seat.seatNo]}</Text>
-                </View>
-              ) : null}
-            </View>
 
-            <View
-              style={[
-                styles.seatBadge,
-                isHost && { backgroundColor: '#F5D08A' },
-                isMe && { backgroundColor: '#34D399' },
-              ]}
-            >
+                {seat.userId ? (
+                  <View style={[styles.micBadgePin, seat.muted && styles.mutePin]}>
+                    {seat.muted ? (
+                      <MicOff size={8.5} color="#FFFFFF" />
+                    ) : (
+                      <Mic size={8.5} color={COLORS.goldSoft} />
+                    )}
+                  </View>
+                ) : null}
+
+                {seatReactions[seat.seatNo] ? (
+                  <View style={styles.seatReactionBubble}>
+                    <Text style={{ fontSize: 14 }}>{seatReactions[seat.seatNo]}</Text>
+                  </View>
+                ) : null}
+              </View>
+
               <Text
                 style={[
                   styles.seatLabel,
-                  (isHost || isMe) && { color: '#05060A' },
+                  isMe && { color: '#34D399', fontWeight: '800' },
                 ]}
                 numberOfLines={1}
               >
-                {isHost ? 'Host' : isMe ? 'You' : seat.userName}
+                {displayNo} {isMe ? 'You' : seat.userName}
               </Text>
-            </View>
 
-            {seat.userId ? (
-              <View style={styles.seatCoinsPill}>
-                <Coins size={8} color="#F5D08A" />
-                <Text style={styles.seatCoinsText}>{formatSeatCoins(seat.coinsEarned)}</Text>
-              </View>
-            ) : null}
-          </TouchableOpacity>
-        );
-      })}
-    </ScrollView>
+              {seat.userId && (seat.coinsEarned ?? 0) > 0 ? (
+                <View style={styles.coinTag}>
+                  <Coins size={8} color={COLORS.goldSoft} />
+                  <Text style={styles.coinTagText}>{formatSeatCoins(seat.coinsEarned)}</Text>
+                </View>
+              ) : null}
+            </TouchableOpacity>
+          );
+        })}
+      </ScrollView>
+    </View>
   );
 });
 
 const styles = StyleSheet.create({
+  stageWrap: {
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 2,
+  },
+  heroHostWrap: {
+    alignItems: 'center',
+    marginBottom: 2,
+  },
+  heroFrameBox: {
+    position: 'relative',
+    alignItems: 'center',
+  },
+  heroReactionBubble: {
+    position: 'absolute',
+    top: 4,
+    right: -4,
+    backgroundColor: 'rgba(13, 10, 22, 0.92)',
+    borderRadius: 14,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderWidth: 1,
+    borderColor: COLORS.goldBorderStrong,
+  },
+  hostRolePill: {
+    marginTop: -12,
+    paddingHorizontal: 12,
+    paddingVertical: 2.5,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: COLORS.goldBorderStrong,
+  },
+  hostRoleText: {
+    color: '#F8FAFC',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.3,
+  },
+  heroHostName: {
+    color: COLORS.textPrimary,
+    fontSize: 12.5,
+    fontWeight: '700',
+    marginTop: 3,
+    maxWidth: 150,
+  },
   seatGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    justifyContent: 'flex-start',
+    justifyContent: 'center',
+    marginTop: 2,
   },
   seatItem: {
     alignItems: 'center',
+    gap: 3,
   },
   seatCircleWrap: {
     alignItems: 'center',
@@ -189,65 +296,60 @@ const styles = StyleSheet.create({
     borderWidth: 2,
   },
   seatCircle: {
-    backgroundColor: '#0D0F18',
-    borderWidth: 1.5,
+    backgroundColor: 'rgba(18, 11, 30, 0.82)',
+    borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
   },
-  crownPin: {
+  micBadgePin: {
     position: 'absolute',
-    top: -2,
-    right: -2,
-    backgroundColor: '#F5D08A',
-    width: 14,
-    height: 14,
-    borderRadius: 7,
+    bottom: 0,
+    right: 1,
+    width: 17,
+    height: 17,
+    borderRadius: 8.5,
+    backgroundColor: '#1E1132',
     alignItems: 'center',
     justifyContent: 'center',
+    borderWidth: 1.2,
+    borderColor: COLORS.goldBorderStrong,
   },
   mutePin: {
-    position: 'absolute',
-    bottom: -2,
-    right: -2,
-    backgroundColor: '#EF4444',
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: '#B91C1C',
+    borderColor: '#05050A',
   },
   seatReactionBubble: {
     position: 'absolute',
-    top: -12,
-    alignSelf: 'center',
-    backgroundColor: 'rgba(5,6,10,0.85)',
+    top: -6,
+    right: -4,
+    backgroundColor: 'rgba(13, 10, 22, 0.92)',
+    borderRadius: 12,
     paddingHorizontal: 4,
     paddingVertical: 1,
-    borderRadius: 8,
-  },
-  seatBadge: {
-    backgroundColor: 'rgba(255,255,255,0.08)',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 999,
-    marginTop: 4,
-    maxWidth: '100%',
+    borderWidth: 1,
+    borderColor: COLORS.goldBorder,
   },
   seatLabel: {
-    color: '#CBD5E1',
-    fontSize: 9.5,
+    color: '#E2E8F0',
+    fontSize: 10.5,
     fontWeight: '600',
+    textAlign: 'center',
   },
-  seatCoinsPill: {
+  coinTag: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 2,
-    marginTop: 2,
+    backgroundColor: 'rgba(245, 208, 138, 0.14)',
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    borderRadius: 999,
+    borderWidth: 0.8,
+    borderColor: COLORS.goldBorder,
   },
-  seatCoinsText: {
-    color: '#F5D08A',
-    fontSize: 9,
+  coinTagText: {
+    color: COLORS.goldSoft,
+    fontSize: 8.5,
     fontWeight: '700',
   },
 });

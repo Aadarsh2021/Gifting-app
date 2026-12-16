@@ -17,7 +17,6 @@ import CachedImage from '../components/CachedImage';
 import { FeatureErrorBoundary } from '../components/FeatureErrorBoundary';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { RouteProp, useNavigation, useRoute } from '@react-navigation/native';
-import { LinearGradient } from '../components/LinearGradient';
 import { AndroidAudioTypePresets, AudioSession, LiveKitRoom, useLocalParticipant, useRoomContext, useTracks } from '../services/livekit';
 import type { TrackReference } from '@livekit/components-react';
 import { ConnectionState, RoomEvent, Track } from 'livekit-client';
@@ -67,6 +66,7 @@ import { RoomTopBar } from './VoiceRoom/components/RoomTopBar';
 import { SeatGrid } from './VoiceRoom/components/SeatGrid';
 import { ChatDock } from './VoiceRoom/components/ChatDock';
 import { BottomDock } from './VoiceRoom/components/BottomDock';
+import { PalaceBackdrop } from './VoiceRoom/components/PalaceBackdrop';
 import { PKBar } from './VoiceRoom/components/PKBar';
 import { VideoStage } from './VoiceRoom/components/VideoStage';
 import { GiftOverlays } from './VoiceRoom/components/GiftOverlays';
@@ -707,12 +707,7 @@ export default function VoiceRoomScreen() {
       style={styles.screen}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <LinearGradient
-        colors={wallpaper.colors}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={StyleSheet.absoluteFillObject}
-      />
+      <PalaceBackdrop wallpaperColors={wallpaper.colors} />
 
       <TouchableOpacity
         activeOpacity={1}
@@ -1241,19 +1236,19 @@ const styles = StyleSheet.create({
   noticePill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    alignSelf: 'flex-start',
-    backgroundColor: 'rgba(17, 19, 29, 0.72)',
+    gap: 7,
+    alignSelf: 'stretch',
+    backgroundColor: 'rgba(24, 14, 34, 0.86)',
     borderWidth: 1,
-    borderColor: 'rgba(245, 208, 138, 0.25)',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 10,
+    borderColor: 'rgba(245, 208, 138, 0.42)',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 12,
     marginBottom: 6,
   },
   noticePillText: {
-    color: '#E2E8F0',
-    fontSize: 11,
+    color: '#FEF3C7',
+    fontSize: 11.5,
     fontWeight: '600',
     flexShrink: 1,
   },
