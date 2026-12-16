@@ -1254,7 +1254,7 @@ const styles = StyleSheet.create({
   },
   connectingOverlay: {
     position: 'absolute',
-    top: 60,
+    top: 140,
     alignSelf: 'center',
     flexDirection: 'row',
     alignItems: 'center',

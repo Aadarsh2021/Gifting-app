@@ -35,6 +35,7 @@ import {
   Plus,
   Bell,
   Flag,
+  MessageCircle,
 } from 'lucide-react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { COLORS, RADIUS, SPACING } from '../theme/tokens';
@@ -67,57 +68,15 @@ interface ChatThread {
   badge: string;
   avatar: string;
   online: boolean;
+  isGroup?: boolean;
   unread: number;
   time: string;
   messages: DmMessage[];
 }
 
-const INITIAL_THREADS: ChatThread[] = [
-  {
-    id: 't1',
-    name: 'Ananya',
-    badge: 'VIP 4',
-    avatar: 'https://i.pravatar.cc/120?u=indigo-riya',
-    online: true,
-    unread: 2,
-    time: '2m',
-    messages: [
-      { id: 'm1', fromMe: false, text: 'Join Bollywood Jam — 15 seats open!', time: '2:12 PM' },
-      { id: 'm2', fromMe: false, text: 'Need a co-host for tonight PK.', time: '2:14 PM' },
-    ],
-  },
-  {
-    id: 't2',
-    name: 'Kabir',
-    badge: 'Mumbai Mavericks',
-    avatar: 'https://i.pravatar.cc/120?u=indigo-kabir',
-    online: true,
-    unread: 1,
-    time: '14m',
-    messages: [
-      { id: 'm3', fromMe: false, text: 'Ready for 1v1 PK tonight at 9 PM?', time: '2:00 PM' },
-    ],
-  },
-  {
-    id: 't3',
-    name: 'Simran',
-    badge: 'Game Host',
-    avatar: 'https://i.pravatar.cc/120?u=indigo-simran',
-    online: false,
-    unread: 0,
-    time: '1h',
-    messages: [
-      { id: 'm4', fromMe: true, text: 'Great Ludo & Greedy session!', time: '1:05 PM' },
-      { id: 'm5', fromMe: false, text: 'Same time tomorrow.', time: '1:10 PM' },
-    ],
-  },
-];
 
-const SYSTEM_ALERTS = [
-  { id: 's1', title: 'Welcome Gift', body: '5,000 coins credited to your Indigo wallet.', time: 'Today' },
-  { id: 's2', title: 'Weekly PK Pool', body: 'Mumbai Mavericks are #1 on the Family board.', time: 'Yesterday' },
-  { id: 's3', title: 'Payout Settled', body: '₹1,200 IMPS transfer completed.', time: '2d ago' },
-];
+
+
 
 function ThreadAvatar({ uri, name }: { uri: string; name: string }) {
   const [failed, setFailed] = useState(false);
@@ -135,17 +94,15 @@ function ThreadAvatar({ uri, name }: { uri: string; name: string }) {
 }
 
 const QUICK_REPLIES = ['Join my room', 'Ready for PK?', 'On my way'];
-const NEW_CONTACTS: { partnerId?: string; name: string; badge: string; avatar: string }[] = [
-  { name: 'Riya', badge: 'Shayari Host', avatar: 'https://i.pravatar.cc/120?u=indigo-riya2' },
-  { name: 'Aarav', badge: 'VIP 6', avatar: 'https://i.pravatar.cc/120?u=indigo-aarav' },
-  { name: 'Meera', badge: 'Singer', avatar: 'https://i.pravatar.cc/120?u=indigo-meera' },
-];
+
 
 export default function ChatScreen() {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const {
     user,
+    rooms,
+    followingIds,
     blockedUsers,
     blockedUserIds,
     activeCallSession,
@@ -156,7 +113,8 @@ export default function ChatScreen() {
     setDmBanner,
   } = useAppStore();
 
-  const [inboxTab, setInboxTab] = useState<'Chats' | 'System'>('Chats');
+  const [inboxTab, setInboxTab] = useState<'All' | 'Friends' | 'Groups'>('All');
+  const [searchOpen, setSearchOpen] = useState(false);
   const [threads, setThreads] = useState<ChatThread[]>([]);
   const [remoteContacts, setRemoteContacts] = useState<
     { partnerId?: string; name: string; badge: string; avatar: string }[]
@@ -555,6 +513,12 @@ export default function ChatScreen() {
         setRemoteContacts(contactsList);
       }
 
+      const isPartnerOnline = (pid?: string) => {
+        if (!pid) return false;
+        const liveRooms = useAppStore.getState().rooms;
+        return liveRooms.some((r) => r.hostId === pid);
+      };
+
       const grouped = new Map<string, ChatThread>();
       for (const m of dmRes.data ?? []) {
         const senderId = String(m.sender_id);
@@ -572,7 +536,7 @@ export default function ChatScreen() {
           name: info.name,
           badge: info.badge,
           avatar: info.avatar,
-          online: true,
+          online: isPartnerOnline(partnerId),
           unread: 0,
           time: msgTime,
           messages: [],
@@ -653,13 +617,29 @@ export default function ChatScreen() {
         !blockedUsers.includes(t.name) &&
         !(t.partnerId && blockedUserIds.includes(t.partnerId)),
     );
-    if (!q) return unblocked;
-    return unblocked.filter(
-      (t) =>
+    const byTab = unblocked.filter((t) => {
+      if (inboxTab === 'Friends') {
+        return (
+          !t.isGroup &&
+          ((Boolean(t.partnerId) && followingIds.includes(t.partnerId!)) ||
+            followingIds.includes(t.name))
+        );
+      }
+      if (inboxTab === 'Groups') {
+        return Boolean(t.isGroup);
+      }
+      return true;
+    });
+    if (!q) return byTab;
+    return byTab.filter((t) => {
+      const lastText = t.messages[t.messages.length - 1]?.text ?? '';
+      return (
         t.name.toLowerCase().includes(q) ||
-        t.badge.toLowerCase().includes(q),
-    );
-  }, [threads, query, blockedUsers, blockedUserIds]);
+        t.badge.toLowerCase().includes(q) ||
+        lastText.toLowerCase().includes(q)
+      );
+    });
+  }, [threads, query, inboxTab, followingIds, blockedUsers, blockedUserIds]);
 
   const activeThread = useMemo(
     () => threads.find((t) => t.id === activeId) ?? null,
@@ -694,13 +674,16 @@ export default function ChatScreen() {
       return;
     }
     const id = contact.partnerId ? `dm-${contact.partnerId}` : `t-${Date.now()}`;
+    const livePartner = Boolean(
+      contact.partnerId && rooms.some((r) => r.hostId === contact.partnerId),
+    );
     const created: ChatThread = {
       id,
       partnerId: contact.partnerId,
       name: contact.name,
       badge: contact.badge,
       avatar: contact.avatar,
-      online: true,
+      online: livePartner,
       unread: 0,
       time: 'Now',
       messages: contact.partnerId
@@ -765,146 +748,133 @@ export default function ChatScreen() {
     }, 850);
   };
 
-  return (
+    return (
     <View style={styles.screen}>
       <AppBackground />
       <View style={[styles.shell, { paddingTop: Math.max(insets.top + 8, 16) }]}>
         {/* Header */}
         <View style={[styles.headerRow, { paddingHorizontal: horizontalPad }]}>
-          <Text style={styles.chatHeader}>Messages</Text>
-          <TouchableOpacity
-            style={styles.newChatBtn}
-            onPress={() => setNewChatOpen(true)}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-            accessibilityRole="button"
-            accessibilityLabel="Start new chat"
-          >
-            <Plus size={16} color="#05060A" />
-          </TouchableOpacity>
+          <Text style={[styles.chatHeader, { color: '#F5D08A' }]}>Chats</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
+            <TouchableOpacity
+              onPress={() => {
+                setSearchOpen((prev) => {
+                  if (prev) setQuery('');
+                  return !prev;
+                });
+              }}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              accessibilityLabel="Search conversations"
+            >
+              <Search size={22} color={searchOpen ? '#F5D08A' : '#CBD5E1'} />
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => setNewChatOpen(true)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} accessibilityLabel="New conversation">
+              <Plus size={24} color="#CBD5E1" />
+            </TouchableOpacity>
+          </View>
         </View>
+
+        {searchOpen ? (
+          <View style={{ paddingHorizontal: horizontalPad, marginBottom: 10 }}>
+            <View style={[styles.searchBar, { borderWidth: 1, borderColor: 'rgba(245,208,138,0.25)' }]}>
+              <Search size={16} color="#94A3B8" />
+              <TextInput
+                value={query}
+                onChangeText={setQuery}
+                placeholder="Search chats by name or message..."
+                placeholderTextColor="#64748B"
+                style={styles.searchInput}
+                autoFocus
+                returnKeyType="search"
+              />
+              {query.length > 0 ? (
+                <TouchableOpacity
+                  onPress={() => setQuery('')}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  accessibilityLabel="Clear search"
+                >
+                  <X size={16} color="#94A3B8" />
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          </View>
+        ) : null}
 
         {/* Inbox Tabs */}
         <View style={[styles.tabBar, { paddingHorizontal: horizontalPad }]}>
-          {(['Chats', 'System'] as const).map((tab) => {
+          {(['All', 'Friends', 'Groups'] as const).map((tab) => {
             const active = inboxTab === tab;
             return (
-              <TouchableOpacity
-                key={tab}
-                onPress={() => setInboxTab(tab)}
-                style={styles.tabBtn}
-                activeOpacity={0.85}
-              >
-                <Text style={[styles.tabText, active && styles.tabTextActive]}>{tab}</Text>
-                <View style={[styles.tabUnderline, !active && { opacity: 0 }]} />
+              <TouchableOpacity key={tab} onPress={() => setInboxTab(tab)} style={styles.tabBtn} activeOpacity={0.85}>
+                {active ? (
+                  <LinearGradient colors={['#FDE68A', '#E5A93C']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={{ paddingHorizontal: 16, paddingVertical: 6, borderRadius: 20 }}>
+                     <Text style={[styles.tabText, { color: '#05060A', fontWeight: '800' }]}>{tab}</Text>
+                  </LinearGradient>
+                ) : (
+                  <View style={{ paddingHorizontal: 16, paddingVertical: 6, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.05)' }}>
+                     <Text style={[styles.tabText, { color: '#CBD5E1' }]}>{tab}</Text>
+                  </View>
+                )}
               </TouchableOpacity>
             );
           })}
         </View>
 
-        {inboxTab === 'Chats' ? (
-          <>
-            <View style={[styles.searchBar, { marginHorizontal: horizontalPad }]}>
-              <Search size={14} color="#64748B" />
-              <TextInput
-                value={query}
-                onChangeText={setQuery}
-                placeholder="Search conversations..."
-                placeholderTextColor="#5C6478"
-                style={styles.searchInput}
-              />
-              {query ? (
-                <TouchableOpacity
-                  onPress={() => setQuery('')}
-                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                  accessibilityRole="button"
-                  accessibilityLabel="Clear search"
-                >
-                  <X size={14} color="#64748B" />
-                </TouchableOpacity>
-              ) : null}
-            </View>
-
-            <ScrollView
-              showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={{ paddingBottom: Math.max(insets.bottom + 24, 30) }}
-            >
-              {filtered.map((t) => {
-                const lastMsg = t.messages[t.messages.length - 1];
-                return (
-                  <TouchableOpacity
-                    key={t.id}
-                    activeOpacity={0.85}
-                    style={[styles.threadRow, { paddingHorizontal: horizontalPad }]}
-                    onPress={() => openThread(t.id)}
-                  >
-                    <View style={styles.avatarWrap}>
-                      <View style={styles.avatar}>
-                        <ThreadAvatar uri={t.avatar} name={t.name} />
-                      </View>
-                      {t.online ? <View style={styles.statusDot} /> : null}
-                    </View>
-
-                    <View style={styles.threadMid}>
-                      <View style={styles.nameRow}>
-                        <Text style={styles.chatName} numberOfLines={1}>
-                          {t.name}
-                        </Text>
-                        <Text style={styles.badgeText} numberOfLines={1}>
-                          {t.badge}
-                        </Text>
-                      </View>
-                      <Text
-                        style={[
-                          styles.chatPreview,
-                          t.unread > 0 && { color: '#E2E8F0', fontWeight: '600' },
-                        ]}
-                        numberOfLines={1}
-                      >
-                        {lastMsg?.fromMe ? `You: ${lastMsg.text}` : lastMsg?.text}
-                      </Text>
-                    </View>
-
-                    <View style={styles.rightCol}>
-                      <Text style={styles.chatTime}>{t.time}</Text>
-                      {t.unread > 0 ? (
-                        <View style={styles.unreadBadge}>
-                          <Text style={styles.unreadText}>{t.unread}</Text>
-                        </View>
-                      ) : null}
-                    </View>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-          </>
-        ) : (
-          <ScrollView
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={{ paddingBottom: Math.max(insets.bottom + 24, 30) }}
-          >
-            {SYSTEM_ALERTS.map((alert) => (
-              <View
-                key={alert.id}
-                style={[styles.threadRow, { paddingHorizontal: horizontalPad }]}
-              >
-                <View style={styles.systemIconWrap}>
-                  <Bell size={17} color="#F5D08A" />
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{ paddingBottom: Math.max(insets.bottom + 24, 30) }}
+        >
+          {filtered.length === 0 ? (
+             <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', marginTop: 100, paddingHorizontal: 24 }}>
+                <MessageCircle size={48} color="rgba(255,255,255,0.1)" />
+                <Text style={{ color: '#64748B', fontSize: 15, marginTop: 12, textAlign: 'center' }}>
+                  {query.trim()
+                    ? 'No matching conversations'
+                    : inboxTab === 'Groups'
+                      ? 'No group chats yet'
+                      : inboxTab === 'Friends'
+                        ? 'No friend conversations yet'
+                        : 'No conversations yet'}
+                </Text>
+             </View>
+          ) : filtered.map((t) => {
+            const lastMsg = t.messages[t.messages.length - 1];
+            const isOnline =
+              t.online ||
+              Boolean(t.partnerId && rooms.some((r) => r.hostId === t.partnerId));
+            return (
+              <TouchableOpacity key={t.id} activeOpacity={0.85} style={[styles.threadRow, { paddingHorizontal: horizontalPad, paddingVertical: 12 }]} onPress={() => openThread(t.id)}>
+                <View style={[styles.avatarWrap, { width: 56, height: 56 }]}>
+                  <View style={[styles.avatar, { width: 56, height: 56, borderRadius: 28, borderWidth: 1.5, borderColor: 'rgba(245,208,138,0.45)' }]}>
+                    <ThreadAvatar uri={t.avatar} name={t.name} />
+                  </View>
+                  {isOnline ? <View style={styles.statusDot} /> : null}
                 </View>
-                <View style={styles.threadMid}>
-                  <Text style={styles.chatName}>{alert.title}</Text>
-                  <Text style={styles.chatPreview} numberOfLines={2}>
-                    {alert.body}
+
+                <View style={[styles.threadMid, { marginLeft: 12 }]}>
+                  <Text style={[styles.chatName, { fontSize: 17, color: '#FBF6EC' }]} numberOfLines={1}>
+                    {t.name}
+                  </Text>
+                  <Text style={[styles.chatPreview, { marginTop: 4 }, t.unread > 0 && { color: '#E2E8F0', fontWeight: '700' }]} numberOfLines={1}>
+                    {lastMsg?.fromMe ? `You: ${lastMsg.text}` : lastMsg?.text || 'No messages'}
                   </Text>
                 </View>
-                <Text style={styles.chatTime}>{alert.time}</Text>
-              </View>
-            ))}
-          </ScrollView>
-        )}
-      </View>
 
-      {/* 1v1 DM Sheet */}
+                <View style={[styles.rightCol, { alignItems: 'flex-end', justifyContent: 'center' }]}>
+                  <Text style={[styles.chatTime, { marginBottom: 6 }]}>{t.time}</Text>
+                  {t.unread > 0 ? (
+                    <View style={[styles.unreadBadge, { backgroundColor: '#F5D08A' }]}>
+                      <Text style={[styles.unreadText, { color: '#05060A' }]}>{t.unread}</Text>
+                    </View>
+                  ) : null}
+                </View>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+      </View>
+      {/* 1v1 DM Sheet... keeping it unchanged to preserve functionality, but actually let's just use substring up to the Modal and append Modal. Wait, where does Modal start? */}
       <Modal
         visible={!!activeThread}
         transparent
@@ -1120,7 +1090,7 @@ export default function ChatScreen() {
               </TouchableOpacity>
             </View>
             <ScrollView showsVerticalScrollIndicator={false} style={{ flexGrow: 0 }}>
-              {[...remoteContacts, ...NEW_CONTACTS]
+              {[...remoteContacts, ]
                 .filter((c) => !blockedUsers.includes(c.name))
                 .map((c) => (
                   <TouchableOpacity

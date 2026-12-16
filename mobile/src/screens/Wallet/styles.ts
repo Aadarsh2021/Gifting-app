@@ -156,11 +156,15 @@ export const walletStyles = StyleSheet.create({
   payoutNote: { color: '#64748B', fontSize: 12, flex: 1 },
   payoutSettled: { color: '#F5D08A', fontSize: 12, fontWeight: '700' },
   menuCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     backgroundColor: '#11131D',
     borderRadius: 18,
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.06)',
     paddingHorizontal: 16,
+    paddingVertical: 15,
   },
   menuRow: {
     flexDirection: 'row',

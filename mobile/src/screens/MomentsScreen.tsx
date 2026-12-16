@@ -76,6 +76,8 @@ interface MomentPost {
   handle: string;
   avatar: string;
   time: string;
+  createdAt?: string;
+  city?: string;
   text: string;
   imageUri?: string;
   likes: number;
@@ -103,75 +105,7 @@ const PHOTO_PRESETS = [
 
 const WAVE_HEIGHTS = [10, 18, 26, 14, 24, 30, 16, 22, 12, 28, 20, 14, 24, 18, 12, 22, 26, 15];
 
-const INITIAL_POSTS: MomentPost[] = [
-  {
-    id: 'm1',
-    user: 'Aarav',
-    handle: '@aarav.live',
-    avatar: 'https://i.pravatar.cc/120?u=indigo-aarav',
-    time: '4m',
-    text: 'Late night acoustic & Bollywood karaoke with the squad. Come grab a mic if you are up.',
-    imageUri: 'https://picsum.photos/seed/indigo-karaoke-post/900/620',
-    likes: 142,
-    gifts: 18,
-    commentsList: [
-      { id: 'c1', user: 'Ananya', text: 'Joining in 2 mins!', time: '3m' },
-      { id: 'c2', user: 'Kabir', text: 'Save seat #3 for me', time: '1m' },
-    ],
-    isVoice: false,
-    liveRoom: {
-      roomId: 'room-101',
-      title: 'Midnight Music & Karaoke',
-      category: 'Party',
-    },
-  },
-  {
-    id: 'm2',
-    user: 'Kabir',
-    handle: '@kabir.pk',
-    avatar: 'https://i.pravatar.cc/120?u=indigo-kabir',
-    time: '22m',
-    text: 'Last-second comeback in the PK room tonight — listen to the final 18 seconds!',
-    likes: 89,
-    gifts: 27,
-    commentsList: [{ id: 'c4', user: 'Aarav', text: 'Best PK of the week!', time: '14m' }],
-    isVoice: true,
-    duration: '0:18',
-    durationSec: 18,
-    liveRoom: {
-      roomId: 'room-103',
-      title: 'PK Battle Arena (1v1)',
-      category: 'PK',
-    },
-  },
-  {
-    id: 'm3',
-    user: 'Simran',
-    handle: '@simran.gg',
-    avatar: 'https://i.pravatar.cc/120?u=indigo-simran',
-    time: '48m',
-    text: 'Hit 10x on the wheel in Ludo + Greedy Party. Room is still open for rematch!',
-    imageUri: 'https://picsum.photos/seed/indigo-ludo-night/900/580',
-    likes: 64,
-    gifts: 9,
-    commentsList: [{ id: 'c3', user: 'Riya', text: 'Congrats! Send some luck here', time: '25m' }],
-    isVoice: false,
-  },
-  {
-    id: 'm4',
-    user: 'Riya',
-    handle: '@riya.shayari',
-    avatar: 'https://i.pravatar.cc/120?u=indigo-riya',
-    time: '2h',
-    text: 'Chai, rain, and Urdu poetry tonight. Recorded a quick verse before going live.',
-    likes: 118,
-    gifts: 15,
-    commentsList: [],
-    isVoice: true,
-    duration: '0:24',
-    durationSec: 24,
-  },
-];
+
 
 function PostAvatar({ uri, name }: { uri: string; name: string }) {
   const [failed, setFailed] = useState(false);
@@ -427,7 +361,7 @@ export default function MomentsScreen() {
   const { width, height } = useWindowDimensions();
   const { user, followingIds, blockedUsers, blockedUserIds, toggleFollow, updateBalances } = useAppStore();
 
-  const [feedTab, setFeedTab] = useState<'For you' | 'Following'>('For you');
+  const [feedTab, setFeedTab] = useState<'Following' | 'Trending' | 'Nearby'>('Trending');
   const [posts, setPosts] = useState<MomentPost[]>([]);
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [playElapsed, setPlayElapsed] = useState(0);
@@ -483,6 +417,12 @@ export default function MomentsScreen() {
           handle: `@${name.toLowerCase().replace(/[^a-z0-9]/g, '') || 'indigo'}`,
           avatar,
           time: formatMomentTime(row.created_at ? String(row.created_at) : null),
+          createdAt: row.created_at ? String(row.created_at) : undefined,
+          city: (row as { city?: string; location?: string }).city
+            ? String((row as { city?: string }).city)
+            : (row as { location?: string }).location
+              ? String((row as { location?: string }).location)
+              : undefined,
           text: String(row.content || ''),
           imageUri: row.media_url ? String(row.media_url) : undefined,
           likes: Number(row.likes_count ?? 0),
@@ -499,7 +439,7 @@ export default function MomentsScreen() {
       });
       setPosts(remotePosts);
     } catch {
-      // Offline fallback preserves INITIAL_POSTS
+      setPosts([]);
     }
   }, [user?.id]);
 
@@ -556,10 +496,34 @@ export default function MomentsScreen() {
         !(p.userId && blockedUserIds.includes(p.userId)),
     );
     if (feedTab === 'Following') {
-      return unblocked.filter((p) => p.isMine || followingIds.includes(p.user));
+      return unblocked.filter(
+        (p) =>
+          p.isMine ||
+          followingIds.includes(p.user) ||
+          (p.userId ? followingIds.includes(p.userId) : false),
+      );
     }
-    return unblocked;
-  }, [posts, feedTab, followingIds, blockedUsers, blockedUserIds]);
+    if (feedTab === 'Trending') {
+      const engagement = (p: MomentPost) =>
+        (p.likes || 0) +
+        (p.commentsCount ?? p.commentsList.length ?? 0) * 2 +
+        (p.gifts || 0) * 5;
+      return [...unblocked].sort((a, b) => {
+        const diff = engagement(b) - engagement(a);
+        if (diff !== 0) return diff;
+        const tA = a.createdAt ? Date.parse(a.createdAt) || 0 : 0;
+        const tB = b.createdAt ? Date.parse(b.createdAt) || 0 : 0;
+        if (tB !== tA) return tB - tA;
+        return a.id.localeCompare(b.id);
+      });
+    }
+    const userCity = user?.city?.trim().toLowerCase();
+    if (!userCity) return [];
+    return unblocked.filter((p) => {
+      const postCity = p.city?.trim().toLowerCase();
+      return Boolean(postCity && (postCity.includes(userCity) || userCity.includes(postCity)));
+    });
+  }, [posts, feedTab, followingIds, blockedUsers, blockedUserIds, user?.city]);
 
   const [refreshing, setRefreshing] = useState(false);
   const handleRefresh = useCallback(async () => {
@@ -854,7 +818,7 @@ export default function MomentsScreen() {
       <View style={[styles.shell, { paddingTop: Math.max(insets.top + 8, 16) }]}>
         {/* Header + Feed Tabs */}
         <View style={[styles.topBar, { paddingHorizontal: horizontalPad }]}>
-          <Text style={styles.headerTitle}>Moments</Text>
+          <Text style={[styles.headerTitle, { color: '#F5D08A' }]}>Moments</Text>
           <TouchableOpacity
             activeOpacity={0.85}
             onPress={() => setComposeOpen(true)}
@@ -866,7 +830,7 @@ export default function MomentsScreen() {
         </View>
 
         <View style={[styles.tabBar, { paddingHorizontal: horizontalPad }]}>
-          {(['For you', 'Following'] as const).map((tab) => {
+          {(['Following', 'Trending', 'Nearby'] as const).map((tab) => {
             const active = feedTab === tab;
             return (
               <TouchableOpacity
@@ -884,15 +848,27 @@ export default function MomentsScreen() {
 
         {visiblePosts.length === 0 ? (
           <View style={styles.emptyFeed}>
-            <Text style={styles.emptyTitle}>No posts from people you follow yet</Text>
+            <Text style={styles.emptyTitle}>
+              {feedTab === 'Following'
+                ? 'No posts from people you follow yet.'
+                : feedTab === 'Trending'
+                  ? 'No trending posts available right now.'
+                  : 'No nearby posts available right now.'}
+            </Text>
             <TouchableOpacity
               onPress={() => {
                 void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                setFeedTab('For you');
+                if (feedTab === 'Trending') {
+                  setComposeOpen(true);
+                } else {
+                  setFeedTab('Trending');
+                }
               }}
               style={styles.emptyBtn}
             >
-              <Text style={styles.emptyBtnText}>Browse For you</Text>
+              <Text style={styles.emptyBtnText}>
+                {feedTab === 'Trending' ? 'Create Post' : 'Browse Trending'}
+              </Text>
             </TouchableOpacity>
           </View>
         ) : (
