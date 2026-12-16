@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Modal,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -50,6 +51,9 @@ export interface RoomModalsProps {
   activeBgm: (typeof BGM_TRACKS)[number];
   onSelectBgm: (track: (typeof BGM_TRACKS)[number]) => void;
   onTriggerSfx: (label: string, emoji: string) => void;
+  roomNotice?: string;
+  onUpdateNotice?: (notice: string) => void;
+  onLockAllSeats?: (locked: boolean) => void;
   micQueueVisible: boolean;
   onCloseMicQueue: () => void;
   micQueue: MicRequestItem[];
@@ -87,6 +91,9 @@ export function RoomModals({
   activeBgm,
   onSelectBgm,
   onTriggerSfx,
+  roomNotice = '',
+  onUpdateNotice,
+  onLockAllSeats,
   micQueueVisible,
   onCloseMicQueue,
   micQueue,
@@ -106,6 +113,11 @@ export function RoomModals({
   onOpenProfile,
 }: RoomModalsProps) {
   const sheetPadBottom = Math.max(bottomInset + 16, 22);
+  const [noticeDraft, setNoticeDraft] = useState(roomNotice);
+
+  useEffect(() => {
+    setNoticeDraft(roomNotice);
+  }, [roomNotice, stageDeckVisible]);
 
   return (
     <>
@@ -236,6 +248,52 @@ export function RoomModals({
                   ))}
                 </View>
               </View>
+
+              {isRoomHost ? (
+                <View style={{ gap: 8 }}>
+                  <Text style={styles.deckLabel}>Host Seat Controls</Text>
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <TouchableOpacity
+                      style={[styles.bgmChip, { flex: 1, alignItems: 'center' }]}
+                      onPress={() => onLockAllSeats?.(true)}
+                    >
+                      <Text style={styles.bgmText}>Lock Empty Seats</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.bgmChip, { flex: 1, alignItems: 'center' }]}
+                      onPress={() => onLockAllSeats?.(false)}
+                    >
+                      <Text style={styles.bgmText}>Unlock All Seats</Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  <Text style={[styles.deckLabel, { marginTop: 4 }]}>Room Announcement</Text>
+                  <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                    <TextInput
+                      value={noticeDraft}
+                      onChangeText={setNoticeDraft}
+                      placeholder="Welcome message or rules..."
+                      placeholderTextColor="#64748B"
+                      maxLength={140}
+                      style={{
+                        flex: 1,
+                        backgroundColor: 'rgba(255,255,255,0.06)',
+                        color: '#F8FAFC',
+                        borderRadius: 10,
+                        paddingHorizontal: 10,
+                        paddingVertical: 8,
+                        fontSize: 12,
+                      }}
+                    />
+                    <TouchableOpacity
+                      style={[styles.bgmChip, styles.bgmChipActive]}
+                      onPress={() => onUpdateNotice?.(noticeDraft.trim())}
+                    >
+                      <Text style={[styles.bgmText, { color: '#05060A' }]}>Save</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ) : null}
             </ScrollView>
           </View>
         </View>

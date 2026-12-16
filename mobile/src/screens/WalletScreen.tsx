@@ -5,9 +5,6 @@ import {
   TextInput,
   TouchableOpacity,
   ScrollView,
-  Modal,
-  KeyboardAvoidingView,
-  Platform,
   StyleSheet,
   useWindowDimensions,
   RefreshControl,
@@ -29,11 +26,7 @@ import {
   ChevronRight,
   Zap,
   Crown,
-  Trash2,
-  X,
-  LogOut,
   History,
-  UserCheck,
   Sparkles,
   Edit3,
   Copy,
@@ -48,9 +41,7 @@ import {
   Eye,
   MessageCircle,
   Radio,
-  Palette,
 } from 'lucide-react-native';
-import { APP_THEMES, COLORS, RADIUS } from '../theme/tokens';
 import {
   AvatarFrameId,
   ChatBubbleId,
@@ -59,14 +50,13 @@ import {
   useAppStore,
 } from '../store/useAppStore';
 import { useGiftStore } from '../store/useGiftStore';
-import { INDIAN_LANGUAGES } from '../data/catalog';
 import { RootStackParamList } from '../navigation/RootNavigator';
 import VipPerksModal from '../components/VipPerksModal';
 import CoinRechargeModal from '../components/CoinRechargeModal';
 import UserProfileModal, { PublicProfileData } from '../components/UserProfileModal';
 import GiftAnimationOverlay from '../components/GiftAnimationOverlay';
 import Gift3DArtwork from '../components/Gift3DArtwork';
-import AppDialog, { AppDialogCard, AppDialogConfig } from '../components/AppDialog';
+import AppDialog, { AppDialogConfig } from '../components/AppDialog';
 import { isUuid, supabase } from '../services/supabase';
 import { getSocket } from '../services/socket';
 import {
@@ -79,67 +69,25 @@ import {
   HostStatsSummary,
   createMomentApi,
   requestUpiPayout,
-  verifySelfieKycApi,
 } from '../services/api';
 import { pickAndUploadImage } from '../services/mediaUpload';
-
-const FRAME_CONFIG: Record<
-  AvatarFrameId,
-  { name: string; cost: number; validity: string; colors: readonly [string, string, string] }
-> = {
-  gold: { name: 'Champagne Ring', cost: 0, validity: 'Permanent', colors: ['#FDE68A', '#E5A93C', '#F5D08A'] },
-  neon: { name: 'Indigo Pulse', cost: 0, validity: 'Permanent', colors: ['#818CF8', '#EC4899', '#38BDF8'] },
-  royal: { name: 'Velvet Prism', cost: 499, validity: '30d', colors: ['#8B5CF6', '#F5D08A', '#DB2777'] },
-  emerald: { name: 'Emerald Aura', cost: 799, validity: '30d', colors: ['#10B981', '#3B82F6', '#34D399'] },
-};
-
-const RIDE_CONFIG: { id: EntryRideId; label: string; cost: number; validity: string; tag: string }[] = [
-  { id: 'Neon Sports Car', label: 'Sports Car', cost: 0, validity: 'Permanent', tag: 'Owned' },
-  { id: 'Royal Carriage', label: 'Velvet Carriage', cost: 899, validity: '30d', tag: '🪙 899' },
-  { id: 'Cyber Superbike', label: 'Superbike', cost: 1299, validity: '30d', tag: '🪙 1,299' },
-  { id: 'Golden Jet', label: 'Golden Jet', cost: 2499, validity: '30d', tag: '🪙 2,499' },
-];
-
-const BUBBLE_CONFIG: {
-  id: ChatBubbleId;
-  name: string;
-  cost: number;
-  validity: string;
-  bg: string;
-  border: string;
-  accent: string;
-}[] = [
-  { id: 'default', name: 'Classic Glass', cost: 0, validity: 'Permanent', bg: 'rgba(255,255,255,0.08)', border: 'rgba(255,255,255,0.16)', accent: '#E2E8F0' },
-  { id: 'gold', name: 'Royal Gold', cost: 299, validity: '30d', bg: 'rgba(245,208,138,0.16)', border: 'rgba(245,208,138,0.5)', accent: '#F5D08A' },
-  { id: 'neon', name: 'Cyber Indigo', cost: 499, validity: '30d', bg: 'rgba(129,140,248,0.18)', border: 'rgba(129,140,248,0.55)', accent: '#A5B4FC' },
-  { id: 'rose', name: 'Velvet Rose', cost: 699, validity: '30d', bg: 'rgba(251,113,133,0.18)', border: 'rgba(251,113,133,0.55)', accent: '#FDA4AF' },
-];
-
-const MIC_WAVE_CONFIG: {
-  id: MicWaveId;
-  name: string;
-  cost: number;
-  validity: string;
-  color: string;
-}[] = [
-  { id: 'aurora', name: 'Aurora Pulse', cost: 0, validity: 'Permanent', color: '#34D399' },
-  { id: 'solar', name: 'Solar Flare', cost: 399, validity: '30d', color: '#F5D08A' },
-  { id: 'neon', name: 'Cyber Violet', cost: 599, validity: '30d', color: '#818CF8' },
-  { id: 'crimson', name: 'PK Crimson', cost: 899, validity: '30d', color: '#FB7185' },
-];
-
-const VIBE_OPTIONS = [
-  'Voice Host',
-  'PK Ready',
-  'Chill Squad',
-  'Karaoke',
-  'Late Night',
-  'Ludo Pro',
-  'Shayari',
-];
-
-type ProfileTab = 'Wallet' | 'Wardrobe' | 'Profile';
-type WardrobeFilter = 'all' | 'owned' | 'shop';
+import {
+  BUBBLE_CONFIG,
+  FRAME_CONFIG,
+  MIC_WAVE_CONFIG,
+  ProfileTab,
+  RIDE_CONFIG,
+  WardrobeFilter,
+} from './Wallet/constants';
+import { walletStyles as styles } from './Wallet/styles';
+import { EditProfileModal } from './Wallet/components/EditProfileModal';
+import { SettingsModal, ThemeChooserModal } from './Wallet/components/SettingsAndThemeModals';
+import {
+  FollowingRoomsModal,
+  ReferralModal,
+  SelfieKycModal,
+  TransactionLedgerModal,
+} from './Wallet/components/WalletUtilityModals';
 
 export default function WalletScreen() {
   const insets = useSafeAreaInsets();
@@ -1639,641 +1587,113 @@ export default function WalletScreen() {
       <VipPerksModal visible={vipVisible} onClose={() => setVipVisible(false)} />
       <CoinRechargeModal visible={rechargeVisible} onClose={() => setRechargeVisible(false)} />
 
-      {/* Dedicated Edit Profile Modal */}
-      <Modal
+      <EditProfileModal
         visible={editProfileVisible}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setEditProfileVisible(false)}
-      >
-        <KeyboardAvoidingView
-          style={styles.backdrop}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        >
-          <View
-            style={[
-              styles.sheet,
-              {
-                maxWidth: modalMaxWidth,
-                maxHeight: Math.min(Math.round(height * 0.84), 560),
-                paddingHorizontal: horizontalPad,
-                paddingBottom: Math.max(insets.bottom + 16, 24),
-              },
-            ]}
-          >
-            <View style={styles.handle} />
-            <View style={styles.sheetHeader}>
-              <Text style={styles.sheetTitle}>Edit profile</Text>
-              <TouchableOpacity
-                onPress={() => setEditProfileVisible(false)}
-                style={styles.closeBtn}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              >
-                <X size={16} color={COLORS.textSecondary} />
-              </TouchableOpacity>
-            </View>
+        onClose={() => setEditProfileVisible(false)}
+        modalMaxWidth={modalMaxWidth}
+        height={height}
+        horizontalPad={horizontalPad}
+        bottomInset={insets.bottom}
+        draftName={draftName}
+        setDraftName={setDraftName}
+        draftCity={draftCity}
+        setDraftCity={setDraftCity}
+        draftLang={draftLang}
+        setDraftLang={setDraftLang}
+        draftBio={draftBio}
+        setDraftBio={setDraftBio}
+        draftVibes={draftVibes}
+        setDraftVibes={setDraftVibes}
+        onSave={saveProfile}
+        sheetDialog={sheetDialog}
+        onCloseSheetDialog={() => setSheetDialog(null)}
+      />
 
-            <ScrollView
-              showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-              style={{ flexGrow: 0 }}
-              contentContainerStyle={{ gap: 11 }}
-            >
-              <Text style={styles.fieldLabel}>Stage name</Text>
-              <TextInput
-                value={draftName}
-                onChangeText={setDraftName}
-                placeholder="Stage name"
-                placeholderTextColor="#5C6478"
-                style={styles.fieldInput}
-              />
-
-              <Text style={styles.fieldLabel}>City</Text>
-              <TextInput
-                value={draftCity}
-                onChangeText={setDraftCity}
-                placeholder="Mumbai, IN"
-                placeholderTextColor="#5C6478"
-                style={styles.fieldInput}
-              />
-
-              <Text style={styles.fieldLabel}>Language</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-                {INDIAN_LANGUAGES.map((lang) => {
-                  const active = draftLang === lang;
-                  return (
-                    <TouchableOpacity
-                      key={lang}
-                      onPress={() => setDraftLang(lang)}
-                      style={[styles.langChip, active && styles.langChipActive]}
-                    >
-                      <Text style={[styles.langChipText, active && { color: '#05060A' }]}>
-                        {lang}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </ScrollView>
-
-              <Text style={styles.fieldLabel}>Bio</Text>
-              <TextInput
-                value={draftBio}
-                onChangeText={setDraftBio}
-                placeholder="Tell people about your rooms & vibes..."
-                placeholderTextColor="#5C6478"
-                multiline
-                maxLength={140}
-                style={[styles.fieldInput, { minHeight: 68, textAlignVertical: 'top' }]}
-              />
-
-              <Text style={styles.fieldLabel}>Vibe tags (up to 5)</Text>
-              <View style={styles.vibeTagRow}>
-                {VIBE_OPTIONS.map((tag) => {
-                  const selected = draftVibes.includes(tag);
-                  return (
-                    <TouchableOpacity
-                      key={tag}
-                      onPress={() =>
-                        setDraftVibes((prev) =>
-                          prev.includes(tag)
-                            ? prev.filter((t) => t !== tag)
-                            : prev.length < 5
-                              ? [...prev, tag]
-                              : prev,
-                        )
-                      }
-                      style={[styles.langChip, selected && styles.langChipActive]}
-                    >
-                      <Text style={[styles.langChipText, selected && { color: '#05060A' }]}>
-                        {tag}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            </ScrollView>
-
-            <TouchableOpacity style={[styles.saveBtn, { marginTop: 12 }]} onPress={saveProfile}>
-              <Text style={styles.saveBtnText}>Save changes</Text>
-            </TouchableOpacity>
-          </View>
-          {sheetDialog ? <AppDialogCard {...sheetDialog} onClose={() => setSheetDialog(null)} /> : null}
-        </KeyboardAvoidingView>
-      </Modal>
-
-      {/* Dedicated App Settings Modal */}
-      <Modal
+      <SettingsModal
         visible={settingsVisible}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setSettingsVisible(false)}
-      >
-        <View style={styles.backdrop}>
-          <View
-            style={[
-              styles.sheet,
-              {
-                maxWidth: modalMaxWidth,
-                maxHeight: Math.min(Math.round(height * 0.8), 520),
-                paddingHorizontal: horizontalPad,
-                paddingBottom: Math.max(insets.bottom + 16, 24),
-              },
-            ]}
-          >
-            <View style={styles.handle} />
-            <View style={styles.sheetHeader}>
-              <Text style={styles.sheetTitle}>Settings</Text>
-              <TouchableOpacity
-                onPress={() => setSettingsVisible(false)}
-                style={styles.closeBtn}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              >
-                <X size={16} color={COLORS.textSecondary} />
-              </TouchableOpacity>
-            </View>
+        onClose={() => setSettingsVisible(false)}
+        modalMaxWidth={modalMaxWidth}
+        height={height}
+        horizontalPad={horizontalPad}
+        bottomInset={insets.bottom}
+        vipDaysLeft={user?.vipDaysLeft ?? 30}
+        kycStatus={user?.kycStatus}
+        onOpenEditProfile={openEditProfile}
+        onOpenThemeChooser={() => setThemeModalVisible(true)}
+        onOpenVip={() => setVipVisible(true)}
+        onOpenKyc={() => setKycVisible(true)}
+        onDeleteAccount={deleteAccount}
+        onLogout={resetToAuth}
+      />
 
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
-              <View style={styles.menuCard}>
-                <TouchableOpacity
-                  style={styles.menuRow}
-                  onPress={() => {
-                    setSettingsVisible(false);
-                    openEditProfile();
-                  }}
-                >
-                  <View style={styles.menuLeft}>
-                    <Edit3 size={16} color="#CBD5E1" />
-                    <Text style={styles.menuTitle}>Edit Profile</Text>
-                  </View>
-                  <ChevronRight size={16} color="#64748B" />
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.menuRow}
-                  onPress={() => {
-                    setSettingsVisible(false);
-                    setThemeModalVisible(true);
-                  }}
-                >
-                  <View style={styles.menuLeft}>
-                    <Palette size={16} color="#818CF8" />
-                    <Text style={styles.menuTitle}>App Theme</Text>
-                  </View>
-                  <ChevronRight size={16} color="#64748B" />
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.menuRow}
-                  onPress={() => {
-                    setSettingsVisible(false);
-                    setVipVisible(true);
-                  }}
-                >
-                  <View style={styles.menuLeft}>
-                    <Crown size={16} color="#F5D08A" />
-                    <Text style={styles.menuTitle}>VIP &amp; Vanity ID</Text>
-                  </View>
-                  <View style={styles.menuRight}>
-                    <Text style={styles.menuSub}>{user?.vipDaysLeft ?? 30}d left</Text>
-                    <ChevronRight size={16} color="#64748B" />
-                  </View>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.menuRow}
-                  onPress={() => {
-                    setSettingsVisible(false);
-                    setKycVisible(true);
-                  }}
-                >
-                  <View style={styles.menuLeft}>
-                    <ShieldCheck size={16} color="#34D399" />
-                    <Text style={styles.menuTitle}>Selfie KYC &amp; Safety</Text>
-                  </View>
-                  <View style={styles.menuRight}>
-                    <Text style={[styles.menuSub, { color: '#34D399' }]}>
-                      {user?.kycStatus === 'verified' ? 'Verified' : 'Verify'}
-                    </Text>
-                    <ChevronRight size={16} color="#64748B" />
-                  </View>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[styles.menuRow, { borderBottomWidth: 0 }]}
-                  onPress={() => {
-                    setSettingsVisible(false);
-                    deleteAccount();
-                  }}
-                >
-                  <View style={styles.menuLeft}>
-                    <Trash2 size={16} color="#F87171" />
-                    <Text style={[styles.menuTitle, { color: '#F87171' }]}>Delete account</Text>
-                  </View>
-                  <ChevronRight size={16} color="#64748B" />
-                </TouchableOpacity>
-              </View>
-
-              <TouchableOpacity style={styles.logoutBtn} onPress={resetToAuth}>
-                <LogOut size={15} color="#F87171" />
-                <Text style={styles.logoutText}>Log out</Text>
-              </TouchableOpacity>
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
-
-      {/* Transaction Ledger Modal */}
-      <Modal
+      <TransactionLedgerModal
         visible={txVisible}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setTxVisible(false)}
-      >
-        <View style={styles.backdrop}>
-          <View
-            style={[
-              styles.sheet,
-              {
-                maxWidth: modalMaxWidth,
-                maxHeight: Math.min(Math.round(height * 0.78), 540),
-                paddingHorizontal: horizontalPad,
-                paddingBottom: Math.max(insets.bottom + 16, 24),
-              },
-            ]}
-          >
-            <View style={styles.handle} />
-            <View style={styles.sheetHeader}>
-              <Text style={styles.sheetTitle}>History</Text>
-              <TouchableOpacity
-                onPress={() => setTxVisible(false)}
-                style={styles.closeBtn}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              >
-                <X size={16} color={COLORS.textSecondary} />
-              </TouchableOpacity>
-            </View>
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-              {transactions.map((tx) => (
-                <View key={tx.id} style={styles.txRow}>
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={styles.txTitle} numberOfLines={1}>
-                      {tx.title}
-                    </Text>
-                    <Text style={styles.txTime}>{tx.time}</Text>
-                  </View>
-                  <Text
-                    style={[
-                      styles.txAmt,
-                      tx.kind === 'credit' && { color: '#F5D08A' },
-                      tx.kind === 'payout' && { color: '#34D399' },
-                      tx.kind === 'debit' && { color: '#FB7185' },
-                    ]}
-                  >
-                    {tx.amount}
-                  </Text>
-                </View>
-              ))}
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
+        onClose={() => setTxVisible(false)}
+        transactions={transactions}
+        modalMaxWidth={modalMaxWidth}
+        height={height}
+        horizontalPad={horizontalPad}
+        bottomInset={insets.bottom}
+      />
 
-      {/* Following / Live Rooms Inspector Modal */}
-      <Modal
-        visible={!!listModal}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setListModal(null)}
-      >
-        <View style={styles.backdrop}>
-          <View
-            style={[
-              styles.sheet,
-              {
-                maxWidth: modalMaxWidth,
-                maxHeight: Math.min(Math.round(height * 0.78), 540),
-                paddingHorizontal: horizontalPad,
-                paddingBottom: Math.max(insets.bottom + 16, 24),
-              },
-            ]}
-          >
-            <View style={styles.handle} />
-            <View style={styles.sheetHeader}>
-              <Text style={styles.sheetTitle}>
-                {listModal === 'following'
-                  ? `Following (${followingIds.length})`
-                  : `Live rooms (${rooms.length})`}
-              </Text>
-              <TouchableOpacity
-                onPress={() => setListModal(null)}
-                style={styles.closeBtn}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              >
-                <X size={16} color={COLORS.textSecondary} />
-              </TouchableOpacity>
-            </View>
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-              {listModal === 'following' ? (
-                followingIds.length === 0 ? (
-                  <Text style={styles.emptyListText}>You aren&apos;t following anyone yet.</Text>
-                ) : (
-                  followingIds.map((person) => (
-                    <View key={person} style={styles.txRow}>
-                      <TouchableOpacity
-                        style={styles.personRow}
-                        onPress={() => {
-                          setListModal(null);
-                          setViewedProfile({ name: person });
-                        }}
-                      >
-                        <UserCheck size={16} color="#34D399" />
-                        <Text style={styles.txTitle} numberOfLines={1}>
-                          {person}
-                        </Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity style={styles.unfollowBtn} onPress={() => toggleFollow(person)}>
-                        <Text style={styles.unfollowText}>Unfollow</Text>
-                      </TouchableOpacity>
-                    </View>
-                  ))
-                )
-              ) : (
-                rooms.map((rm) => (
-                  <TouchableOpacity
-                    key={rm.id}
-                    style={styles.txRow}
-                    onPress={() => {
-                      setListModal(null);
-                      navigation.navigate('VoiceRoom', {
-                        roomId: rm.id,
-                        title: rm.title,
-                        hostName: rm.host,
-                        category: rm.category,
-                      });
-                    }}
-                  >
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text style={styles.txTitle} numberOfLines={1}>
-                        {rm.title}
-                      </Text>
-                      <Text style={styles.txTime} numberOfLines={1}>
-                        {rm.host} · {rm.lang} · {rm.listeners} listening
-                      </Text>
-                    </View>
-                    <Text style={styles.joinLink}>Join →</Text>
-                  </TouchableOpacity>
-                ))
-              )}
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
+      <FollowingRoomsModal
+        listModal={listModal}
+        onClose={() => setListModal(null)}
+        followingIds={followingIds}
+        rooms={rooms}
+        onToggleFollow={toggleFollow}
+        onViewProfile={setViewedProfile}
+        onJoinRoom={(rm) =>
+          navigation.navigate('VoiceRoom', {
+            roomId: rm.id,
+            title: rm.title,
+            hostName: rm.host,
+            category: rm.category,
+          })
+        }
+        modalMaxWidth={modalMaxWidth}
+        height={height}
+        horizontalPad={horizontalPad}
+        bottomInset={insets.bottom}
+      />
 
-      {/* Referral Rewards Modal */}
-      <Modal
+      <ReferralModal
         visible={referralVisible}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setReferralVisible(false)}
-      >
-        <KeyboardAvoidingView
-          style={styles.backdrop}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        >
-          <View
-            style={[
-              styles.sheet,
-              {
-                maxWidth: modalMaxWidth,
-                maxHeight: Math.min(Math.round(height * 0.78), 460),
-                paddingHorizontal: horizontalPad,
-                paddingBottom: Math.max(insets.bottom + 16, 24),
-              },
-            ]}
-          >
-            <View style={styles.handle} />
-            <View style={styles.sheetHeader}>
-              <Text style={styles.sheetTitle}>Invite &amp; earn</Text>
-              <TouchableOpacity
-                onPress={() => setReferralVisible(false)}
-                style={styles.closeBtn}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              >
-                <X size={16} color={COLORS.textSecondary} />
-              </TouchableOpacity>
-            </View>
+        onClose={() => setReferralVisible(false)}
+        referralCode={referralCode}
+        friendCode={friendCode}
+        setFriendCode={setFriendCode}
+        redeemedReferral={redeemedReferral}
+        onRedeem={redeemReferralCode}
+        setDialog={setDialog}
+        sheetDialog={sheetDialog}
+        setSheetDialog={setSheetDialog}
+        modalMaxWidth={modalMaxWidth}
+        height={height}
+        horizontalPad={horizontalPad}
+        bottomInset={insets.bottom}
+      />
 
-            <ScrollView
-              showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-              style={{ flexGrow: 0 }}
-              contentContainerStyle={{ gap: 12 }}
-            >
-              <View style={styles.txRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.txTime}>Your invite code</Text>
-                  <Text style={[styles.txTitle, { color: '#F5D08A', fontSize: 16 }]}>
-                    {referralCode}
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  style={styles.unfollowBtn}
-                  onPress={() =>
-                    setSheetDialog({
-                      title: 'Code Ready',
-                      message: `Share ${referralCode} with friends to earn +250 coins each.`,
-                      tone: 'gold',
-                      confirmLabel: 'Got it',
-                    })
-                  }
-                >
-                  <Text style={styles.unfollowText}>Share</Text>
-                </TouchableOpacity>
-              </View>
-
-              <Text style={styles.fieldLabel}>Redeem a friend&apos;s code</Text>
-              <TextInput
-                value={friendCode}
-                onChangeText={setFriendCode}
-                placeholder="e.g. INDIGO101"
-                placeholderTextColor="#5C6478"
-                autoCapitalize="characters"
-                style={styles.fieldInput}
-              />
-            </ScrollView>
-
-            <TouchableOpacity
-              style={[styles.saveBtn, redeemedReferral && { opacity: 0.55 }]}
-              disabled={redeemedReferral}
-              onPress={async () => {
-                const ok = await redeemReferralCode(friendCode);
-                if (!ok) {
-                  setSheetDialog({
-                    title: 'Invalid Code',
-                    message: 'Enter at least 4 characters.',
-                    tone: 'danger',
-                    confirmLabel: 'OK',
-                  });
-                  return;
-                }
-                setReferralVisible(false);
-                setDialog({
-                  title: 'Bonus Added',
-                  message: '+250 coins credited to your wallet.',
-                  tone: 'success',
-                  confirmLabel: 'Nice',
-                });
-              }}
-            >
-              <Text style={styles.saveBtnText}>
-                {redeemedReferral ? 'Bonus claimed' : 'Claim +250 coins'}
-              </Text>
-            </TouchableOpacity>
-          </View>
-          {sheetDialog ? <AppDialogCard {...sheetDialog} onClose={() => setSheetDialog(null)} /> : null}
-        </KeyboardAvoidingView>
-      </Modal>
-
-      {/* Selfie KYC & Safety Appeal Modal */}
-      <Modal
+      <SelfieKycModal
         visible={kycVisible}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setKycVisible(false)}
-      >
-        <KeyboardAvoidingView
-          style={styles.backdrop}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        >
-          <View
-            style={[
-              styles.sheet,
-              {
-                maxWidth: modalMaxWidth,
-                maxHeight: Math.min(Math.round(height * 0.82), 520),
-                paddingHorizontal: horizontalPad,
-                paddingBottom: Math.max(insets.bottom + 16, 24),
-              },
-            ]}
-          >
-            <View style={styles.handle} />
-            <View style={styles.sheetHeader}>
-              <Text style={styles.sheetTitle}>KYC &amp; Safety</Text>
-              <TouchableOpacity
-                onPress={() => setKycVisible(false)}
-                style={styles.closeBtn}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              >
-                <X size={16} color={COLORS.textSecondary} />
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView
-              showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-              style={{ flexGrow: 0 }}
-              contentContainerStyle={{ gap: 11 }}
-            >
-              <View style={styles.txRow}>
-                <Camera size={18} color="#34D399" />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.txTitle}>
-                    Selfie verification · {user?.kycStatus === 'verified' ? 'Verified' : 'Pending'}
-                  </Text>
-                  <Text style={styles.txTime}>Required for UPI payouts</Text>
-                </View>
-                {user?.kycStatus !== 'verified' ? (
-                  <TouchableOpacity
-                    style={styles.unfollowBtn}
-                    onPress={async () => {
-                      if (user && isUuid(user.id)) {
-                        try {
-                          const res = await verifySelfieKycApi();
-                          updateProfile({ kycStatus: res.kycStatus });
-                          setSheetDialog({
-                            title: res.kycStatus === 'verified' ? 'Verified' : 'Submitted',
-                            message:
-                              res.kycStatus === 'verified'
-                                ? 'Selfie verification complete.'
-                                : 'Selfie KYC submitted for review.',
-                            tone: res.kycStatus === 'verified' ? 'success' : 'info',
-                            confirmLabel: 'Done',
-                          });
-                          return;
-                        } catch (err) {
-                          setSheetDialog({
-                            title: 'Verification Failed',
-                            message:
-                              err instanceof Error ? err.message : 'Could not verify KYC right now.',
-                            tone: 'danger',
-                            confirmLabel: 'OK',
-                          });
-                          return;
-                        }
-                      }
-                      submitSelfieKyc();
-                      setSheetDialog({
-                        title: 'Verified',
-                        message: 'Selfie verification complete.',
-                        tone: 'success',
-                        confirmLabel: 'Done',
-                      });
-                    }}
-                  >
-                    <Text style={styles.joinLink}>Verify</Text>
-                  </TouchableOpacity>
-                ) : null}
-              </View>
-
-              <View style={styles.txRow}>
-                <ShieldCheck size={18} color="#F5D08A" />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.txTitle}>Account strikes · {strikes}/3</Text>
-                  <Text style={styles.txTime}>Appeal any moderation decision</Text>
-                </View>
-              </View>
-
-              <Text style={styles.fieldLabel}>Submit appeal</Text>
-              <TextInput
-                value={appealNote}
-                onChangeText={setAppealNote}
-                placeholder="Describe what happened..."
-                placeholderTextColor="#5C6478"
-                style={styles.fieldInput}
-              />
-            </ScrollView>
-
-            <TouchableOpacity
-              style={styles.saveBtn}
-              onPress={() => {
-                if (!appealNote.trim()) {
-                  setSheetDialog({
-                    title: 'Enter Details',
-                    message: 'Please describe your appeal reason.',
-                    tone: 'danger',
-                    confirmLabel: 'OK',
-                  });
-                  return;
-                }
-                submitAppeal(appealNote);
-                setAppealNote('');
-                setKycVisible(false);
-                setDialog({
-                  title: 'Appeal Submitted',
-                  message: 'We will review it within 24 hours.',
-                  tone: 'success',
-                  confirmLabel: 'Done',
-                });
-              }}
-            >
-              <Text style={styles.saveBtnText}>
-                {appealStatus === 'submitted' ? 'Appeal in review' : 'Submit appeal'}
-              </Text>
-            </TouchableOpacity>
-          </View>
-          {sheetDialog ? <AppDialogCard {...sheetDialog} onClose={() => setSheetDialog(null)} /> : null}
-        </KeyboardAvoidingView>
-      </Modal>
+        onClose={() => setKycVisible(false)}
+        userId={user?.id}
+        kycStatus={user?.kycStatus}
+        strikes={strikes}
+        appealNote={appealNote}
+        setAppealNote={setAppealNote}
+        appealStatus={appealStatus}
+        onUpdateKycStatus={(kycStatus) => updateProfile({ kycStatus })}
+        onSubmitSelfieKyc={submitSelfieKyc}
+        onSubmitAppeal={submitAppeal}
+        setDialog={setDialog}
+        sheetDialog={sheetDialog}
+        setSheetDialog={setSheetDialog}
+        modalMaxWidth={modalMaxWidth}
+        height={height}
+        horizontalPad={horizontalPad}
+        bottomInset={insets.bottom}
+      />
 
       <UserProfileModal
         visible={!!viewedProfile}
@@ -2286,696 +1706,3 @@ export default function WalletScreen() {
     </View>
   );
 }
-
-function ThemeChooserModal({
-  visible,
-  onClose,
-}: {
-  visible: boolean;
-  onClose: () => void;
-}) {
-  const insets = useSafeAreaInsets();
-  const { height, width } = useWindowDimensions();
-  const isCompact = width < 360;
-  const { appTheme, setAppTheme } = useAppStore();
-
-  return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <TouchableOpacity style={StyleSheet.absoluteFillObject} activeOpacity={1} onPress={onClose} />
-        <View
-          style={[
-            styles.sheet,
-            {
-              paddingHorizontal: isCompact ? 16 : 20,
-              paddingBottom: Math.max(insets.bottom + 16, 24),
-            },
-          ]}
-        >
-          <View style={styles.handle} />
-          <Text style={[styles.sheetTitle, { marginBottom: 20, marginTop: 10, textAlign: 'center' }]}>Choose App Theme</Text>
-          <Text style={{ color: '#94A3B8', textAlign: 'center', marginBottom: 24, fontSize: 13 }}>Change the entire look and feel of the app.</Text>
-
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 16 }}>
-            {Object.entries(APP_THEMES).map(([key, themeDef]) => {
-              const isActive = appTheme === key;
-              return (
-                <TouchableOpacity
-                  key={key}
-                  onPress={() => {
-                    setAppTheme(key as any);
-                  }}
-                  activeOpacity={0.8}
-                  style={{
-                    width: '45%',
-                    backgroundColor: '#11131D',
-                    borderRadius: 16,
-                    padding: 16,
-                    alignItems: 'center',
-                    borderWidth: 2,
-                    borderColor: isActive ? '#F5D08A' : 'transparent'
-                  }}
-                >
-                  <LinearGradient
-                    colors={themeDef.gradient as any}
-                    style={{ width: 48, height: 48, borderRadius: 24, marginBottom: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.2)' }}
-                  />
-                  <Text style={{ color: isActive ? '#F5D08A' : '#F8FAFC', fontSize: 13, fontWeight: '700', textAlign: 'center' }}>
-                    {themeDef.name}
-                  </Text>
-                  {isActive && <Text style={{ color: '#F5D08A', fontSize: 12, marginTop: 4 }}>✓ Active</Text>}
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </View>
-      </View>
-    </Modal>
-  );
-}
-
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#05060A' },
-  container: { flex: 1, width: '100%', maxWidth: 680, alignSelf: 'center' },
-  topHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  vipTopPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: '#F5D08A',
-    paddingHorizontal: 11,
-    paddingVertical: 5.5,
-    borderRadius: RADIUS.full,
-  },
-  vipTopText: { color: '#05060A', fontSize: 11.5, fontWeight: '800' },
-  headerBtns: { flexDirection: 'row', gap: 8 },
-  iconBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: '#11131D',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  heroProfileRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
-  avatarWrap: { width: 72, height: 72, alignItems: 'center', justifyContent: 'center' },
-  avatarRing: { width: 72, height: 72, borderRadius: 36, padding: 2.5, alignItems: 'center', justifyContent: 'center' },
-  avatarInner: {
-    width: '100%',
-    height: '100%',
-    borderRadius: 34,
-    backgroundColor: '#171A26',
-    borderWidth: 2,
-    borderColor: '#05060A',
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
-  },
-  avatarImg: { width: '100%', height: '100%' },
-  avatarText: { color: '#F8FAFC', fontSize: 21, fontWeight: '800' },
-  profileMeta: { flex: 1, gap: 6, minWidth: 0 },
-  nameEditRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  profileName: { color: '#F8FAFC', fontSize: 22, fontWeight: '800', letterSpacing: -0.4, flexShrink: 1 },
-  editPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#11131D',
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: RADIUS.full,
-  },
-  editPillText: { color: '#CBD5E1', fontSize: 11, fontWeight: '600' },
-  profileSubRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
-  idPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#11131D',
-    paddingHorizontal: 9,
-    paddingVertical: 3.5,
-    borderRadius: RADIUS.full,
-  },
-  idPillText: { color: '#F5D08A', fontSize: 11, fontWeight: '700' },
-  locPill: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1 },
-  locationText: { color: '#64748B', fontSize: 12, fontWeight: '500' },
-  statsBar: {
-    flexDirection: 'row',
-    backgroundColor: '#0D0F18',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.06)',
-    paddingVertical: 12,
-    alignItems: 'center',
-  },
-  statCol: { flex: 1, alignItems: 'center' },
-  statValue: { color: '#F8FAFC', fontSize: 16.5, fontWeight: '800' },
-  statLabel: { color: '#64748B', fontSize: 11, marginTop: 2, fontWeight: '500' },
-  statDivider: { width: 1, height: 24, backgroundColor: 'rgba(255,255,255,0.07)' },
-  tabBar: {
-    flexDirection: 'row',
-    gap: 24,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,255,255,0.06)',
-  },
-  tabBtn: { paddingTop: 4, alignItems: 'center' },
-  tabText: { color: '#64748B', fontSize: 14.5, fontWeight: '600' },
-  tabTextActive: { color: '#F8FAFC', fontWeight: '700' },
-  tabUnderline: {
-    marginTop: 7,
-    height: 2.5,
-    width: '100%',
-    borderRadius: 2,
-    backgroundColor: '#F5D08A',
-  },
-  bodyWrap: { gap: 13, width: '100%' },
-  quickActionGrid: { flexDirection: 'row', gap: 12 },
-  quickActionCard: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: '#11131D',
-    padding: 16,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
-  },
-  quickActionDone: { backgroundColor: 'rgba(52, 211, 153, 0.05)', borderColor: 'rgba(52, 211, 153, 0.2)' },
-  quickActionTitle: { color: '#F8FAFC', fontSize: 13.5, fontWeight: '800' },
-  quickActionSub: { color: '#94A3B8', fontSize: 11.5, fontWeight: '600', marginTop: 2 },
-  earningsCard: {
-    backgroundColor: '#11131D',
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.07)',
-    padding: 18,
-    gap: 12,
-  },
-  earningsHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  earningsTitle: { color: '#94A3B8', fontSize: 12.5, fontWeight: '600' },
-  rateNote: { color: '#64748B', fontSize: 11.5, fontWeight: '500' },
-  amountValue: { color: '#F8FAFC', fontSize: 28, fontWeight: '800', letterSpacing: -0.5 },
-  upiInputBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: '#171A26',
-    borderRadius: 14,
-    paddingHorizontal: 13,
-    paddingVertical: 11,
-  },
-  upiPrefix: { color: '#64748B', fontSize: 12, fontWeight: '700' },
-  upiInput: { flex: 1, color: '#F8FAFC', fontSize: 13.5, fontWeight: '600', padding: 0 },
-  withdrawBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 7,
-    backgroundColor: '#34D399',
-    paddingVertical: 13,
-    borderRadius: RADIUS.full,
-  },
-  withdrawText: { color: '#05060A', fontSize: 13.5, fontWeight: '800' },
-  payoutFooter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.06)',
-    gap: 8,
-  },
-  payoutNote: { color: '#64748B', fontSize: 12, flex: 1 },
-  payoutSettled: { color: '#F5D08A', fontSize: 12, fontWeight: '700' },
-  menuCard: {
-    backgroundColor: '#11131D',
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.06)',
-    paddingHorizontal: 16,
-  },
-  menuRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 15,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,255,255,0.05)',
-  },
-  menuLeft: { flexDirection: 'row', alignItems: 'center', gap: 11 },
-  menuTitle: { color: '#F8FAFC', fontSize: 14, fontWeight: '600' },
-  menuRight: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  menuSub: { color: '#64748B', fontSize: 12, fontWeight: '600' },
-  wardrobeWrap: { gap: 14, width: '100%' },
-  wardrobeSection: {
-    width: '100%',
-    backgroundColor: '#11131D',
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.06)',
-    padding: 14,
-    gap: 12,
-    overflow: 'hidden',
-  },
-  wardrobeHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  wardrobeTitle: { color: '#F8FAFC', fontSize: 14.5, fontWeight: '700' },
-  previewRideBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#F5D08A',
-    paddingHorizontal: 11,
-    paddingVertical: 5,
-    borderRadius: RADIUS.full,
-  },
-  previewRideText: { color: '#05060A', fontSize: 11.5, fontWeight: '800' },
-  wardrobeGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, width: '100%' },
-  wardrobeCard: {
-    position: 'relative',
-    backgroundColor: '#171A26',
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: 'transparent',
-    paddingTop: 22,
-    paddingBottom: 12,
-    paddingHorizontal: 10,
-    alignItems: 'center',
-    gap: 7,
-  },
-  wardrobeCardActive: { borderColor: 'rgba(245,208,138,0.55)', backgroundColor: 'rgba(245,208,138,0.08)' },
-  framePreviewRing: { width: 48, height: 48, borderRadius: 24, padding: 3, alignItems: 'center', justifyContent: 'center' },
-  framePreviewCore: { width: '100%', height: '100%', borderRadius: 21, backgroundColor: '#11131D', overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
-  framePreviewInitial: { color: '#F8FAFC', fontSize: 16, fontWeight: '800' },
-  wardrobeShowcaseCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-    padding: 12,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: 'rgba(245,208,138,0.22)',
-  },
-  wardrobeShowcaseLeft: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1, minWidth: 0 },
-  wardrobeShowcaseRing: { width: 46, height: 46, borderRadius: 23, padding: 2.5 },
-  wardrobeShowcaseInner: { width: '100%', height: '100%', borderRadius: 21, backgroundColor: '#11131D', overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
-  wardrobeShowcaseInitial: { color: '#F8FAFC', fontSize: 15, fontWeight: '800' },
-  wardrobeShowcaseTitle: { color: '#F8FAFC', fontSize: 13.5, fontWeight: '800' },
-  wardrobeShowcaseSub: { color: '#94A3B8', fontSize: 11.5, fontWeight: '600' },
-  wardrobeCatRow: { gap: 8 },
-  wardrobeCatChip: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: RADIUS.full,
-    backgroundColor: '#11131D',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
-  },
-  wardrobeCatChipActive: { backgroundColor: '#F5D08A', borderColor: '#F5D08A' },
-  wardrobeCatText: { color: '#94A3B8', fontSize: 12, fontWeight: '700' },
-  wardrobeCatTextActive: { color: '#05060A', fontWeight: '900' },
-  showcaseRow: { flexDirection: 'row', gap: 10 },
-  showcaseCard: {
-    flex: 1,
-    backgroundColor: '#11131D',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.06)',
-    padding: 12,
-    gap: 6,
-  },
-  showcaseTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  showcaseTitle: { color: '#F8FAFC', fontSize: 13.5, fontWeight: '800' },
-  showcaseSub: { color: '#94A3B8', fontSize: 11.5, fontWeight: '600' },
-  unbindMiniText: { color: '#F87171', fontSize: 11, fontWeight: '800' },
-  rideIconCircle: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    backgroundColor: '#11131D',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  wardrobeItemName: { color: '#F8FAFC', fontSize: 12.5, fontWeight: '700', textAlign: 'center' },
-  wardrobePill: {
-    backgroundColor: '#11131D',
-    paddingHorizontal: 12,
-    paddingVertical: 4.5,
-    borderRadius: RADIUS.full,
-  },
-  wardrobePillEquipped: { backgroundColor: '#F5D08A' },
-  wardrobePillText: { color: '#CBD5E1', fontSize: 11, fontWeight: '700' },
-  galleryWrap: { gap: 12, width: '100%' },
-  xpGridRow: { flexDirection: 'row', gap: 10 },
-  xpCard: {
-    flex: 1,
-    gap: 7,
-    backgroundColor: '#11131D',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.06)',
-    padding: 13,
-  },
-  xpHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  xpTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  xpLabel: { fontSize: 12, fontWeight: '700' },
-  xpPct: { color: '#64748B', fontSize: 11, fontWeight: '600' },
-  track: { height: 7, borderRadius: RADIUS.full, backgroundColor: '#1D2130', overflow: 'hidden' },
-  fill: { height: '100%', borderRadius: RADIUS.full },
-  familyCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-    backgroundColor: '#11131D',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.06)',
-    padding: 14,
-  },
-  familyLeft: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, minWidth: 0 },
-  familyBadge: {
-    width: 42,
-    height: 42,
-    borderRadius: 12,
-    backgroundColor: '#171A26',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  familyTitle: { color: '#F8FAFC', fontSize: 14.5, fontWeight: '700' },
-  familySub: { color: '#64748B', fontSize: 11.5, marginTop: 2 },
-  addPhotoBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#F5D08A',
-    paddingHorizontal: 11,
-    paddingVertical: 5,
-    borderRadius: RADIUS.full,
-  },
-  addPhotoText: { color: '#05060A', fontSize: 11.5, fontWeight: '800' },
-  photoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
-  photoTile: {
-    borderRadius: 12,
-    overflow: 'hidden',
-    backgroundColor: '#171A26',
-  },
-  photoImg: { width: '100%', height: '100%' },
-  backdrop: { flex: 1, backgroundColor: 'rgba(11, 15, 25, 0.85)', justifyContent: 'flex-end' },
-  handle: {
-    width: 38,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: 'rgba(255,255,255,0.18)',
-    alignSelf: 'center',
-  },
-  sheet: {
-    width: '100%',
-    alignSelf: 'center',
-    backgroundColor: '#11131D',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    borderTopWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
-    paddingTop: 10,
-    gap: 12,
-  },
-  sheetHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  sheetTitle: { color: '#F8FAFC', fontSize: 17, fontWeight: '700' },
-  closeBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#171A26',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  fieldLabel: { color: '#94A3B8', fontSize: 12, fontWeight: '600' },
-  fieldInput: {
-    backgroundColor: '#171A26',
-    color: '#F8FAFC',
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    fontSize: 14,
-  },
-  langChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: RADIUS.full,
-    backgroundColor: '#171A26',
-  },
-  langChipActive: { backgroundColor: '#F5D08A' },
-  langChipText: { color: '#94A3B8', fontSize: 12, fontWeight: '600' },
-  saveBtn: {
-    backgroundColor: '#F5D08A',
-    paddingVertical: 13,
-    borderRadius: RADIUS.full,
-    alignItems: 'center',
-    marginTop: 2,
-  },
-  saveBtnText: { color: '#05060A', fontSize: 14, fontWeight: '800' },
-  logoutBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: 'rgba(248,113,113,0.1)',
-    paddingVertical: 12,
-    borderRadius: RADIUS.full,
-  },
-  logoutText: { color: '#F87171', fontSize: 13.5, fontWeight: '700' },
-  txRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: '#171A26',
-    padding: 13,
-    borderRadius: 14,
-    gap: 10,
-  },
-  txTitle: { color: '#F8FAFC', fontSize: 13.5, fontWeight: '700' },
-  txTime: { color: '#64748B', fontSize: 11.5, marginTop: 2 },
-  txAmt: { fontSize: 13, fontWeight: '800' },
-  emptyListText: { color: '#64748B', fontSize: 13, textAlign: 'center', paddingVertical: 20 },
-  personRow: { flexDirection: 'row', alignItems: 'center', gap: 9, flex: 1, minWidth: 0 },
-  unfollowBtn: {
-    backgroundColor: '#11131D',
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: RADIUS.full,
-  },
-  unfollowText: { color: '#CBD5E1', fontSize: 11.5, fontWeight: '600' },
-  joinLink: { color: '#F5D08A', fontSize: 12.5, fontWeight: '700' },
-  avatarCamBadge: {
-    position: 'absolute',
-    right: -2,
-    bottom: -2,
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: '#F5D08A',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: '#0A0D16',
-  },
-  tasksCard: {
-    backgroundColor: '#131622',
-    borderRadius: 18,
-    padding: 15,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.06)',
-    gap: 10,
-  },
-  taskRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-    backgroundColor: '#171A26',
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 12,
-  },
-  taskTitle: { color: '#F8FAFC', fontSize: 13, fontWeight: '700' },
-  taskReward: { color: '#F5D08A', fontSize: 11, fontWeight: '600', marginTop: 2 },
-  taskClaimBtn: {
-    backgroundColor: '#F5D08A',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: RADIUS.full,
-  },
-  taskClaimedBtn: {
-    backgroundColor: 'rgba(52,211,153,0.14)',
-    borderWidth: 1,
-    borderColor: 'rgba(52,211,153,0.35)',
-  },
-  taskClaimText: { color: '#05060A', fontSize: 11.5, fontWeight: '800' },
-  hostStatsGrid: {
-    flexDirection: 'row',
-    gap: 8,
-    marginBottom: 4,
-  },
-  hostStatBox: {
-    flex: 1,
-    backgroundColor: '#171A26',
-    borderRadius: 12,
-    paddingVertical: 10,
-    paddingHorizontal: 8,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.05)',
-  },
-  hostStatVal: { color: '#F8FAFC', fontSize: 15, fontWeight: '800' },
-  hostStatLabel: { color: '#94A3B8', fontSize: 10.5, fontWeight: '600', marginTop: 2 },
-  heroDualRow: { flexDirection: 'row', gap: 10 },
-  heroDualCard: {
-    flex: 1,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: 'rgba(245, 208, 138, 0.25)',
-    padding: 14,
-    gap: 5,
-  },
-  heroDualHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  heroDualLabel: { color: '#F5D08A', fontSize: 10.5, fontWeight: '800', letterSpacing: 0.7 },
-  heroDualValue: { color: '#F8FAFC', fontSize: 22, fontWeight: '900', letterSpacing: -0.4, marginTop: 2 },
-  heroDualSub: { color: '#94A3B8', fontSize: 11, fontWeight: '600', marginBottom: 6 },
-  heroRechargeBtn: {
-    paddingVertical: 9,
-    borderRadius: RADIUS.full,
-    alignItems: 'center',
-  },
-  heroRechargeText: { color: '#05060A', fontSize: 12.5, fontWeight: '900' },
-  heroWithdrawBtn: {
-    backgroundColor: '#34D399',
-    paddingVertical: 9,
-    borderRadius: RADIUS.full,
-    alignItems: 'center',
-  },
-  heroWithdrawText: { color: '#05060A', fontSize: 12.5, fontWeight: '900' },
-  wardrobeFilterRow: {
-    width: '100%',
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  wardrobeFilterPills: { flexDirection: 'row', gap: 6, flexShrink: 0 },
-  filterPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: RADIUS.full,
-    backgroundColor: '#11131D',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.06)',
-  },
-  filterPillActive: {
-    backgroundColor: '#F5D08A',
-    borderColor: '#F5D08A',
-  },
-  filterPillText: { color: '#94A3B8', fontSize: 12, fontWeight: '700' },
-  filterPillTextActive: { color: '#05060A', fontWeight: '800' },
-  wardrobeCoinChip: {
-    backgroundColor: '#11131D',
-    borderWidth: 1,
-    borderColor: 'rgba(245,208,138,0.28)',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: RADIUS.full,
-    flexShrink: 1,
-    maxWidth: '100%',
-  },
-  wardrobeCoinText: { color: '#F5D08A', fontSize: 11.5, fontWeight: '800' },
-  wardrobeEmptyText: { color: '#64748B', fontSize: 12.5, textAlign: 'center', paddingVertical: 12 },
-  validityBadge: {
-    position: 'absolute',
-    top: 8,
-    right: 8,
-    backgroundColor: 'rgba(255,255,255,0.07)',
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: RADIUS.full,
-  },
-  validityText: { color: '#94A3B8', fontSize: 9.5, fontWeight: '700' },
-  bubblePreview: {
-    height: 44,
-    paddingHorizontal: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  bubblePreviewText: { fontSize: 12, fontWeight: '700' },
-  waveOuterRing: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    borderWidth: 1.5,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  waveInnerRing: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    borderWidth: 2,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  waveDot: { width: 10, height: 10, borderRadius: 5 },
-  previewPublicBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: '#F5D08A',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderRadius: 16,
-  },
-  previewPublicLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  previewPublicText: { color: '#05060A', fontSize: 13.5, fontWeight: '800' },
-  bioCard: {
-    backgroundColor: '#11131D',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.06)',
-    padding: 14,
-    gap: 10,
-  },
-  bioBodyText: { color: '#CBD5E1', fontSize: 13.5, lineHeight: 20, fontWeight: '500' },
-  vibeTagRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  vibeTag: {
-    backgroundColor: '#171A26',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: RADIUS.full,
-  },
-  vibeTagText: { color: '#CBD5E1', fontSize: 11, fontWeight: '700' },
-  giftWallCard: {
-    backgroundColor: '#11131D',
-    borderRadius: 16,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.06)',
-    gap: 10,
-  },
-  giftWallTitle: { color: '#F5D08A', fontSize: 13, fontWeight: '800' },
-  giftWallRow: { flexDirection: 'row', gap: 8 },
-  giftWallItem: {
-    flex: 1,
-    backgroundColor: '#171A26',
-    borderRadius: 12,
-    paddingVertical: 9,
-    paddingHorizontal: 4,
-    alignItems: 'center',
-    gap: 2,
-  },
-  giftWallName: { color: '#CBD5E1', fontSize: 10, fontWeight: '600' },
-  giftWallCount: { color: '#F5D08A', fontSize: 10.5, fontWeight: '800' },
-});

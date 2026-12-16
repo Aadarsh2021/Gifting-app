@@ -1,5 +1,6 @@
 import Redis from 'ioredis';
 import { isStrictDeploymentEnv } from '../lib/env';
+import { logger } from '../lib/logger';
 import {
   CheckoutOrderMeta,
   MicRequestItem,
@@ -77,6 +78,7 @@ export const redis = new Redis(redisUrl, {
   lazyConnect: true,
   maxRetriesPerRequest: 1,
   enableOfflineQueue: false,
+  keepAlive: 30_000,
   retryStrategy: computeRedisRetryDelay,
 });
 
@@ -114,7 +116,7 @@ export function attachRedisLifecycleListeners(
   client.on('connect', () => {
     status.connected = false;
     status.state = 'connecting';
-    console.info(JSON.stringify({ component: 'redis', event: 'connect', target: targetLabel }));
+    logger.debug('redis', 'connect', { target: targetLabel });
     notify();
   });
 
@@ -123,7 +125,7 @@ export function attachRedisLifecycleListeners(
     status.reconnecting = false;
     status.state = 'ready';
     status.lastError = undefined;
-    console.info(JSON.stringify({ component: 'redis', event: 'ready', target: targetLabel }));
+    logger.info('redis', 'ready', { target: targetLabel });
     notify();
   });
 
@@ -131,13 +133,11 @@ export function attachRedisLifecycleListeners(
     status.connected = false;
     status.reconnecting = true;
     status.state = 'reconnecting';
-    console.warn(
-      JSON.stringify({
-        component: 'redis',
-        event: 'reconnecting',
-        target: targetLabel,
-        delayMs: typeof delayMs === 'number' ? delayMs : undefined,
-      }),
+    logger.warn(
+      'redis',
+      'reconnecting',
+      { target: targetLabel, delayMs: typeof delayMs === 'number' ? delayMs : undefined },
+      { throttleKey: 'redis:reconnecting', throttleMs: 30_000 },
     );
     notify();
   });
@@ -145,7 +145,7 @@ export function attachRedisLifecycleListeners(
   client.on('close', () => {
     status.connected = false;
     status.state = 'closed';
-    console.warn(JSON.stringify({ component: 'redis', event: 'close', target: targetLabel }));
+    logger.warn('redis', 'close', { target: targetLabel }, { throttleKey: 'redis:close', throttleMs: 30_000 });
     notify();
   });
 
@@ -153,7 +153,7 @@ export function attachRedisLifecycleListeners(
     status.connected = false;
     status.reconnecting = false;
     status.state = 'ended';
-    console.warn(JSON.stringify({ component: 'redis', event: 'end', target: targetLabel }));
+    logger.warn('redis', 'end', { target: targetLabel }, { throttleKey: 'redis:end', throttleMs: 30_000 });
     notify();
   });
 
@@ -162,14 +162,7 @@ export function attachRedisLifecycleListeners(
     status.state = 'error';
     const message = err instanceof Error ? err.message : 'Unknown Redis error';
     status.lastError = message;
-    console.warn(
-      JSON.stringify({
-        component: 'redis',
-        event: 'error',
-        target: targetLabel,
-        message,
-      }),
-    );
+    logger.warn('redis', 'error', { target: targetLabel, message }, { throttleKey: 'redis:error', throttleMs: 30_000 });
     notify();
   });
 
@@ -187,14 +180,7 @@ void redis.connect().catch((err: unknown) => {
   const message = err instanceof Error ? err.message : 'Initial Redis connection failed';
   isRedisConnected = false;
   lastRedisError = message;
-  console.warn(
-    JSON.stringify({
-      component: 'redis',
-      event: 'initial_connect_failed',
-      target: redisTarget,
-      message,
-    }),
-  );
+  logger.warn('redis', 'initial_connect_failed', { target: redisTarget, message }, { throttleKey: 'redis:init_err', throttleMs: 30_000 });
 });
 
 export interface RedisBackend {
@@ -434,14 +420,7 @@ export async function getThemeRedis(
         return data;
       }
     } catch (err) {
-      console.warn(
-        JSON.stringify({
-          component: 'redis',
-          op: 'getThemeRedis',
-          fallback: 'in-memory',
-          message: err instanceof Error ? err.message : 'Redis error',
-        }),
-      );
+      logger.warn('redis', 'op_fallback', { op: 'getThemeRedis', message: err instanceof Error ? err.message : 'Redis error' }, { throttleKey: 'redis:fallback:getTheme', throttleMs: 30_000 });
     }
   }
   return roomThemesByRoom.get(roomId) || 'midnight';
@@ -470,14 +449,7 @@ export async function setThemeRedis(
     try {
       await backend.set(`theme:${roomId}`, themeId, 86400);
     } catch (err) {
-      console.warn(
-        JSON.stringify({
-          component: 'redis',
-          op: 'setThemeRedis',
-          fallback: 'in-memory',
-          message: err instanceof Error ? err.message : 'Redis error',
-        }),
-      );
+      logger.warn('redis', 'op_fallback', { op: 'setThemeRedis', message: err instanceof Error ? err.message : 'Redis error' }, { throttleKey: 'redis:fallback:setTheme', throttleMs: 30_000 });
     }
   }
   roomThemesByRoom.set(roomId, themeId);
@@ -509,14 +481,7 @@ export async function getMicQRedis(
         return parsed;
       }
     } catch (err) {
-      console.warn(
-        JSON.stringify({
-          component: 'redis',
-          op: 'getMicQRedis',
-          fallback: 'in-memory',
-          message: err instanceof Error ? err.message : 'Redis error',
-        }),
-      );
+      logger.warn('redis', 'op_fallback', { op: 'getMicQRedis', message: err instanceof Error ? err.message : 'Redis error' }, { throttleKey: 'redis:fallback:getMicQ', throttleMs: 30_000 });
     }
   }
   return micRequestsByRoom.get(roomId) || [];
@@ -545,14 +510,7 @@ export async function setMicQRedis(
     try {
       await backend.set(`micq:${roomId}`, JSON.stringify(queue), 86400);
     } catch (err) {
-      console.warn(
-        JSON.stringify({
-          component: 'redis',
-          op: 'setMicQRedis',
-          fallback: 'in-memory',
-          message: err instanceof Error ? err.message : 'Redis error',
-        }),
-      );
+      logger.warn('redis', 'op_fallback', { op: 'setMicQRedis', message: err instanceof Error ? err.message : 'Redis error' }, { throttleKey: 'redis:fallback:setMicQ', throttleMs: 30_000 });
     }
   }
   micRequestsByRoom.set(roomId, queue);
@@ -580,14 +538,7 @@ export async function getCheckoutOrderRedis(
       const data = await backend.get(`checkout:${orderId}`);
       if (data) return JSON.parse(data) as CheckoutOrderMeta;
     } catch (err) {
-      console.warn(
-        JSON.stringify({
-          component: 'redis',
-          op: 'getCheckoutOrderRedis',
-          fallback: 'in-memory',
-          message: err instanceof Error ? err.message : 'Redis error',
-        }),
-      );
+      logger.warn('redis', 'op_fallback', { op: 'getCheckoutOrderRedis', message: err instanceof Error ? err.message : 'Redis error' }, { throttleKey: 'redis:fallback:getCheckout', throttleMs: 30_000 });
     }
   }
   return checkoutOrders.get(orderId) || null;
@@ -615,14 +566,7 @@ export async function setCheckoutOrderRedis(
     try {
       await backend.set(`checkout:${orderId}`, JSON.stringify(order), 3600);
     } catch (err) {
-      console.warn(
-        JSON.stringify({
-          component: 'redis',
-          op: 'setCheckoutOrderRedis',
-          fallback: 'in-memory',
-          message: err instanceof Error ? err.message : 'Redis error',
-        }),
-      );
+      logger.warn('redis', 'op_fallback', { op: 'setCheckoutOrderRedis', message: err instanceof Error ? err.message : 'Redis error' }, { throttleKey: 'redis:fallback:setCheckout', throttleMs: 30_000 });
     }
   }
   checkoutOrders.set(orderId, order);
@@ -650,13 +594,7 @@ export async function deleteCheckoutOrderRedis(
     try {
       await backend.del(`checkout:${orderId}`);
     } catch (err) {
-      console.warn(
-        JSON.stringify({
-          component: 'redis',
-          op: 'deleteCheckoutOrderRedis',
-          message: err instanceof Error ? err.message : 'Redis error',
-        }),
-      );
+      logger.warn('redis', 'op_error', { op: 'deleteCheckoutOrderRedis', message: err instanceof Error ? err.message : 'Redis error' }, { throttleKey: 'redis:err:delCheckout', throttleMs: 30_000 });
     }
   }
 }
@@ -685,14 +623,7 @@ export async function deleteRoomRedis(
         `listeners:${roomId}`,
       );
     } catch (err) {
-      console.warn(
-        JSON.stringify({
-          component: 'redis',
-          op: 'deleteRoomRedis',
-          roomId,
-          message: err instanceof Error ? err.message : 'Redis error',
-        }),
-      );
+      logger.warn('redis', 'op_error', { op: 'deleteRoomRedis', roomId, message: err instanceof Error ? err.message : 'Redis error' }, { throttleKey: 'redis:err:delRoom', throttleMs: 30_000 });
     }
   }
 }

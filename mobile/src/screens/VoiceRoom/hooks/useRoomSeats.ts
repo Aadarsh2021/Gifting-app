@@ -36,12 +36,7 @@ export function useRoomSeats({
         seatActionPendingRef.current = false;
       }, 400);
 
-      if (seat.seatNo === mySeatNo) {
-        getSocket().emit('seat:leave', { roomId, seatNo: seat.seatNo });
-        return;
-      }
-
-      if (seat.locked || seat.userId) {
+      if (seat.seatNo === mySeatNo || seat.locked || seat.userId) {
         setSelectedSeatNo(seat.seatNo);
         return;
       }
@@ -134,11 +129,28 @@ export function useRoomSeats({
     [roomId, seats, setMicQueueVisible, setDialog],
   );
 
+  const leaveSeat = useCallback(
+    (seatNo: number) => {
+      getSocket().emit('seat:leave', { roomId, seatNo });
+      setSelectedSeatNo(null);
+    },
+    [roomId, setSelectedSeatNo],
+  );
+
+  const lockAllSeats = useCallback(
+    (locked: boolean) => {
+      getSocket().emit('seat:lock_all', { roomId, locked });
+    },
+    [roomId],
+  );
+
   return {
     handleSeatPress,
     toggleSeatLock,
     toggleSeatMute,
     removeFromSeat,
+    leaveSeat,
+    lockAllSeats,
     inviteToSeat,
     acceptMicRequest,
   };

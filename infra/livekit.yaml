@@ -6,6 +6,7 @@ rtc:
   port_range_start: 52000
   port_range_end: 52100
   use_external_ip: false
+  node_ip: 192.168.1.2
 redis:
   address: redis:6379
 keys:

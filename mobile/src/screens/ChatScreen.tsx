@@ -193,6 +193,7 @@ interface DmMessage {
   fromMe: boolean;
   text: string;
   time: string;
+  isRead?: boolean;
 }
 
 interface ChatThread {
@@ -546,6 +547,22 @@ export default function ChatScreen() {
         tone: 'info',
         confirmLabel: 'OK',
       });
+    } else if (status === 'busy') {
+      endCurrentCall(false);
+      setDialog({
+        title: 'User Busy',
+        message: `${callTarget?.name || 'User'} is currently on another call.`,
+        tone: 'info',
+        confirmLabel: 'OK',
+      });
+    } else if (status === 'missed') {
+      endCurrentCall(false);
+      setDialog({
+        title: 'No Answer',
+        message: `${callTarget?.name || 'User'} did not answer.`,
+        tone: 'info',
+        confirmLabel: 'OK',
+      });
     } else if (status === 'ended') {
       endCurrentCall(false);
     }
@@ -602,9 +619,35 @@ export default function ChatScreen() {
       }
     };
 
+    const onCallBusy = (payload: { callRoomId?: string }) => {
+      if (!payload?.callRoomId || payload.callRoomId === callRoomId) {
+        endCurrentCall(false);
+        setDialog({
+          title: 'User Busy',
+          message: `${callTarget.name} is currently on another call.`,
+          tone: 'info',
+          confirmLabel: 'OK',
+        });
+      }
+    };
+
+    const onCallMissed = (payload: { callRoomId?: string }) => {
+      if (!payload?.callRoomId || payload.callRoomId === callRoomId) {
+        endCurrentCall(false);
+        setDialog({
+          title: 'No Answer',
+          message: `${callTarget.name} did not answer.`,
+          tone: 'info',
+          confirmLabel: 'OK',
+        });
+      }
+    };
+
     socket.on('call:accepted', onAccepted);
     socket.on('call:ended', onEndedOrRejected);
     socket.on('call:rejected', onEndedOrRejected);
+    socket.on('call:busy', onCallBusy);
+    socket.on('call:missed', onCallMissed);
     socket.on('call:video-request', onVideoRequest);
     socket.on('call:video-response', onVideoResponse);
 
@@ -612,6 +655,8 @@ export default function ChatScreen() {
       socket.off('call:accepted', onAccepted);
       socket.off('call:ended', onEndedOrRejected);
       socket.off('call:rejected', onEndedOrRejected);
+      socket.off('call:busy', onCallBusy);
+      socket.off('call:missed', onCallMissed);
       socket.off('call:video-request', onVideoRequest);
       socket.off('call:video-response', onVideoResponse);
     };
@@ -680,6 +725,7 @@ export default function ChatScreen() {
           fromMe: senderId === user.id,
           text: String(m.text || ''),
           time: msgTime,
+          isRead: Boolean((m as { is_read?: boolean }).is_read),
         });
         grouped.set(partnerId, existing);
       }
@@ -718,6 +764,29 @@ export default function ChatScreen() {
       void supabase?.removeChannel(channel);
     };
   }, [user, loadDmsFromSupabase]);
+
+  useEffect(() => {
+    if (!user || !isUuid(user.id)) return;
+    const socket = getSocket();
+    const onDmRead = (payload: { senderId?: string; receiverId?: string }) => {
+      if (payload?.senderId !== user.id || !payload?.receiverId) return;
+      const partnerId = payload.receiverId;
+      setThreads((prev) =>
+        prev.map((t) =>
+          t.partnerId === partnerId
+            ? {
+                ...t,
+                messages: t.messages.map((m) => (m.fromMe ? { ...m, isRead: true } : m)),
+              }
+            : t,
+        ),
+      );
+    };
+    socket.on('dm:read', onDmRead);
+    return () => {
+      socket.off('dm:read', onDmRead);
+    };
+  }, [user]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -1115,7 +1184,7 @@ export default function ChatScreen() {
                           {m.text}
                         </Text>
                         <Text style={[styles.bubbleTime, m.fromMe && { color: 'rgba(5,6,10,0.55)' }]}>
-                          {m.time}
+                          {m.time}{m.fromMe && m.isRead ? ' · Read' : ''}
                         </Text>
                       </View>
                     );

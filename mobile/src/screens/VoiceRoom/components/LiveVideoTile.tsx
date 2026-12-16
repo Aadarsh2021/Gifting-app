@@ -1,4 +1,5 @@
 import React, { memo } from 'react';
+import { StyleSheet } from 'react-native';
 import CachedImage from '../../../components/CachedImage';
 import { VideoTrack } from '../../../services/livekit';
 
@@ -17,6 +18,7 @@ interface LiveVideoTileProps {
   participantId?: string;
   isLocalSeat?: boolean;
   fallbackRemote?: boolean;
+  mirror?: boolean;
 }
 
 export const LiveVideoTile = memo(function LiveVideoTile({
@@ -27,6 +29,7 @@ export const LiveVideoTile = memo(function LiveVideoTile({
   participantId,
   isLocalSeat,
   fallbackRemote,
+  mirror = false,
 }: LiveVideoTileProps) {
   const matchedTrack =
     cameraTracks.find((t) =>
@@ -41,7 +44,13 @@ export const LiveVideoTile = memo(function LiveVideoTile({
   const canRenderTrack = Boolean(matchedTrack && (!isLocalSeat || camOn));
 
   if (canRenderTrack && matchedTrack) {
-    return <VideoTrack trackRef={matchedTrack as any} style={style} objectFit="cover" />;
+    return (
+      <VideoTrack
+        trackRef={matchedTrack as any}
+        style={StyleSheet.flatten([style, mirror ? { transform: [{ scaleX: -1 }] } : undefined])}
+        objectFit="cover"
+      />
+    );
   }
 
   return <CachedImage source={fallbackUri} style={style} contentFit="cover" />;

@@ -46,8 +46,20 @@ import UserProfileModal, { PublicProfileData } from '../components/UserProfileMo
 import ReportModal, { ReportTarget } from '../components/ReportModal';
 import AppDialog, { AppDialogConfig } from '../components/AppDialog';
 import { isUuid, supabase } from '../services/supabase';
-import { pickAndUploadImage, pickAndUploadAudio } from '../services/mediaUpload';
-import { createMomentApi } from '../services/api';
+import {
+  pickAndUploadImage,
+  pickAndUploadAudio,
+  startVoiceRecording,
+  stopAndUploadVoiceRecording,
+} from '../services/mediaUpload';
+import {
+  commentMomentApi,
+  createMomentApi,
+  deleteMomentApi,
+  getMomentCommentsApi,
+  giftMomentApi,
+  toggleMomentLikeApi,
+} from '../services/api';
 
 interface PostComment {
   id: string;
@@ -68,8 +80,10 @@ interface MomentPost {
   likes: number;
   liked?: boolean;
   gifts: number;
+  commentsCount?: number;
   commentsList: PostComment[];
   isVoice: boolean;
+  audioUrl?: string;
   duration?: string;
   durationSec?: number;
   liveRoom?: {
@@ -371,10 +385,10 @@ const MomentCard = React.memo(function MomentCard({
               onPress={() => onOpenComments(p.id)}
               hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
               accessibilityRole="button"
-              accessibilityLabel={`View comments, ${p.commentsList.length}`}
+              accessibilityLabel={`View comments, ${p.commentsCount ?? p.commentsList.length}`}
             >
               <MessageCircle size={16} color="#94A3B8" />
-              <Text style={styles.actionCount}>{p.commentsList.length}</Text>
+              <Text style={styles.actionCount}>{p.commentsCount ?? p.commentsList.length}</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -422,6 +436,9 @@ export default function MomentsScreen() {
   const [draftAudioUrl, setDraftAudioUrl] = useState<string | null>(null);
   const [draftAudioDuration, setDraftAudioDuration] = useState<number>(15);
   const [uploadingAudio, setUploadingAudio] = useState(false);
+  const [recordingSec, setRecordingSec] = useState(0);
+  const voiceRecordingRef = React.useRef<any>(null);
+  const soundRef = React.useRef<any>(null);
   const [draftPhotoUrl, setDraftPhotoUrl] = useState<string | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [activeCommentPostId, setActiveCommentPostId] = useState<string | null>(null);
@@ -438,19 +455,28 @@ export default function MomentsScreen() {
   const loadMomentsFromSupabase = React.useCallback(async () => {
     if (!supabase) return;
     try {
-      const { data, error } = await supabase
-        .from('moments')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(35);
+      const [momentsRes, likesRes] = await Promise.all([
+        supabase
+          .from('moments')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(35),
+        user?.id && isUuid(user.id)
+          ? supabase.from('moment_likes').select('moment_id').eq('user_id', user.id)
+          : Promise.resolve({ data: [] as Array<{ moment_id: string }> }),
+      ]);
+      const { data, error } = momentsRes;
       if (error || !data) return;
+
+      const likedSet = new Set((likesRes.data ?? []).map((r: { moment_id: string }) => String(r.moment_id)));
 
       const remotePosts: MomentPost[] = data.map((row) => {
         const name = String(row.author_name || 'Host');
         const avatar = String(row.author_avatar || 'https://i.pravatar.cc/120?u=indigo-host');
         const audioUrl = row.audio_url ? String(row.audio_url) : undefined;
+        const id = String(row.id);
         return {
-          id: String(row.id),
+          id,
           userId: row.user_id ? String(row.user_id) : undefined,
           user: name,
           handle: `@${name.toLowerCase().replace(/[^a-z0-9]/g, '') || 'indigo'}`,
@@ -459,9 +485,12 @@ export default function MomentsScreen() {
           text: String(row.content || ''),
           imageUri: row.media_url ? String(row.media_url) : undefined,
           likes: Number(row.likes_count ?? 0),
-          gifts: 0,
+          liked: likedSet.has(id),
+          gifts: Number((row as { gifts_count?: number }).gifts_count ?? 0),
+          commentsCount: Number((row as { comments_count?: number }).comments_count ?? 0),
           commentsList: [],
           isVoice: Boolean(audioUrl),
+          audioUrl,
           duration: audioUrl ? '0:15' : undefined,
           durationSec: audioUrl ? 15 : undefined,
           isMine: Boolean(user?.id && row.user_id === user.id),
@@ -542,14 +571,60 @@ export default function MomentsScreen() {
     }
   }, [loadMomentsFromSupabase]);
 
-  const toggleVoicePlay = useCallback((id: string) => {
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    setPlayingId((prev) => {
-      if (prev === id) return null;
-      setPlayElapsed(0);
-      return id;
-    });
+  useEffect(() => {
+    if (!voiceRecordingRef.current) {
+      setRecordingSec(0);
+      return;
+    }
+    const timer = setInterval(() => {
+      setRecordingSec((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [uploadingAudio]);
+
+  useEffect(() => {
+    return () => {
+      if (soundRef.current) {
+        void soundRef.current.unloadAsync?.().catch(() => {});
+        soundRef.current = null;
+      }
+    };
   }, []);
+
+  const toggleVoicePlay = useCallback(async (id: string) => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    if (soundRef.current) {
+      await soundRef.current.unloadAsync?.().catch(() => {});
+      soundRef.current = null;
+    }
+    if (playingId === id) {
+      setPlayingId(null);
+      setPlayElapsed(0);
+      return;
+    }
+    const target = posts.find((p) => p.id === id);
+    setPlayElapsed(0);
+    setPlayingId(id);
+    if (target?.audioUrl) {
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const { Audio } = require('expo-av') as typeof import('expo-av');
+        const { sound } = await Audio.Sound.createAsync(
+          { uri: target.audioUrl },
+          { shouldPlay: true },
+          (status: any) => {
+            if (status?.isLoaded && status.didJustFinish) {
+              setPlayingId(null);
+              setPlayElapsed(0);
+            }
+          },
+        );
+        soundRef.current = sound;
+      } catch {
+        // Fallback to visual progress timer if remote audio format unsupported
+      }
+    }
+  }, [playingId, posts]);
 
   const toggleLike = useCallback((id: string) => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -562,9 +637,16 @@ export default function MomentsScreen() {
           : p,
       ),
     );
-    if (supabase && isUuid(id) && user && isUuid(user.id)) {
-      void supabase.rpc('increment_moment_like', { p_moment_id: id, p_delta: delta }).then(({ error }) => {
-        if (error) {
+    if (isUuid(id) && user && isUuid(user.id)) {
+      void toggleMomentLikeApi(id)
+        .then((res) => {
+          setPosts((prev) =>
+            prev.map((p) =>
+              p.id === id ? { ...p, liked: res.liked, likes: res.likesCount } : p,
+            ),
+          );
+        })
+        .catch(() => {
           setPosts((prev) =>
             prev.map((p) =>
               p.id === id
@@ -572,34 +654,66 @@ export default function MomentsScreen() {
                 : p,
             ),
           );
-        }
-      });
+        });
     }
   }, [posts, user]);
 
-  const sendPostGift = (id: string) => {
-    if ((user?.coins ?? 0) < 10) return;
-    updateBalances(-10, 0);
-    setPosts((prev) =>
-      prev.map((p) => (p.id === id ? { ...p, gifts: p.gifts + 1 } : p)),
-    );
+  const sendPostGift = async (id: string) => {
+    if (!user || !isUuid(user.id) || !isUuid(id)) return;
+    if ((user.coins ?? 0) < 10) {
+      setDialog({
+        title: 'Insufficient Coins',
+        message: 'You need at least 10 coins to gift a moment.',
+        tone: 'info',
+        confirmLabel: 'OK',
+      });
+      return;
+    }
+    try {
+      const res = await giftMomentApi(id);
+      if (typeof res.senderCoins === 'number') {
+        const delta = res.senderCoins - user.coins;
+        if (delta !== 0) updateBalances(delta, 0);
+      } else {
+        updateBalances(-10, 0);
+      }
+      setPosts((prev) =>
+        prev.map((p) => (p.id === id ? { ...p, gifts: res.giftsCount } : p)),
+      );
+    } catch (err) {
+      setDialog({
+        title: 'Gift Failed',
+        message: err instanceof Error ? err.message : 'Could not send moment gift.',
+        tone: 'danger',
+        confirmLabel: 'OK',
+      });
+    }
   };
 
   const deletePost = (id: string) => {
     if (playingId === id) setPlayingId(null);
+    const removed = posts.find((p) => p.id === id);
     setPosts((prev) => prev.filter((p) => p.id !== id));
-    if (supabase && isUuid(id) && user && isUuid(user.id)) {
-      void supabase.from('moments').delete().eq('id', id).eq('user_id', user.id);
+    if (isUuid(id) && user && isUuid(user.id)) {
+      void deleteMomentApi(id).catch((err) => {
+        if (removed) setPosts((prev) => [removed, ...prev]);
+        setDialog({
+          title: 'Delete Failed',
+          message: err instanceof Error ? err.message : 'Could not delete moment.',
+          tone: 'danger',
+          confirmLabel: 'OK',
+        });
+      });
     }
   };
 
   const publishPost = async () => {
     const clean = draftText.trim();
-    if (!clean && !draftPhotoUrl && !draftAudioUrl && !draftVoice) return;
+    if (!clean && !draftPhotoUrl && !draftAudioUrl) return;
     const name = user?.name || 'You';
     const mediaUrl = draftPhotoUrl || undefined;
-    const audioUrl = draftAudioUrl || (draftVoice ? 'voice://clip-15s' : undefined);
-    const hasVoice = Boolean(draftAudioUrl || draftVoice);
+    const audioUrl = draftAudioUrl || undefined;
+    const hasVoice = Boolean(draftAudioUrl);
     const audioSec = draftAudioDuration || 15;
     const durationLabel = `0:${audioSec < 10 ? '0' : ''}${audioSec}`;
 
@@ -653,23 +767,82 @@ export default function MomentsScreen() {
     }
   };
 
-  const addComment = () => {
+  const openComments = useCallback((id: string) => {
+    setActiveCommentPostId(id);
+    if (isUuid(id)) {
+      void getMomentCommentsApi(id)
+        .then((res) => {
+          const mapped: PostComment[] = res.comments.map((c) => ({
+            id: String(c.id),
+            user: String(c.author_name || 'Indigo User'),
+            text: String(c.text || ''),
+            time: formatMomentTime(c.created_at),
+          }));
+          setPosts((prev) =>
+            prev.map((p) =>
+              p.id === id ? { ...p, commentsList: mapped, commentsCount: mapped.length } : p,
+            ),
+          );
+        })
+        .catch(() => {});
+    }
+  }, []);
+
+  const addComment = async () => {
     const text = commentDraft.trim();
     if (!text || !activeCommentPostId) return;
+    const targetId = activeCommentPostId;
+    const tempId = `c-${Date.now()}`;
     setPosts((prev) =>
       prev.map((p) =>
-        p.id === activeCommentPostId
+        p.id === targetId
           ? {
               ...p,
+              commentsCount: (p.commentsCount ?? p.commentsList.length) + 1,
               commentsList: [
                 ...p.commentsList,
-                { id: `c-${Date.now()}`, user: user?.name || 'You', text, time: 'Just now' },
+                { id: tempId, user: user?.name || 'You', text, time: 'Just now' },
               ],
             }
           : p,
       ),
     );
     setCommentDraft('');
+    if (isUuid(targetId) && user && isUuid(user.id)) {
+      try {
+        const res = await commentMomentApi(targetId, text);
+        setPosts((prev) =>
+          prev.map((p) =>
+            p.id === targetId
+              ? {
+                  ...p,
+                  commentsCount: res.commentsCount,
+                  commentsList: p.commentsList.map((c) =>
+                    c.id === tempId ? { ...c, id: res.comment.id } : c,
+                  ),
+                }
+              : p,
+          ),
+        );
+      } catch (err) {
+        setPosts((prev) =>
+          prev.map((p) =>
+            p.id === targetId
+              ? {
+                  ...p,
+                  commentsList: p.commentsList.filter((c) => c.id !== tempId),
+                }
+              : p,
+          ),
+        );
+        setDialog({
+          title: 'Comment Failed',
+          message: err instanceof Error ? err.message : 'Could not post comment.',
+          tone: 'danger',
+          confirmLabel: 'OK',
+        });
+      }
+    }
   };
 
   const commentPost = posts.find((p) => p.id === activeCommentPostId) ?? null;
@@ -752,7 +925,7 @@ export default function MomentsScreen() {
                   })
                 }
                 onOpenProfile={(name, avatar) => setViewedProfile({ name, avatar })}
-                onOpenComments={(id) => setActiveCommentPostId(id)}
+                onOpenComments={openComments}
                 onOpenRoom={(room) =>
                   navigation.navigate('VoiceRoom', {
                     roomId: room.roomId,
@@ -924,34 +1097,76 @@ export default function MomentsScreen() {
 
                 <TouchableOpacity
                   onPress={async () => {
-                    if (!user?.id || uploadingAudio) return;
-                    setUploadingAudio(true);
-                    const res = await pickAndUploadAudio(user.id);
-                    setUploadingAudio(false);
-                    if (res.url) {
-                      setDraftAudioUrl(res.url);
-                      setDraftAudioDuration(res.durationSec || 15);
-                      setDraftVoice(true);
-                    } else if (res.error) {
+                    if (!user?.id) return;
+                    if (Platform.OS === 'web') {
+                      if (uploadingAudio) return;
+                      setUploadingAudio(true);
+                      const res = await pickAndUploadAudio(user.id);
+                      setUploadingAudio(false);
+                      if (res.url) {
+                        setDraftAudioUrl(res.url);
+                        setDraftAudioDuration(res.durationSec || 15);
+                        setDraftVoice(true);
+                      } else if (res.error) {
+                        setDialog({
+                          title: 'Audio Upload',
+                          message: res.error,
+                          tone: 'info',
+                          confirmLabel: 'OK',
+                        });
+                      }
+                      return;
+                    }
+
+                    if (voiceRecordingRef.current) {
+                      const rec = voiceRecordingRef.current;
+                      voiceRecordingRef.current = null;
+                      const dur = Math.max(1, recordingSec);
+                      setUploadingAudio(true);
+                      const res = await stopAndUploadVoiceRecording(rec, user.id, dur);
+                      setUploadingAudio(false);
+                      if (res.url) {
+                        setDraftAudioUrl(res.url);
+                        setDraftAudioDuration(res.durationSec || dur);
+                        setDraftVoice(true);
+                      } else if (res.error) {
+                        setDialog({
+                          title: 'Voice Upload',
+                          message: res.error,
+                          tone: 'info',
+                          confirmLabel: 'OK',
+                        });
+                      }
+                      return;
+                    }
+
+                    const started = await startVoiceRecording();
+                    if (started.recording) {
+                      voiceRecordingRef.current = started.recording;
+                      setRecordingSec(0);
+                      setUploadingAudio(true);
+                    } else if (started.error) {
                       setDialog({
-                        title: 'Audio Upload Limit',
-                        message: res.error,
+                        title: 'Voice Recording',
+                        message: started.error,
                         tone: 'info',
                         confirmLabel: 'OK',
                       });
                     }
                   }}
-                  style={[styles.attachChip, (!!draftAudioUrl || draftVoice) && styles.attachChipActive]}
+                  style={[styles.attachChip, (!!draftAudioUrl || draftVoice || !!voiceRecordingRef.current) && styles.attachChipActive]}
                 >
-                  <Mic size={15} color={(draftAudioUrl || draftVoice) ? '#05060A' : '#EC4899'} />
-                  <Text style={[styles.attachChipText, (draftAudioUrl || draftVoice) && { color: '#05060A' }]}>
-                    {uploadingAudio
-                      ? 'Uploading Audio...'
-                      : draftAudioUrl
-                        ? 'Real Audio Ready ✓'
-                        : draftVoice
-                          ? 'Voice Ready ✓'
-                          : 'Add Real Voice'}
+                  <Mic size={15} color={(draftAudioUrl || draftVoice || voiceRecordingRef.current) ? '#05060A' : '#EC4899'} />
+                  <Text style={[styles.attachChipText, (draftAudioUrl || draftVoice || voiceRecordingRef.current) && { color: '#05060A' }]}>
+                    {voiceRecordingRef.current
+                      ? `Stop (${recordingSec}s)`
+                      : uploadingAudio
+                        ? 'Uploading Audio...'
+                        : draftAudioUrl
+                          ? `Voice Ready (${draftAudioDuration}s)`
+                          : Platform.OS === 'web'
+                            ? 'Add Audio'
+                            : 'Record Voice'}
                   </Text>
                 </TouchableOpacity>
               </View>

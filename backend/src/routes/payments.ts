@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import crypto from 'node:crypto';
+import { logger } from '../lib/logger';
 import { requireAuth } from '../middleware/auth';
 import { supabase } from '../lib/supabase';
 import { COIN_PACKS } from '../lib/constants';
@@ -92,7 +93,12 @@ router.post('/create-order', async (req, res) => {
         userPhone: authUser.phone,
       });
     } catch (cacheErr) {
-      console.warn('[Payments] Failed to cache checkout order in Redis:', cacheErr instanceof Error ? cacheErr.message : 'unknown');
+      logger.warn(
+        'payments',
+        'redis_cache_order_failed',
+        { error: cacheErr instanceof Error ? cacheErr.message : 'unknown' },
+        { throttleKey: 'payments:redis_cache_order_failed', throttleMs: 30_000 },
+      );
     }
 
     const host = req.get('host') || `localhost:${process.env.PORT || 4000}`;

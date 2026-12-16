@@ -1,24 +1,34 @@
 import { Router, Request, Response } from 'express';
+import { logger } from '../lib/logger';
 import { requireAuth } from '../middleware/auth';
 import { perUserLimiter } from '../middleware/rateLimit';
 import { supabase, isUuid } from '../lib/supabase';
 import { sanitizeText } from '../middleware/moderation';
-
-const router = Router();
+import { isPairBlocked, RoomDbClient } from '../services/rooms';
 
 const VALID_REASONS = ['Harassment', 'Spam', 'Fake Profile', 'Underage', 'Other'] as const;
+
+export interface SocialRouterDeps {
+  requireAuthFn?: typeof requireAuth;
+  supabaseClient?: RoomDbClient;
+}
+
+export function createSocialRouter(deps: SocialRouterDeps = {}) {
+  const router = Router();
+  const authFn = deps.requireAuthFn ?? requireAuth;
+  const db = deps.supabaseClient !== undefined ? deps.supabaseClient : supabase;
 
 async function resolveTargetUser(
   targetUserId?: string,
   targetName?: string,
 ): Promise<{ id: string; name: string } | { error: string; status: number }> {
-  if (!supabase) return { error: 'Database service unavailable', status: 503 };
+  if (!db) return { error: 'Database service unavailable', status: 503 };
 
   if (targetUserId) {
     if (!isUuid(targetUserId)) {
       return { error: 'Invalid target user ID', status: 400 };
     }
-    const { data, error } = await supabase
+    const { data, error } = await db
       .from('users')
       .select('id, name')
       .eq('id', targetUserId)
@@ -31,7 +41,7 @@ async function resolveTargetUser(
 
   const cleanName = (targetName || '').trim();
   if (cleanName) {
-    const { data, error } = await supabase
+    const { data, error } = await db
       .from('users')
       .select('id, name')
       .ilike('name', cleanName)
@@ -46,7 +56,7 @@ async function resolveTargetUser(
 }
 
 router.post('/follow', perUserLimiter(30), async (req: Request, res: Response) => {
-  const authUser = await requireAuth(req, res);
+  const authUser = await authFn(req, res);
   if (!authUser) return;
 
   const { targetUserId, targetName } = req.body as { targetUserId?: string; targetName?: string };
@@ -61,8 +71,13 @@ router.post('/follow', perUserLimiter(30), async (req: Request, res: Response) =
     return;
   }
 
+  if (await isPairBlocked(authUser.id, target.id, db)) {
+    res.status(403).json({ error: 'Cannot follow a blocked user' });
+    return;
+  }
+
   try {
-    const { error: upsertError } = await supabase!.from('follows').upsert(
+    const { error: upsertError } = await db!.from('follows').upsert(
       {
         follower_id: authUser.id,
         target_user_id: target.id,
@@ -76,7 +91,7 @@ router.post('/follow', perUserLimiter(30), async (req: Request, res: Response) =
       return;
     }
 
-    console.log(`[social/follow] ${authUser.id} -> ${target.id} (${target.name})`);
+    logger.debug('social', 'follow', { followerId: authUser.id, targetId: target.id });
     res.json({ ok: true });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Could not follow user';
@@ -85,7 +100,7 @@ router.post('/follow', perUserLimiter(30), async (req: Request, res: Response) =
 });
 
 router.post('/unfollow', perUserLimiter(30), async (req: Request, res: Response) => {
-  const authUser = await requireAuth(req, res);
+  const authUser = await authFn(req, res);
   if (!authUser) return;
 
   const { targetUserId, targetName } = req.body as { targetUserId?: string; targetName?: string };
@@ -96,7 +111,7 @@ router.post('/unfollow', perUserLimiter(30), async (req: Request, res: Response)
   }
 
   try {
-    const { error } = await supabase!
+    const { error } = await db!
       .from('follows')
       .delete()
       .eq('follower_id', authUser.id)
@@ -107,7 +122,7 @@ router.post('/unfollow', perUserLimiter(30), async (req: Request, res: Response)
       return;
     }
 
-    console.log(`[social/unfollow] ${authUser.id} -> ${target.id}`);
+    logger.debug('social', 'unfollow', { followerId: authUser.id, targetId: target.id });
     res.json({ ok: true });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Could not unfollow user';
@@ -116,7 +131,7 @@ router.post('/unfollow', perUserLimiter(30), async (req: Request, res: Response)
 });
 
 router.post('/block', perUserLimiter(20), async (req: Request, res: Response) => {
-  const authUser = await requireAuth(req, res);
+  const authUser = await authFn(req, res);
   if (!authUser) return;
 
   const { targetUserId, targetName } = req.body as { targetUserId?: string; targetName?: string };
@@ -132,7 +147,7 @@ router.post('/block', perUserLimiter(20), async (req: Request, res: Response) =>
   }
 
   try {
-    const { error: blockErr } = await supabase!.from('blocked_users').upsert(
+    const { error: blockErr } = await db!.from('blocked_users').upsert(
       {
         blocker_id: authUser.id,
         blocked_id: target.id,
@@ -146,14 +161,21 @@ router.post('/block', perUserLimiter(20), async (req: Request, res: Response) =>
       return;
     }
 
-    // Automatically remove follow if present
-    await supabase!
-      .from('follows')
-      .delete()
-      .eq('follower_id', authUser.id)
-      .eq('target_user_id', target.id);
+    // Automatically remove follow relationships in both directions
+    await Promise.all([
+      db!
+        .from('follows')
+        .delete()
+        .eq('follower_id', authUser.id)
+        .eq('target_user_id', target.id),
+      db!
+        .from('follows')
+        .delete()
+        .eq('follower_id', target.id)
+        .eq('target_user_id', authUser.id),
+    ]);
 
-    console.log(`[social/block] ${authUser.id} -> ${target.id}`);
+    logger.debug('social', 'block', { blockerId: authUser.id, targetId: target.id });
     res.json({ ok: true });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Could not block user';
@@ -162,7 +184,7 @@ router.post('/block', perUserLimiter(20), async (req: Request, res: Response) =>
 });
 
 router.post('/unblock', perUserLimiter(20), async (req: Request, res: Response) => {
-  const authUser = await requireAuth(req, res);
+  const authUser = await authFn(req, res);
   if (!authUser) return;
 
   const { targetUserId, targetName } = req.body as { targetUserId?: string; targetName?: string };
@@ -173,7 +195,7 @@ router.post('/unblock', perUserLimiter(20), async (req: Request, res: Response) 
   }
 
   try {
-    const { error } = await supabase!
+    const { error } = await db!
       .from('blocked_users')
       .delete()
       .eq('blocker_id', authUser.id)
@@ -184,7 +206,7 @@ router.post('/unblock', perUserLimiter(20), async (req: Request, res: Response) 
       return;
     }
 
-    console.log(`[social/unblock] ${authUser.id} -> ${target.id}`);
+    logger.debug('social', 'unblock', { blockerId: authUser.id, targetId: target.id });
     res.json({ ok: true });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Could not unblock user';
@@ -193,7 +215,7 @@ router.post('/unblock', perUserLimiter(20), async (req: Request, res: Response) 
 });
 
 router.post('/report', perUserLimiter(10), async (req: Request, res: Response) => {
-  const authUser = await requireAuth(req, res);
+  const authUser = await authFn(req, res);
   if (!authUser) return;
 
   const { targetUserId, targetName, roomId, reason, details } = req.body as {
@@ -223,13 +245,13 @@ router.post('/report', perUserLimiter(10), async (req: Request, res: Response) =
     }
   }
 
-  if (!supabase) {
+  if (!db) {
     res.status(503).json({ error: 'Database service unavailable' });
     return;
   }
 
   try {
-    const { data, error } = await supabase
+    const { data, error } = await db
       .from('reports')
       .insert({
         reporter_id: authUser.id,
@@ -247,9 +269,11 @@ router.post('/report', perUserLimiter(10), async (req: Request, res: Response) =
       return;
     }
 
-    console.log(
-      `[social/report] reporter=${authUser.id} target=${targetUserId || 'room:' + (roomId || 'none')} reason=${cleanReason}`,
-    );
+    logger.info('social', 'report_submitted', {
+      reporterId: authUser.id,
+      target: targetUserId || `room:${roomId || 'none'}`,
+      reason: cleanReason,
+    });
     res.json({ ok: true, reportId: data?.id });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Could not submit report';
@@ -257,4 +281,7 @@ router.post('/report', perUserLimiter(10), async (req: Request, res: Response) =
   }
 });
 
-export default router;
+  return router;
+}
+
+export default createSocialRouter();

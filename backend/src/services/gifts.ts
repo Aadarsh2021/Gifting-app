@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { logger } from '../lib/logger';
 import { GIFT_CATALOG } from '../lib/constants';
 
 let giftsCatalogSeeded = false;
@@ -17,14 +18,14 @@ export async function ensureGiftsCatalogSeeded(force = false): Promise<string | 
     const { error } = await supabase.from('gifts').upsert(rows, { onConflict: 'id' });
     if (!error) {
       giftsCatalogSeeded = true;
-      console.log(`[gifts-seed] Synced ${rows.length} gifts in public.gifts`);
+      logger.info('gifts', 'catalog_synced', { count: rows.length });
       return null;
     }
-    console.warn('[gifts-seed] upsert failed:', error.message);
+    logger.warn('gifts', 'catalog_upsert_failed', { error: error.message });
     return error.message;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    console.warn('[gifts-seed] error:', msg);
+    logger.warn('gifts', 'catalog_seed_error', { error: msg });
     return msg;
   }
 }

@@ -5,6 +5,7 @@ import { LinearGradient } from '../../../components/LinearGradient';
 
 interface BottomDockProps {
   micMuted: boolean;
+  isOnSeat: boolean;
   speakerOn: boolean;
   isRoomHost: boolean;
   isVideoRoom: boolean;
@@ -19,6 +20,7 @@ interface BottomDockProps {
 
 export const BottomDock = memo(function BottomDock({
   micMuted,
+  isOnSeat,
   speakerOn,
   isRoomHost,
   isVideoRoom,
@@ -37,15 +39,19 @@ export const BottomDock = memo(function BottomDock({
           onPress={onToggleMic}
           style={[
             styles.iconCircle,
-            micMuted
-              ? { backgroundColor: 'rgba(239, 68, 68, 0.25)', borderColor: '#EF4444', borderWidth: 1 }
-              : { backgroundColor: '#F5D08A' },
+            !isOnSeat
+              ? { backgroundColor: 'rgba(255,255,255,0.06)', borderColor: 'rgba(255,255,255,0.14)', borderWidth: 1 }
+              : micMuted
+                ? { backgroundColor: 'rgba(239, 68, 68, 0.25)', borderColor: '#EF4444', borderWidth: 1 }
+                : { backgroundColor: '#F5D08A' },
           ]}
           hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
           accessibilityRole="button"
-          accessibilityLabel={micMuted ? 'Unmute microphone' : 'Mute microphone'}
+          accessibilityLabel={!isOnSeat ? 'Take a seat to speak' : micMuted ? 'Unmute microphone' : 'Mute microphone'}
         >
-          {micMuted ? (
+          {!isOnSeat ? (
+            <MicOff size={17} color="#64748B" />
+          ) : micMuted ? (
             <MicOff size={17} color="#EF4444" />
           ) : (
             <Mic size={17} color="#05060A" />
@@ -64,16 +70,16 @@ export const BottomDock = memo(function BottomDock({
             <VolumeX size={17} color="#94A3B8" />
           )}
         </TouchableOpacity>
-        {isRoomHost ? (
+        {isRoomHost || !isOnSeat ? (
           <TouchableOpacity
             style={styles.iconCircle}
             onPress={onMicQueue}
             hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
             accessibilityRole="button"
-            accessibilityLabel="Open mic request queue"
+            accessibilityLabel={isRoomHost ? 'Open mic request queue' : 'Raise hand to join mic'}
           >
             <Hand size={17} color="#F5D08A" />
-            {micQueueLength > 0 ? (
+            {isRoomHost && micQueueLength > 0 ? (
               <View style={styles.queueCountBadge}>
                 <Text style={styles.queueCountText}>{micQueueLength}</Text>
               </View>

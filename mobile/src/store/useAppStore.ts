@@ -122,7 +122,7 @@ interface AppState {
   } | null;
   callStatusEvent: {
     callRoomId: string;
-    status: 'accepted' | 'rejected' | 'ended' | 'video_request' | 'video_accepted' | 'video_declined';
+    status: 'accepted' | 'rejected' | 'ended' | 'busy' | 'missed' | 'video_request' | 'video_accepted' | 'video_declined';
     at: number;
   } | null;
   setUnreadDmCount: (count: number) => void;
@@ -148,7 +148,7 @@ interface AppState {
   setCallStatusEvent: (
     ev: {
       callRoomId: string;
-      status: 'accepted' | 'rejected' | 'ended' | 'video_request' | 'video_accepted' | 'video_declined';
+      status: 'accepted' | 'rejected' | 'ended' | 'busy' | 'missed' | 'video_request' | 'video_accepted' | 'video_declined';
       at: number;
     } | null,
   ) => void;

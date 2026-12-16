@@ -4,42 +4,27 @@ import {
   getStateFromPath,
   LinkingOptions,
   NavigationContainer,
-  useNavigation,
 } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { createNativeStackNavigator, NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Text,
   View,
-  Modal,
   TouchableOpacity,
-  TextInput,
-  ScrollView,
-  KeyboardAvoidingView,
   Linking,
-  Platform,
   StyleSheet,
-  useWindowDimensions,
-  ActivityIndicator,
 } from 'react-native';
-import AppDialog, { AppDialogConfig } from '../components/AppDialog';
-import CachedImage from '../components/CachedImage';
+import { FeatureErrorBoundary, withFeatureBoundary } from '../components/FeatureErrorBoundary';
 import { LinearGradient } from '../components/LinearGradient';
+import { FEATURES } from '../config/features';
 import {
   PartyPopper,
   Sparkles,
   Plus,
   MessageCircle,
   User,
-  Radio,
-  Swords,
-  Gamepad2,
-  Mic,
   Video,
-  Shield,
-  ImageIcon,
-  ArrowRight,
   Phone,
   PhoneOff,
 } from 'lucide-react-native';
@@ -51,11 +36,10 @@ import WalletScreen from '../screens/WalletScreen';
 import MomentsScreen from '../screens/MomentsScreen';
 import ChatScreen from '../screens/ChatScreen';
 import NotFoundScreen from '../screens/NotFoundScreen';
+import GoLiveLauncher from '../screens/GoLiveLauncher';
 import BootSplash from '../components/BootSplash';
-import { GoLivePayload } from '../components/GoLiveModal';
-import { INDIAN_LANGUAGES } from '../data/catalog';
 import { useAppStore } from '../store/useAppStore';
-import { AppLanguage, RoomCategory, VideoLayoutMode } from '../types';
+import { RoomCategory, VideoLayoutMode } from '../types';
 import { isUuid, sendCallBroadcast, supabase } from '../services/supabase';
 import { connectSocketWithAuth, getSocket } from '../services/socket';
 import { startIncomingRingtone, stopIncomingRingtone } from '../services/ringtone';
@@ -72,6 +56,7 @@ export type RootStackParamList = {
     hostName?: string;
     category?: RoomCategory;
     videoLayout?: VideoLayoutMode;
+    notice?: string;
   };
   NotFound: undefined;
 };
@@ -109,308 +94,16 @@ const linking: LinkingOptions<RootStackParamList> = {
   },
 };
 
-const COVER_OPTIONS = [
-  { label: 'Lounge', uri: 'https://picsum.photos/seed/indigo-studio-lounge/900/540' },
-  { label: 'Karaoke', uri: 'https://picsum.photos/seed/indigo-studio-karaoke/900/540' },
-  { label: 'Arena', uri: 'https://picsum.photos/seed/indigo-studio-arena/900/540' },
-  { label: 'Night', uri: 'https://picsum.photos/seed/indigo-studio-night/900/540' },
-] as const;
-
-const ROOM_MODES = [
-  { key: 'Video', label: 'Video Live', sub: 'Solo or 4-cam stage', icon: Video },
-  { key: 'Party', label: 'Voice Party', sub: 'Open mic hangout', icon: Radio },
-  { key: 'PK', label: 'PK Arena', sub: 'Head-to-head battle', icon: Swords },
-  // GAMES DISABLED — v1 launch scope (re-enable in v2)
-  // { key: 'Game', label: 'Game Room', sub: 'Ludo & Greedy', icon: Gamepad2 },
-] as const;
-
-const SEAT_OPTIONS = [8, 12, 15, 30] as const;
-const VIDEO_LAYOUT_OPTIONS = [
-  { key: 'solo', label: 'Solo Cam' },
-  { key: 'grid', label: '4-Cam Grid' },
-] as const;
-
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
-function GoLiveLauncher() {
-  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const insets = useSafeAreaInsets();
-  const { width, height } = useWindowDimensions();
-  const { user, createRoom } = useAppStore();
-  const isCompact = width < 360;
-  const isShort = height < 660;
-
-  const [title, setTitle] = useState('Midnight Music & Chill');
-  const [category, setCategory] = useState<RoomCategory>('Party');
-  const [videoLayout, setVideoLayout] = useState<VideoLayoutMode>('grid');
-  const [language, setLanguage] = useState<AppLanguage>(
-    (user?.language as AppLanguage) || 'Hindi',
-  );
-  const [seatCount, setSeatCount] = useState<number>(12);
-  const [coverIdx, setCoverIdx] = useState(0);
-  const [isFamilyOnly, setIsFamilyOnly] = useState(false);
-  const [isCreating, setIsCreating] = useState(false);
-  const [dialog, setDialog] = useState<AppDialogConfig | null>(null);
-
-  const launchRoom = async ({
-    title: roomTitle,
-    category: roomCat,
-    videoLayout: roomVideoLayout,
-    language: roomLang,
-    seatCount: seats,
-    isFamilyOnly: familyOnly,
-    coverImage,
-  }: Omit<GoLivePayload, 'roomId'>) => {
-    if (isCreating) return;
-    setIsCreating(true);
-    try {
-      const hostName = user?.name || 'You';
-      const hostAvatar = user?.avatar || 'https://i.pravatar.cc/120?u=indigo-you';
-      const created = await createRoom({
-        title: roomTitle,
-        lang: roomLang,
-        host: hostName,
-        listeners: 1,
-        category: roomCat,
-        videoLayout: roomVideoLayout,
-        maxSeats: seats,
-        seatCount: seats,
-        isFamilyOnly: familyOnly,
-        coverImage: coverImage || COVER_OPTIONS[0].uri,
-        hostAvatar,
-        speakerAvatars: [hostAvatar],
-      });
-      navigation.navigate('VoiceRoom', {
-        roomId: created.id,
-        title: created.title,
-        seatCount: created.maxSeats ?? seats,
-        hostName: created.host,
-        category: created.category,
-        videoLayout: created.videoLayout ?? roomVideoLayout,
-      });
-    } catch (err) {
-      setDialog({
-        title: 'Could Not Start Room',
-        message: err instanceof Error ? err.message : 'Unable to start live room right now.',
-        tone: 'danger',
-        confirmLabel: 'OK',
-      });
-    } finally {
-      setIsCreating(false);
-    }
-  };
-
-  const handleGoLive = () => {
-    void launchRoom({
-      title: title.trim() || 'Midnight Music & Chill',
-      category,
-      videoLayout: category === 'Video' ? videoLayout : undefined,
-      language,
-      seatCount: category === 'Video' ? 6 : seatCount,
-      isFamilyOnly,
-      coverImage: COVER_OPTIONS[coverIdx].uri,
-    });
-  };
-
-  return (
-    <KeyboardAvoidingView
-      style={styles.studioScreen}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-        contentContainerStyle={[
-          styles.studioScroll,
-          {
-            paddingHorizontal: isCompact ? 14 : 18,
-            paddingTop: Math.max(insets.top + 14, 24),
-            paddingBottom: Math.max(insets.bottom + 24, 30),
-          },
-        ]}
-      >
-        <View style={styles.studioHeader}>
-          <Text style={styles.studioTitle}>Go Live</Text>
-          <Text style={styles.studioSub}>Set up your room and start in one tap</Text>
-        </View>
-
-        {/* Live Room Preview Card */}
-        <View style={[styles.previewCard, isShort && { height: 150 }]}>
-          <CachedImage
-            source={COVER_OPTIONS[coverIdx].uri}
-            style={StyleSheet.absoluteFillObject}
-            contentFit="cover"
-          />
-          <LinearGradient
-            colors={['rgba(5,6,10,0.3)', 'rgba(5,6,10,0.92)']}
-            style={StyleSheet.absoluteFillObject}
-          />
-
-          <View style={styles.previewTop}>
-            <View style={styles.hostPill}>
-              <CachedImage
-                source={user?.avatar || 'https://i.pravatar.cc/120?u=indigo-you'}
-                style={styles.hostAvatar}
-                contentFit="cover"
-              />
-              <Text style={styles.hostName}>{user?.name || 'DJ Sir'}</Text>
-            </View>
-
-            <TouchableOpacity
-              onPress={() => setCoverIdx((i) => (i + 1) % COVER_OPTIONS.length)}
-              style={styles.coverSwitchBtn}
-            >
-              <ImageIcon size={12} color="#F8FAFC" />
-              <Text style={styles.coverSwitchText}>
-                {COVER_OPTIONS[coverIdx].label}
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          <View style={styles.previewBottom}>
-            <Text style={styles.inputLabel}>Room title</Text>
-            <TextInput
-              value={title}
-              onChangeText={setTitle}
-              placeholder="Give your room a name"
-              placeholderTextColor="#94A3B8"
-              maxLength={40}
-              style={styles.titleInput}
-            />
-          </View>
-        </View>
-
-        {/* Room Mode */}
-        <View style={styles.section}>
-          <Text style={styles.sectionLabel}>Room mode</Text>
-          <View style={styles.modeGrid}>
-            {ROOM_MODES.map((m) => {
-              const active = category === m.key;
-              return (
-                <TouchableOpacity
-                  key={m.key}
-                  activeOpacity={0.86}
-                  onPress={() => setCategory(m.key)}
-                  style={[styles.modeCard, active && styles.modeCardActive]}
-                >
-                  <m.icon size={18} color={active ? '#05060A' : '#CBD5E1'} />
-                  <Text style={[styles.modeTitle, active && styles.modeTitleActive]}>
-                    {m.label}
-                  </Text>
-                  <Text style={[styles.modeSub, active && styles.modeSubActive]} numberOfLines={1}>
-                    {m.sub}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </View>
-
-        {/* Camera Layout or Mic Seats */}
-        {category === 'Video' ? (
-          <View style={styles.section}>
-            <Text style={styles.sectionLabel}>Camera layout</Text>
-            <View style={styles.seatRow}>
-              {VIDEO_LAYOUT_OPTIONS.map((opt) => {
-                const active = videoLayout === opt.key;
-                return (
-                  <TouchableOpacity
-                    key={opt.key}
-                    onPress={() => setVideoLayout(opt.key)}
-                    style={[styles.seatChip, active && styles.seatChipActive]}
-                  >
-                    <Video size={13} color={active ? '#05060A' : '#94A3B8'} />
-                    <Text style={[styles.seatText, active && styles.seatTextActive]}>
-                      {opt.label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          </View>
-        ) : (
-          <View style={styles.section}>
-            <Text style={styles.sectionLabel}>Mic seats</Text>
-            <View style={styles.seatRow}>
-              {SEAT_OPTIONS.map((count) => {
-                const active = seatCount === count;
-                return (
-                  <TouchableOpacity
-                    key={count}
-                    onPress={() => setSeatCount(count)}
-                    style={[styles.seatChip, active && styles.seatChipActive]}
-                  >
-                    <Mic size={13} color={active ? '#05060A' : '#94A3B8'} />
-                    <Text style={[styles.seatText, active && styles.seatTextActive]}>
-                      {count}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          </View>
-        )}
-
-        {/* Language */}
-        <View style={styles.section}>
-          <Text style={styles.sectionLabel}>Language</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.langRow}>
-            {INDIAN_LANGUAGES.map((lang) => {
-              const active = language === lang;
-              return (
-                <TouchableOpacity
-                  key={lang}
-                  onPress={() => setLanguage(lang)}
-                  style={[styles.langChip, active && styles.langChipActive]}
-                >
-                  <Text style={[styles.langText, active && styles.langTextActive]}>
-                    {lang}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
-        </View>
-
-        {/* Privacy Toggle */}
-        <TouchableOpacity
-          onPress={() => setIsFamilyOnly((v) => !v)}
-          style={[styles.accessRow, isFamilyOnly && styles.accessRowActive]}
-          activeOpacity={0.85}
-        >
-          <View style={styles.accessLeft}>
-            <Shield size={15} color={isFamilyOnly ? '#F5D08A' : '#94A3B8'} />
-            <Text style={[styles.accessText, isFamilyOnly && { color: '#F5D08A' }]}>
-              {isFamilyOnly ? 'Family members only' : 'Open to everyone'}
-            </Text>
-          </View>
-          <Text style={styles.accessHint}>{isFamilyOnly ? 'Private' : 'Public'}</Text>
-        </TouchableOpacity>
-
-        {/* Primary Go Live CTA */}
-        <TouchableOpacity activeOpacity={0.9} onPress={handleGoLive} disabled={isCreating} style={{ marginTop: 4 }}>
-          <LinearGradient
-            colors={['#FDE68A', '#E5A93C']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 0 }}
-            style={styles.goLiveBtn}
-          >
-            {isCreating ? (
-              <ActivityIndicator size="small" color="#05060A" />
-            ) : (
-              <>
-                <Text style={styles.goLiveBtnText}>Start Live Room</Text>
-                <ArrowRight size={17} color="#05060A" />
-              </>
-            )}
-          </LinearGradient>
-        </TouchableOpacity>
-      </ScrollView>
-      <AppDialog dialog={dialog} onClose={() => setDialog(null)} />
-    </KeyboardAvoidingView>
-  );
-}
+const SafeExploreScreen = withFeatureBoundary(ExploreScreen, 'Party Rooms');
+const SafeMomentsScreen = withFeatureBoundary(MomentsScreen, 'Moments');
+const SafeChatScreen = withFeatureBoundary(ChatScreen, 'Chat');
+const SafeWalletScreen = withFeatureBoundary(WalletScreen, 'Profile & Wallet');
+const SafeAuthScreen = withFeatureBoundary(AuthScreen, 'Sign In');
+const SafeVoiceRoomScreen = withFeatureBoundary(VoiceRoomScreen, 'Live Room');
+const SafeNotFoundScreen = withFeatureBoundary(NotFoundScreen, 'Page');
 
 function MainTabs() {
   const insets = useSafeAreaInsets();
@@ -434,47 +127,61 @@ function MainTabs() {
         tabBarLabelStyle: { fontSize: 11, fontWeight: '600' },
       }}
     >
-      <Tab.Screen
-        name="Party"
-        component={ExploreScreen}
-        options={{ tabBarIcon: ({ color, size }) => <PartyPopper color={color} size={size - 1} /> }}
-      />
-      <Tab.Screen
-        name="Moments"
-        component={MomentsScreen}
-        options={{ tabBarIcon: ({ color, size }) => <Sparkles color={color} size={size - 1} /> }}
-      />
-      <Tab.Screen
-        name="GoLive"
-        options={{
-          tabBarLabel: () => null,
-          tabBarIcon: () => (
-            <LinearGradient
-              colors={['#FDE68A', '#E5A93C']}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={styles.centerPlus}
-            >
-              <Plus size={23} color="#05060A" strokeWidth={2.6} />
-            </LinearGradient>
-          ),
-        }}
-      >
-        {() => <GoLiveLauncher />}
-      </Tab.Screen>
-      <Tab.Screen
-        name="Chat"
-        component={ChatScreen}
-        options={{
-          tabBarBadge: unreadDmCount > 0 ? unreadDmCount : undefined,
-          tabBarIcon: ({ color, size }) => <MessageCircle color={color} size={size - 1} />,
-        }}
-      />
-      <Tab.Screen
-        name="Me"
-        component={WalletScreen}
-        options={{ tabBarIcon: ({ color, size }) => <User color={color} size={size - 1} /> }}
-      />
+      {FEATURES.party && (
+        <Tab.Screen
+          name="Party"
+          component={SafeExploreScreen}
+          options={{ tabBarIcon: ({ color, size }) => <PartyPopper color={color} size={size - 1} /> }}
+        />
+      )}
+      {FEATURES.moments && (
+        <Tab.Screen
+          name="Moments"
+          component={SafeMomentsScreen}
+          options={{ tabBarIcon: ({ color, size }) => <Sparkles color={color} size={size - 1} /> }}
+        />
+      )}
+      {FEATURES.goLive && (
+        <Tab.Screen
+          name="GoLive"
+          options={{
+            tabBarLabel: () => null,
+            tabBarIcon: () => (
+              <LinearGradient
+                colors={['#FDE68A', '#E5A93C']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.centerPlus}
+              >
+                <Plus size={23} color="#05060A" strokeWidth={2.6} />
+              </LinearGradient>
+            ),
+          }}
+        >
+          {() => (
+            <FeatureErrorBoundary featureName="Go Live">
+              <GoLiveLauncher />
+            </FeatureErrorBoundary>
+          )}
+        </Tab.Screen>
+      )}
+      {FEATURES.chat && (
+        <Tab.Screen
+          name="Chat"
+          component={SafeChatScreen}
+          options={{
+            tabBarBadge: unreadDmCount > 0 ? unreadDmCount : undefined,
+            tabBarIcon: ({ color, size }) => <MessageCircle color={color} size={size - 1} />,
+          }}
+        />
+      )}
+      {FEATURES.wallet && (
+        <Tab.Screen
+          name="Me"
+          component={SafeWalletScreen}
+          options={{ tabBarIcon: ({ color, size }) => <User color={color} size={size - 1} /> }}
+        />
+      )}
     </Tab.Navigator>
   );
 }
@@ -519,6 +226,13 @@ export default function RootNavigator() {
       mode: 'voice' | 'video';
     }) => {
       if (!active || !payload?.callRoomId) return;
+      const state = useAppStore.getState();
+      if (
+        state.incomingCall?.callRoomId === payload.callRoomId ||
+        state.activeCallSession?.callRoomId === payload.callRoomId
+      ) {
+        return;
+      }
       startIncomingRingtone();
       setIncomingCall({
         callRoomId: payload.callRoomId,
@@ -569,10 +283,34 @@ export default function RootNavigator() {
       }
     };
 
+    const onCallBusy = (payload: { callRoomId?: string }) => {
+      onCallCleared(payload);
+      if (payload?.callRoomId) {
+        useAppStore.getState().setCallStatusEvent({
+          callRoomId: payload.callRoomId,
+          status: 'busy',
+          at: Date.now(),
+        });
+      }
+    };
+
+    const onCallMissed = (payload: { callRoomId?: string }) => {
+      onCallCleared(payload);
+      if (payload?.callRoomId) {
+        useAppStore.getState().setCallStatusEvent({
+          callRoomId: payload.callRoomId,
+          status: 'missed',
+          at: Date.now(),
+        });
+      }
+    };
+
     socket.on('call:incoming', onIncomingCall);
     socket.on('call:accepted', onCallAccepted);
     socket.on('call:ended', onCallEnded);
     socket.on('call:rejected', onCallRejected);
+    socket.on('call:busy', onCallBusy);
+    socket.on('call:missed', onCallMissed);
     void connectSocketWithAuth();
 
     const callChannel =
@@ -621,6 +359,8 @@ export default function RootNavigator() {
       socket.off('call:accepted', onCallAccepted);
       socket.off('call:ended', onCallEnded);
       socket.off('call:rejected', onCallRejected);
+      socket.off('call:busy', onCallBusy);
+      socket.off('call:missed', onCallMissed);
       if (callChannel) void supabase?.removeChannel(callChannel);
     };
   }, [userId, setIncomingCall]);
@@ -748,12 +488,12 @@ export default function RootNavigator() {
       <NavigationContainer ref={navigationRef} linking={linking}>
         <Stack.Navigator screenOptions={{ headerShown: false }}>
           {!user ? (
-            <Stack.Screen name="Auth" component={AuthScreen} />
+            <Stack.Screen name="Auth" component={SafeAuthScreen} />
           ) : (
             <>
               <Stack.Screen name="MainTabs" component={MainTabs} />
-              <Stack.Screen name="VoiceRoom" component={VoiceRoomScreen} />
-              <Stack.Screen name="NotFound" component={NotFoundScreen} />
+              {FEATURES.voiceRoom && <Stack.Screen name="VoiceRoom" component={SafeVoiceRoomScreen} />}
+              <Stack.Screen name="NotFound" component={SafeNotFoundScreen} />
             </>
           )}
         </Stack.Navigator>
@@ -834,122 +574,6 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderColor: '#05060A',
   },
-  studioScreen: { flex: 1, backgroundColor: '#05060A' },
-  studioScroll: {
-    width: '100%',
-    maxWidth: 540,
-    alignSelf: 'center',
-    gap: 18,
-  },
-  studioHeader: { gap: 3 },
-  studioTitle: { color: '#F8FAFC', fontSize: 24, fontWeight: '800', letterSpacing: -0.5 },
-  studioSub: { color: '#94A3B8', fontSize: 13 },
-  previewCard: {
-    height: 176,
-    borderRadius: 20,
-    overflow: 'hidden',
-    padding: 15,
-    justifyContent: 'space-between',
-    backgroundColor: '#11131D',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
-  },
-  previewTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  hostPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    backgroundColor: 'rgba(5,6,10,0.68)',
-    paddingHorizontal: 9,
-    paddingVertical: 4.5,
-    borderRadius: RADIUS.full,
-  },
-  hostAvatar: { width: 22, height: 22, borderRadius: 11 },
-  hostName: { color: '#F8FAFC', fontSize: 12, fontWeight: '700' },
-  coverSwitchBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: 'rgba(5,6,10,0.72)',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: RADIUS.full,
-  },
-  coverSwitchText: { color: '#F8FAFC', fontSize: 11.5, fontWeight: '600' },
-  previewBottom: { gap: 4 },
-  inputLabel: { color: '#CBD5E1', fontSize: 11, fontWeight: '600' },
-  titleInput: {
-    color: '#F8FAFC',
-    fontSize: 18,
-    fontWeight: '700',
-    paddingVertical: 4,
-    paddingHorizontal: 0,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(245,208,138,0.4)',
-  },
-  section: { gap: 9 },
-  sectionLabel: { color: '#94A3B8', fontSize: 12.5, fontWeight: '600' },
-  modeGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 9 },
-  modeCard: {
-    width: '48.6%',
-    backgroundColor: '#11131D',
-    borderRadius: 16,
-    paddingVertical: 13,
-    paddingHorizontal: 10,
-    alignItems: 'center',
-    gap: 4,
-  },
-  modeCardActive: { backgroundColor: '#F5D08A' },
-  modeTitle: { color: '#F8FAFC', fontSize: 12.5, fontWeight: '700', marginTop: 2 },
-  modeTitleActive: { color: '#05060A' },
-  modeSub: { color: '#64748B', fontSize: 10.5 },
-  modeSubActive: { color: 'rgba(5,6,10,0.72)' },
-  seatRow: { flexDirection: 'row', gap: 9 },
-  seatChip: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
-    backgroundColor: '#11131D',
-    paddingVertical: 11,
-    borderRadius: 14,
-  },
-  seatChipActive: { backgroundColor: '#F5D08A' },
-  seatText: { color: '#94A3B8', fontSize: 13, fontWeight: '700' },
-  seatTextActive: { color: '#05060A', fontWeight: '800' },
-  langRow: { gap: 8 },
-  langChip: {
-    backgroundColor: '#11131D',
-    paddingHorizontal: 13,
-    paddingVertical: 7,
-    borderRadius: RADIUS.full,
-  },
-  langChipActive: { backgroundColor: '#F5D08A' },
-  langText: { color: '#94A3B8', fontSize: 12, fontWeight: '600' },
-  langTextActive: { color: '#05060A', fontWeight: '700' },
-  accessRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: '#11131D',
-    paddingHorizontal: 14,
-    paddingVertical: 13,
-    borderRadius: 14,
-  },
-  accessRowActive: { backgroundColor: 'rgba(245,208,138,0.12)' },
-  accessLeft: { flexDirection: 'row', alignItems: 'center', gap: 9 },
-  accessText: { color: '#CBD5E1', fontSize: 13, fontWeight: '600' },
-  accessHint: { color: '#64748B', fontSize: 12, fontWeight: '600' },
-  goLiveBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 15,
-    borderRadius: RADIUS.full,
-  },
-  goLiveBtnText: { color: '#05060A', fontSize: 15, fontWeight: '800' },
   dmToastBanner: {
     position: 'absolute',
     top: 48,

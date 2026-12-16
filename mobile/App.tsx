@@ -5,7 +5,7 @@ import { registerRootComponent } from 'expo';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { registerGlobals } from './src/services/livekit';
+import { configureLiveKitLogging, registerGlobals } from './src/services/livekit';
 import RootNavigator from './src/navigation/RootNavigator';
 import BootSplash from './src/components/BootSplash';
 import { configureForegroundNotifications } from './src/services/notifications';
@@ -17,6 +17,7 @@ import { useAppStore } from './src/store/useAppStore';
 
 try {
   registerGlobals();
+  configureLiveKitLogging();
 } catch (err) {
   console.warn('LiveKit registerGlobals warning:', err);
 }
@@ -26,7 +27,7 @@ configureForegroundNotifications();
 // Note: DSN needs to be added in .env as EXPO_PUBLIC_SENTRY_DSN
 Sentry.init({
   dsn: process.env.EXPO_PUBLIC_SENTRY_DSN || '',
-  tracesSampleRate: 1.0,
+  tracesSampleRate: __DEV__ ? 0.1 : 0.2,
 });
 
 function App() {

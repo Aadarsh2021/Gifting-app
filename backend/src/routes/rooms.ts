@@ -81,6 +81,14 @@ export function createRoomsRouter(deps: RoomsRouteDeps = {}) {
       if (userRow?.avatar_url) hostAvatar = String(userRow.avatar_url);
     }
 
+    await endHostLiveRooms(
+      authUser.id,
+      req.app.get('io'),
+      db,
+      redisBackend,
+      livekitService,
+    ).catch(() => undefined);
+
     const roomId = `room-${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
     const roomPayload = {
       id: roomId,

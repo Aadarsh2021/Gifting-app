@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import { logger } from '../lib/logger';
 import { requireAuth } from '../middleware/auth';
 import { perUserLimiter } from '../middleware/rateLimit';
 import { supabase } from '../lib/supabase';
@@ -91,7 +92,7 @@ router.post('/update', perUserLimiter(10), async (req: Request, res: Response) =
       return;
     }
 
-    console.log(`[profile/update] user=${authUser.id} fields=${Object.keys(dbPatch).join(',')}`);
+    logger.debug('profile', 'updated', { userId: authUser.id, fields: Object.keys(dbPatch) });
     res.json({ ok: true, user: data });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Could not update profile';

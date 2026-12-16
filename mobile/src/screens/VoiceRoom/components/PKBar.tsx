@@ -19,6 +19,7 @@ interface PKBarProps {
   buffPulse: any;
   opponentName: string;
   hostName: string;
+  isRoomHost: boolean;
   camOn: boolean;
   setCamOn: (f: (c: boolean) => boolean) => void;
   cameraTracks: any[];
@@ -46,6 +47,7 @@ export const PKBar = memo(function PKBar({
   buffPulse,
   opponentName,
   hostName,
+  isRoomHost,
   camOn,
   setCamOn,
   cameraTracks,
@@ -68,28 +70,37 @@ export const PKBar = memo(function PKBar({
   if (pkMode === 'voice') {
     return (
       <View style={[styles.pkHeaderRow, { marginBottom: 12 }]}>
-        <View style={styles.pkModeToggle}>
-          <TouchableOpacity
-            onPress={() => {
-              syncPK({ mode: 'voice' });
-              getSocket().emit('pk:mode', { roomId, mode: 'voice' });
-            }}
-            style={[styles.pkModeBtn, styles.pkModeBtnActive]}
-          >
-            <Mic size={10} color="#05060A" />
-            <Text style={[styles.pkModeText, { color: '#05060A' }]}>Voice</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={() => {
-              syncPK({ mode: 'video' });
-              getSocket().emit('pk:mode', { roomId, mode: 'video' });
-            }}
-            style={styles.pkModeBtn}
-          >
-            <Video size={10} color="#94A3B8" />
-            <Text style={styles.pkModeText}>Video</Text>
-          </TouchableOpacity>
-        </View>
+        {isRoomHost ? (
+          <View style={styles.pkModeToggle}>
+            <TouchableOpacity
+              onPress={() => {
+                syncPK({ mode: 'voice' });
+                getSocket().emit('pk:mode', { roomId, mode: 'voice' });
+              }}
+              style={[styles.pkModeBtn, styles.pkModeBtnActive]}
+            >
+              <Mic size={10} color="#05060A" />
+              <Text style={[styles.pkModeText, { color: '#05060A' }]}>Voice</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => {
+                syncPK({ mode: 'video' });
+                getSocket().emit('pk:mode', { roomId, mode: 'video' });
+              }}
+              style={styles.pkModeBtn}
+            >
+              <Video size={10} color="#94A3B8" />
+              <Text style={styles.pkModeText}>Video</Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <View style={styles.pkModeToggle}>
+            <View style={[styles.pkModeBtn, styles.pkModeBtnActive]}>
+              <Mic size={10} color="#05060A" />
+              <Text style={[styles.pkModeText, { color: '#05060A' }]}>Voice PK</Text>
+            </View>
+          </View>
+        )}
 
         <View style={{ flex: 1, marginHorizontal: 10 }}>
           <View style={styles.voicePkScoreRow}>
@@ -142,32 +153,43 @@ export const PKBar = memo(function PKBar({
         </View>
       )}
       <View style={styles.pkHeaderRow}>
-        <View style={styles.pkModeToggle}>
-          <TouchableOpacity
-            onPress={() => {
-              syncPK({ mode: 'video' });
-              getSocket().emit('pk:mode', { roomId, mode: 'video' });
-            }}
-            style={[styles.pkModeBtn, pkMode === 'video' && styles.pkModeBtnActive]}
-          >
-            <Video size={10} color={pkMode === 'video' ? '#05060A' : '#94A3B8'} />
-            <Text style={[styles.pkModeText, pkMode === 'video' && { color: '#05060A' }]}>
-              Video
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={() => {
-              syncPK({ mode: 'fourway' });
-              getSocket().emit('pk:mode', { roomId, mode: 'fourway' });
-            }}
-            style={[styles.pkModeBtn, pkMode === 'fourway' && styles.pkModeBtnActive]}
-          >
-            <Swords size={10} color={pkMode === 'fourway' ? '#05060A' : '#94A3B8'} />
-            <Text style={[styles.pkModeText, pkMode === 'fourway' && { color: '#05060A' }]}>
-              4-Way
-            </Text>
-          </TouchableOpacity>
-        </View>
+        {isRoomHost ? (
+          <View style={styles.pkModeToggle}>
+            <TouchableOpacity
+              onPress={() => {
+                syncPK({ mode: 'video' });
+                getSocket().emit('pk:mode', { roomId, mode: 'video' });
+              }}
+              style={[styles.pkModeBtn, pkMode === 'video' && styles.pkModeBtnActive]}
+            >
+              <Video size={10} color={pkMode === 'video' ? '#05060A' : '#94A3B8'} />
+              <Text style={[styles.pkModeText, pkMode === 'video' && { color: '#05060A' }]}>
+                Video
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => {
+                syncPK({ mode: 'fourway' });
+                getSocket().emit('pk:mode', { roomId, mode: 'fourway' });
+              }}
+              style={[styles.pkModeBtn, pkMode === 'fourway' && styles.pkModeBtnActive]}
+            >
+              <Swords size={10} color={pkMode === 'fourway' ? '#05060A' : '#94A3B8'} />
+              <Text style={[styles.pkModeText, pkMode === 'fourway' && { color: '#05060A' }]}>
+                4-Way
+              </Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <View style={styles.pkModeToggle}>
+            <View style={[styles.pkModeBtn, styles.pkModeBtnActive]}>
+              <Swords size={10} color="#05060A" />
+              <Text style={[styles.pkModeText, { color: '#05060A' }]}>
+                {pkMode === 'fourway' ? '4-Way PK' : 'Video PK'}
+              </Text>
+            </View>
+          </View>
+        )}
 
         <Animated.View
           style={[
@@ -209,19 +231,21 @@ export const PKBar = memo(function PKBar({
               <View style={styles.redLiveBadge}>
                 <Text style={styles.liveBadgeText}>Red</Text>
               </View>
-              <TouchableOpacity
-                onPress={() => setCamOn((c) => !c)}
-                style={styles.camToggleBtn}
-                hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-                accessibilityRole="button"
-                accessibilityLabel={camOn ? 'Turn off camera' : 'Turn on camera'}
-              >
-                {camOn ? (
-                  <Video size={11} color="#F8FAFC" />
-                ) : (
-                  <VideoOff size={11} color="#F8FAFC" />
-                )}
-              </TouchableOpacity>
+              {mySeatNo !== null ? (
+                <TouchableOpacity
+                  onPress={() => setCamOn((c) => !c)}
+                  style={styles.camToggleBtn}
+                  hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                  accessibilityRole="button"
+                  accessibilityLabel={camOn ? 'Turn off camera' : 'Turn on camera'}
+                >
+                  {camOn ? (
+                    <Video size={11} color="#F8FAFC" />
+                  ) : (
+                    <VideoOff size={11} color="#F8FAFC" />
+                  )}
+                </TouchableOpacity>
+              ) : null}
             </View>
             <View style={styles.videoBottomMeta}>
               <Text style={styles.videoHostName} numberOfLines={1}>

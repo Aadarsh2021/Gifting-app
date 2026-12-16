@@ -1,4 +1,5 @@
 import { Server } from 'socket.io';
+import { logger } from '../lib/logger';
 import { supabase } from '../lib/supabase';
 import { PKSession, pkSessions } from '../lib/state';
 
@@ -17,12 +18,12 @@ export async function savePkSessionToDb(session: PKSession) {
       updated_at: new Date().toISOString(),
     });
   } catch (err) {
-    console.error('[PK DB Sync] Failed to save PK:', err);
+    logger.error('pk', 'db_sync_failed', { roomId: session.roomId, error: err }, { throttleKey: `pk_sync:${session.roomId}`, throttleMs: 30_000 });
   }
 }
 
 export async function loadPkSessionsFromDb() {
-  console.log('[PK Recovery] Checking database for active PKs...');
+  logger.debug('pk', 'recovery_checking');
   if (!supabase) return;
   try {
     const { data, error } = await supabase
@@ -31,7 +32,7 @@ export async function loadPkSessionsFromDb() {
       .eq('status', 'running');
 
     if (error) {
-      console.error('[PK Recovery] Failed to load PKs:', error);
+      logger.error('pk', 'recovery_load_failed', { error });
       return;
     }
     if (!data) return;
@@ -55,10 +56,10 @@ export async function loadPkSessionsFromDb() {
         status: 'running',
       };
       pkSessions.set(session.roomId, session);
-      console.log(`[PK Recovery] Restored PK for room: ${session.roomId}`);
+      logger.info('pk', 'session_restored', { roomId: session.roomId });
     }
   } catch (error) {
-    console.error('[PK Recovery] Failed to load PKs:', error);
+    logger.error('pk', 'recovery_load_failed', { error });
   }
 }
 

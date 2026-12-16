@@ -1,6 +1,6 @@
 import React, { memo } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
-import { Video, VideoOff, Coins } from 'lucide-react-native';
+import { Video, VideoOff, Coins, MicOff, SwitchCamera } from 'lucide-react-native';
 import { LinearGradient } from '../../../components/LinearGradient';
 import LiveVideoTile, { CameraTrackRef } from './LiveVideoTile';
 import { SEAT_AVATARS } from '../constants';
@@ -20,7 +20,9 @@ interface VideoStageProps {
   hostName: string;
   participantId: string;
   camOn: boolean;
+  facingMode?: 'user' | 'environment';
   onToggleCam: () => void;
+  onFlipCam?: () => void;
   cameraTracks: CameraTrackRef[];
   onSeatPress: (seat: SeatInfo) => void;
   isShort?: boolean;
@@ -33,7 +35,9 @@ export const VideoStage = memo(function VideoStage({
   hostName,
   participantId,
   camOn,
+  facingMode = 'user',
   onToggleCam,
+  onFlipCam,
   cameraTracks,
   onSeatPress,
   isShort = false,
@@ -46,21 +50,39 @@ export const VideoStage = memo(function VideoStage({
           <Text style={styles.videoLiveLabel}>VIDEO LIVE</Text>
         </View>
 
-        <TouchableOpacity
-          onPress={onToggleCam}
-          style={styles.camToggleBtn}
-          accessibilityRole="button"
-          accessibilityLabel={camOn ? 'Turn off camera' : 'Turn on camera'}
-        >
-          {camOn ? <Video size={12} color="#F8FAFC" /> : <VideoOff size={12} color="#F87171" />}
-        </TouchableOpacity>
+        {mySeatNo !== null ? (
+          <View style={styles.camControlsRow}>
+            {onFlipCam && camOn ? (
+              <TouchableOpacity
+                onPress={onFlipCam}
+                style={styles.camToggleBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Switch camera"
+              >
+                <SwitchCamera size={12} color="#F8FAFC" />
+              </TouchableOpacity>
+            ) : null}
+            <TouchableOpacity
+              onPress={onToggleCam}
+              style={styles.camToggleBtn}
+              accessibilityRole="button"
+              accessibilityLabel={camOn ? 'Turn off camera' : 'Turn on camera'}
+            >
+              {camOn ? <Video size={12} color="#F8FAFC" /> : <VideoOff size={12} color="#F87171" />}
+            </TouchableOpacity>
+          </View>
+        ) : null}
       </View>
 
       {videoLayout === 'solo' ? (
         <TouchableOpacity
           activeOpacity={0.9}
           onPress={() => seats[0] && onSeatPress(seats[0])}
-          style={[styles.soloCamFrame, isShort && { height: 150 }]}
+          style={[
+            styles.soloCamFrame,
+            isShort && { height: 150 },
+            seats[0]?.speaking && styles.tileSpeakingBorder,
+          ]}
         >
           {mySeatNo === 1 && !camOn ? (
             <View style={styles.camOffBox}>
@@ -75,6 +97,7 @@ export const VideoStage = memo(function VideoStage({
               cameraTracks={cameraTracks}
               participantId={seats[0]?.userId}
               isLocalSeat={mySeatNo === 1 || seats[0]?.userId === participantId}
+              mirror={facingMode === 'user' && (mySeatNo === 1 || seats[0]?.userId === participantId)}
             />
           )}
           <LinearGradient
@@ -82,7 +105,10 @@ export const VideoStage = memo(function VideoStage({
             style={StyleSheet.absoluteFillObject}
           />
           <View style={styles.videoBottomMeta}>
-            <Text style={styles.videoHostName}>👑 {hostName}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 1 }}>
+              <Text style={styles.videoHostName} numberOfLines={1}>👑 {hostName}</Text>
+              {seats[0]?.muted ? <MicOff size={11} color="#F87171" /> : null}
+            </View>
             <View style={styles.seatCoinsPill}>
               <Coins size={9} color="#F5D08A" />
               <Text style={styles.seatCoinsText}>{formatSeatCoins(seats[0]?.coinsEarned)}</Text>
@@ -94,7 +120,11 @@ export const VideoStage = memo(function VideoStage({
           <TouchableOpacity
             activeOpacity={0.9}
             onPress={() => seats[0] && onSeatPress(seats[0])}
-            style={[styles.panelMainCam, isShort && { height: 112 }]}
+            style={[
+              styles.panelMainCam,
+              isShort && { height: 112 },
+              seats[0]?.speaking && styles.tileSpeakingBorder,
+            ]}
           >
             {mySeatNo === 1 && !camOn ? (
               <View style={styles.camOffBox}>
@@ -109,6 +139,7 @@ export const VideoStage = memo(function VideoStage({
                 cameraTracks={cameraTracks}
                 participantId={seats[0]?.userId}
                 isLocalSeat={mySeatNo === 1 || seats[0]?.userId === participantId}
+                mirror={facingMode === 'user' && (mySeatNo === 1 || seats[0]?.userId === participantId)}
               />
             )}
             <LinearGradient
@@ -128,7 +159,10 @@ export const VideoStage = memo(function VideoStage({
                   key={seat.seatNo}
                   activeOpacity={0.85}
                   onPress={() => onSeatPress(seat)}
-                  style={styles.panelGuestTile}
+                  style={[
+                    styles.panelGuestTile,
+                    seat.speaking && styles.tileSpeakingBorder,
+                  ]}
                 >
                   {seat.userId ? (
                     <>
@@ -144,6 +178,7 @@ export const VideoStage = memo(function VideoStage({
                           cameraTracks={cameraTracks}
                           participantId={seat.userId}
                           isLocalSeat={isMe}
+                          mirror={isMe && facingMode === 'user'}
                         />
                       )}
                       <LinearGradient
@@ -154,6 +189,7 @@ export const VideoStage = memo(function VideoStage({
                         <Text style={styles.videoGuestName} numberOfLines={1}>
                           {isMe ? 'You' : seat.userName}
                         </Text>
+                        {seat.muted ? <MicOff size={10} color="#F87171" /> : null}
                       </View>
                     </>
                   ) : (
@@ -177,7 +213,11 @@ export const VideoStage = memo(function VideoStage({
                 key={seat.seatNo}
                 activeOpacity={0.86}
                 onPress={() => onSeatPress(seat)}
-                style={[styles.fourWayTile, isHost && styles.fourWayTileActive]}
+                style={[
+                  styles.fourWayTile,
+                  isHost && styles.fourWayTileActive,
+                  seat.speaking && styles.tileSpeakingBorder,
+                ]}
               >
                 {seat.userId ? (
                   <>
@@ -194,6 +234,7 @@ export const VideoStage = memo(function VideoStage({
                         cameraTracks={cameraTracks}
                         participantId={seat.userId}
                         isLocalSeat={isMe}
+                        mirror={isMe && facingMode === 'user'}
                       />
                     )}
                     <LinearGradient
@@ -201,9 +242,12 @@ export const VideoStage = memo(function VideoStage({
                       style={StyleSheet.absoluteFillObject}
                     />
                     <View style={styles.videoBottomMeta}>
-                      <Text style={styles.videoHostName} numberOfLines={1}>
-                        {isHost ? `👑 ${hostName}` : isMe ? 'You' : seat.userName}
-                      </Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1 }}>
+                        <Text style={styles.videoHostName} numberOfLines={1}>
+                          {isHost ? `👑 ${hostName}` : isMe ? 'You' : seat.userName}
+                        </Text>
+                        {seat.muted ? <MicOff size={10} color="#F87171" /> : null}
+                      </View>
                       <Text style={styles.fourWayScore}>{formatSeatCoins(seat.coinsEarned)}</Text>
                     </View>
                   </>
@@ -249,6 +293,15 @@ const styles = StyleSheet.create({
   },
   videoLiveDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#FB7185' },
   videoLiveLabel: { color: '#FDA4AF', fontSize: 10, fontWeight: '800', letterSpacing: 0.4 },
+  camControlsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  tileSpeakingBorder: {
+    borderColor: '#34D399',
+    borderWidth: 2,
+  },
   camToggleBtn: {
     width: 28,
     height: 28,

@@ -1,5 +1,6 @@
 import { AccessToken, RemoveParticipantOptions, RoomServiceClient, UpdateParticipantOptions } from 'livekit-server-sdk';
 import { getDeploymentEnv, isStrictDeploymentEnv } from '../lib/env';
+import { logger } from '../lib/logger';
 
 export interface LiveKitConfig {
   apiKey: string;
@@ -98,15 +99,11 @@ export function validateLiveKitStartupConfig(env: NodeJS.ProcessEnv = process.en
   }
 
   if (!cfg || !httpUrl) {
-    console.warn(
-      JSON.stringify({
-        component: 'livekit',
-        event: 'startup_unconfigured',
-        deploymentEnv,
-        hasCredentials: Boolean(cfg),
-        hasValidUrl: Boolean(httpUrl),
-      }),
-    );
+    logger.warn('livekit', 'startup_unconfigured', {
+      deploymentEnv,
+      hasCredentials: Boolean(cfg),
+      hasValidUrl: Boolean(httpUrl),
+    });
     return { ok: false, strict, httpUrl };
   }
 
@@ -163,14 +160,11 @@ export async function revokeLiveKitParticipantPublish(
     if (isLiveKitNotFoundError(err)) {
       return true;
     }
-    console.warn(
-      JSON.stringify({
-        component: 'livekit',
-        op: 'revokeParticipantPublish',
-        roomId,
-        identity,
-        message: err instanceof Error ? err.message : 'LiveKit updateParticipant failed',
-      }),
+    logger.warn(
+      'livekit',
+      'revoke_publish_failed',
+      { roomId, identity, message: err instanceof Error ? err.message : 'LiveKit updateParticipant failed' },
+      { throttleKey: `lk_revoke:${roomId}:${identity}`, throttleMs: 15_000 },
     );
     return false;
   }
@@ -209,14 +203,11 @@ export async function removeLiveKitParticipant(
     if (isLiveKitNotFoundError(err)) {
       return true;
     }
-    console.warn(
-      JSON.stringify({
-        component: 'livekit',
-        op: 'removeParticipant',
-        roomId,
-        identity,
-        message: err instanceof Error ? err.message : 'LiveKit removeParticipant failed',
-      }),
+    logger.warn(
+      'livekit',
+      'remove_participant_failed',
+      { roomId, identity, message: err instanceof Error ? err.message : 'LiveKit removeParticipant failed' },
+      { throttleKey: `lk_remove:${roomId}:${identity}`, throttleMs: 15_000 },
     );
     return false;
   }
@@ -241,13 +232,11 @@ export async function deleteLiveKitRoom(
     if (isLiveKitNotFoundError(err)) {
       return true;
     }
-    console.warn(
-      JSON.stringify({
-        component: 'livekit',
-        op: 'deleteRoom',
-        roomId,
-        message: err instanceof Error ? err.message : 'LiveKit deleteRoom failed',
-      }),
+    logger.warn(
+      'livekit',
+      'delete_room_failed',
+      { roomId, message: err instanceof Error ? err.message : 'LiveKit deleteRoom failed' },
+      { throttleKey: `lk_del:${roomId}`, throttleMs: 15_000 },
     );
     return false;
   }

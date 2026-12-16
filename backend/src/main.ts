@@ -10,6 +10,7 @@ import helmet from 'helmet';
 import { Server } from 'socket.io';
 
 import { getDeploymentEnv, validateSingleInstanceDeployment } from './lib/env';
+import { logger } from './lib/logger';
 import { supabase } from './lib/supabase';
 import { generalLimiter, strictLimiter } from './middleware/rateLimit';
 
@@ -44,7 +45,7 @@ import { getRedisConnectionStatus, isRedisConnected } from './services/redis';
 // 2. Socket.IO runs WITHOUT @socket.io/redis-adapter; staging/production MUST run exactly 1 backend replica.
 const deploymentGuard = validateSingleInstanceDeployment();
 if (!deploymentGuard.ok && deploymentGuard.reason) {
-  console.warn(deploymentGuard.reason);
+  logger.warn('startup', 'single_instance_guard', { reason: deploymentGuard.reason });
 }
 validateLiveKitStartupConfig();
 
@@ -93,23 +94,52 @@ app.get('/health', (_req, res) => {
   });
 });
 
-// Route Mounts
-app.use('/api/auth', authRouter);
-app.use('/api/livekit', livekitRouter);
-app.use('/api/payments', paymentsRouter);
-app.use('/api/social', socialRouter);
-app.use('/api/chat', chatRouter);
-app.use('/api/profile', profileRouter);
-app.use('/api/economy', economyRouter);
-app.use('/api/payouts', payoutsRouter);
-app.use('/api/kyc', kycRouter);
-app.use('/api/account', accountRouter);
-app.use('/api/notifications', notificationsRouter);
-app.use('/api/rewards', rewardsRouter);
-app.use('/api/leaderboard', leaderboardRouter);
-app.use('/api/host', hostRouter);
-app.use('/api/rooms', roomsRouter);
-app.use('/api/moments', momentsRouter);
+// Route Mounts (isolated per feature module)
+function safeMount(mountPath: string, router: express.Router): void {
+  try {
+    app.use(mountPath, router);
+  } catch (err) {
+    logger.error('startup', 'route_mount_failed', { path: mountPath, error: err });
+  }
+}
+
+safeMount('/api/auth', authRouter);
+safeMount('/api/livekit', livekitRouter);
+safeMount('/api/payments', paymentsRouter);
+safeMount('/api/social', socialRouter);
+safeMount('/api/chat', chatRouter);
+safeMount('/api/profile', profileRouter);
+safeMount('/api/economy', economyRouter);
+safeMount('/api/payouts', payoutsRouter);
+safeMount('/api/kyc', kycRouter);
+safeMount('/api/account', accountRouter);
+safeMount('/api/notifications', notificationsRouter);
+safeMount('/api/rewards', rewardsRouter);
+safeMount('/api/leaderboard', leaderboardRouter);
+safeMount('/api/host', hostRouter);
+safeMount('/api/rooms', roomsRouter);
+safeMount('/api/moments', momentsRouter);
+
+// Global Express Error Boundary — prevents unhandled route errors from crashing the server
+app.use((err: unknown, req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  logger.error(
+    'http',
+    'unhandled_route_error',
+    { method: req.method, path: req.originalUrl, error: err },
+    { throttleKey: `http_err:${req.method}:${req.path}`, throttleMs: 10_000 },
+  );
+  if (!res.headersSent) {
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+process.on('unhandledRejection', (reason) => {
+  logger.error('process', 'unhandled_rejection', { error: reason }, { throttleKey: 'unhandled_rejection', throttleMs: 10_000 });
+});
+
+process.on('uncaughtException', (err) => {
+  logger.error('process', 'uncaught_exception', { error: err });
+});
 
 // Socket Handlers & PK Loop
 attachSocketHandlers(io);
@@ -119,13 +149,15 @@ startPkInterval(io);
 const PORT = process.env.PORT || 4000;
 server.listen(Number(PORT), '0.0.0.0', () => {
   const redisStatus = getRedisConnectionStatus();
-  console.log(`[Indigo Backend] Running on http://0.0.0.0:${PORT} (env=${getDeploymentEnv()})`);
-  console.log(
-    '[Socket.IO Constraint] Running single-instance without @socket.io/redis-adapter; staging/production MUST use exactly 1 backend replica.',
-  );
-  console.log(
-    `[Redis Status] state=${redisStatus.state} connected=${isRedisConnected} target=${redisStatus.target}`,
-  );
+  logger.info('startup', 'server_listening', {
+    port: Number(PORT),
+    env: getDeploymentEnv(),
+    logLevel: process.env.LOG_LEVEL || 'default',
+    redisState: redisStatus.state,
+    redisConnected: isRedisConnected,
+    redisTarget: redisStatus.target,
+    socketIoMode: 'single-instance',
+  });
   void loadPkSessionsFromDb();
   void ensureGiftsCatalogSeeded();
 });

@@ -1,11 +1,12 @@
 import { Server } from 'socket.io';
+import { logger } from '../lib/logger';
 import { supabase } from '../lib/supabase';
 import { deletingUserIds, pendingHostDisconnectTimers } from '../lib/state';
 import { endHostLiveRooms } from '../services/rooms';
 import { attachRoomHandlers, leaveRoomAndCleanup } from './room';
 import { attachGiftHandlers } from './gift';
 import { attachPkHandlers } from './pk';
-import { attachCallHandlers } from './calls';
+import { attachCallHandlers, cleanupUserCallsOnDisconnect } from './calls';
 
 export function attachSocketHandlers(io: Server): void {
   io.use(async (socket, next) => {
@@ -74,6 +75,8 @@ export function attachSocketHandlers(io: Server): void {
       const remainingSockets = io.sockets.adapter.rooms.get(`user:${authedUserId}`)?.size ?? 0;
       if (remainingSockets > 0) return;
 
+      cleanupUserCallsOnDisconnect(io, authedUserId);
+
       const existingTimer = pendingHostDisconnectTimers.get(authedUserId);
       if (existingTimer) clearTimeout(existingTimer);
 
@@ -82,16 +85,25 @@ export function attachSocketHandlers(io: Server): void {
         const activeCount = io.sockets.adapter.rooms.get(`user:${authedUserId}`)?.size ?? 0;
         if (activeCount === 0) {
           void endHostLiveRooms(authedUserId, io).catch((err) => {
-            console.error('[Socket] Failed to end host live rooms on disconnect:', err);
+            logger.error('socket', 'end_host_rooms_on_disconnect_failed', { userId: authedUserId, error: err });
           });
         }
       }, 25000);
       pendingHostDisconnectTimers.set(authedUserId, timer);
     });
 
-    attachRoomHandlers(socket, io, authedUserId);
-    attachGiftHandlers(socket, io, authedUserId);
-    attachPkHandlers(socket, io, authedUserId);
-    attachCallHandlers(socket, io, authedUserId);
+    const modules: Array<[string, () => void]> = [
+      ['room', () => attachRoomHandlers(socket, io, authedUserId)],
+      ['gift', () => attachGiftHandlers(socket, io, authedUserId)],
+      ['pk', () => attachPkHandlers(socket, io, authedUserId)],
+      ['calls', () => attachCallHandlers(socket, io, authedUserId)],
+    ];
+    for (const [name, attach] of modules) {
+      try {
+        attach();
+      } catch (err) {
+        logger.error('socket', 'module_attach_failed', { module: name, error: err }, { throttleKey: `sock_attach:${name}`, throttleMs: 30_000 });
+      }
+    }
   });
 }

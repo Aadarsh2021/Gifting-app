@@ -31,11 +31,16 @@ export function useLiveKitRoom({
   const [retryTick, setRetryTick] = useState(0);
   const lastFetchedKeyRef = useRef<string | null>(null);
 
-  const [micMuted, setMicMuted] = useState(false);
   const [speakerOn, setSpeakerOn] = useState(true);
   const [aiNoiseCancel, setAiNoiseCancel] = useState(true);
   const [camOn, setCamOn] = useState(true);
+  const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
   const [cameraTracks, setCameraTracks] = useState<TrackReference[]>([]);
+  const [activeSpeakerIds, setActiveSpeakerIds] = useState<Set<string>>(() => new Set());
+
+  const toggleCameraFacing = useCallback(() => {
+    setFacingMode((prev) => (prev === 'user' ? 'environment' : 'user'));
+  }, []);
 
   useEffect(() => {
     lastFetchedKeyRef.current = null;
@@ -100,15 +105,17 @@ export function useLiveKitRoom({
     lkError,
     retryLiveKit,
     handleRoomStateChange,
-    micMuted,
-    setMicMuted,
     speakerOn,
     setSpeakerOn,
     aiNoiseCancel,
     setAiNoiseCancel,
     camOn,
     setCamOn,
+    facingMode,
+    toggleCameraFacing,
     cameraTracks,
     setCameraTracks,
+    activeSpeakerIds,
+    setActiveSpeakerIds,
   };
 }

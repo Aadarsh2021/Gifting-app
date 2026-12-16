@@ -50,6 +50,117 @@ function getNativeImagePicker(): any | null {
   }
 }
 
+function base64ToUint8Array(base64: string): Uint8Array {
+  const clean = base64.replace(/^data:[^;]+;base64,/, '');
+  const binary = globalThis.atob ? globalThis.atob(clean) : '';
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+async function readUriBytes(uri: string, fallbackBase64?: string | null): Promise<ArrayBuffer | Uint8Array> {
+  try {
+    const response = await fetch(uri);
+    const buf = await response.arrayBuffer();
+    if (buf.byteLength > 0) return buf;
+  } catch {
+    // Fallback to base64 when Android content:// URI fetch fails
+  }
+  if (fallbackBase64) {
+    return base64ToUint8Array(fallbackBase64);
+  }
+  throw new Error('Could not read selected file bytes');
+}
+
+export async function startVoiceRecording(): Promise<{ recording: any | null; error?: string }> {
+  try {
+    if (Platform.OS === 'web') {
+      return { recording: null, error: 'Use file picker on web.' };
+    }
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { Audio } = require('expo-av') as typeof import('expo-av');
+    const perm = await Audio.requestPermissionsAsync();
+    if (!perm.granted) {
+      return { recording: null, error: 'Microphone permission is required to record voice notes.' };
+    }
+    await Audio.setAudioModeAsync({
+      allowsRecordingIOS: true,
+      playsInSilentModeIOS: true,
+    });
+    const { recording } = await Audio.Recording.createAsync(
+      Audio.RecordingOptionsPresets.HIGH_QUALITY,
+    );
+    return { recording };
+  } catch (err) {
+    return {
+      recording: null,
+      error: err instanceof Error ? err.message : 'Could not start recording',
+    };
+  }
+}
+
+export async function stopAndUploadVoiceRecording(
+  recording: any,
+  userId: string,
+  durationSec: number,
+): Promise<{ url: string | null; durationSec: number; error?: string }> {
+  try {
+    if (!recording) return { url: null, durationSec: 0 };
+    await recording.stopAndUnloadAsync();
+    const uri: string | null = recording.getURI?.() ?? null;
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { Audio } = require('expo-av') as typeof import('expo-av');
+    await Audio.setAudioModeAsync({
+      allowsRecordingIOS: false,
+      playsInSilentModeIOS: true,
+    }).catch(() => {});
+
+    if (!uri) {
+      return { url: null, durationSec: 0, error: 'No audio recording was captured.' };
+    }
+    if (!userId || !supabase) {
+      return { url: null, durationSec: 0, error: 'Please sign in first to upload voice notes.' };
+    }
+
+    const mimeType = 'audio/mp4';
+    const cUrl = await uploadToCloudinary(
+      { uri, type: mimeType, name: `voice-${Date.now()}.m4a` },
+      `${userId}/audio`,
+      'auto',
+    );
+    if (cUrl) {
+      return { url: cUrl, durationSec: Math.min(MAX_AUDIO_DURATION_SEC, Math.max(1, durationSec)) };
+    }
+
+    const bytes = await readUriBytes(uri);
+    if (bytes.byteLength > MAX_AUDIO_SIZE_BYTES) {
+      return { url: null, durationSec: 0, error: 'Audio exceeds 5MB limit.' };
+    }
+    const path = `${userId}/audio/${Date.now()}.m4a`;
+    const { error: uploadError } = await supabase.storage
+      .from('media')
+      .upload(path, bytes, { contentType: mimeType, upsert: true });
+
+    if (uploadError) {
+      return { url: null, durationSec: 0, error: uploadError.message };
+    }
+
+    const { data } = supabase.storage.from('media').getPublicUrl(path);
+    return {
+      url: data.publicUrl,
+      durationSec: Math.min(MAX_AUDIO_DURATION_SEC, Math.max(1, durationSec)),
+    };
+  } catch (err) {
+    return {
+      url: null,
+      durationSec: 0,
+      error: err instanceof Error ? err.message : 'Voice upload failed',
+    };
+  }
+}
+
 export type MediaFolder = 'avatars' | 'moments' | 'covers' | 'audio';
 
 export const MAX_PHOTO_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB Photo Limit
@@ -132,6 +243,7 @@ export async function pickAndUploadImage(
         allowsEditing: true,
         aspect: folder === 'avatars' ? [1, 1] : [16, 10],
         quality: 0.8,
+        base64: true,
       });
     } catch {
       // Fallback when Android Image Cropper activity is not registered in the current APK
@@ -139,6 +251,7 @@ export async function pickAndUploadImage(
         mediaTypes: ['images'],
         allowsEditing: false,
         quality: 0.8,
+        base64: true,
       });
     }
 
@@ -166,20 +279,19 @@ export async function pickAndUploadImage(
     );
     if (cUrl) return { url: cUrl };
 
-    // Fallback: Supabase Storage (use ArrayBuffer on React Native for reliable byte upload)
-    const response = await fetch(uri);
-    const arrayBuffer = await response.arrayBuffer();
-    if (arrayBuffer.byteLength > MAX_PHOTO_SIZE_BYTES) {
+    // Fallback: Supabase Storage (use ArrayBuffer / base64 bytes on React Native)
+    const fileBytes = await readUriBytes(uri, asset.base64 ?? null);
+    if (fileBytes.byteLength > MAX_PHOTO_SIZE_BYTES) {
       return {
         url: null,
-        error: `Photo size (${(arrayBuffer.byteLength / (1024 * 1024)).toFixed(1)}MB) exceeds 5MB limit. Please select a smaller photo.`,
+        error: `Photo size (${(fileBytes.byteLength / (1024 * 1024)).toFixed(1)}MB) exceeds 5MB limit. Please select a smaller photo.`,
       };
     }
     const path = `${userId}/${folder}/${Date.now()}.${ext}`;
 
     const { error: uploadError } = await supabase.storage
       .from('media')
-      .upload(path, arrayBuffer, { contentType: mimeType, upsert: true });
+      .upload(path, fileBytes, { contentType: mimeType, upsert: true });
 
     if (uploadError) {
       return { url: null, error: uploadError.message };
@@ -227,6 +339,12 @@ export async function pickAndUploadAudio(
           durationSec: 0,
           error: `Audio size (${(file.size / (1024 * 1024)).toFixed(1)}MB) exceeds 5MB limit. Maximum audio size allowed is 5MB.`,
         };
+      }
+
+      const cUrl = await uploadToCloudinary(file, `${userId}/audio`, 'auto');
+      if (cUrl) {
+        const estSec = Math.min(MAX_AUDIO_DURATION_SEC, Math.max(5, Math.round(file.size / 16000)));
+        return { url: cUrl, durationSec: estSec };
       }
 
       const ext = file.name.split('.').pop()?.toLowerCase() || 'mp3';
@@ -288,7 +406,7 @@ export async function pickAndUploadAudio(
     const cUrl = await uploadToCloudinary(
       { uri: fileUri, type: mimeType, name: `audio-${Date.now()}.${ext}` },
       `${userId}/audio`,
-      'video',
+      'auto',
     );
     if (cUrl) return { url: cUrl, durationSec: estSec };
 
@@ -330,7 +448,7 @@ export async function pickAndUploadAudio(
 async function uploadToCloudinary(
   fileOrBlob: Blob | File | { uri: string; type: string; name: string },
   folderPath: string,
-  resourceType: 'image' | 'video' | 'raw' = 'image',
+  resourceType: 'image' | 'video' | 'raw' | 'auto' = 'image',
 ): Promise<string | null> {
   const cloudName = (ENV.CLOUDINARY_CLOUD_NAME || '').replace(/^["']|["']$/g, '').trim();
   const uploadPreset = (ENV.CLOUDINARY_UPLOAD_PRESET || '').replace(/^["']|["']$/g, '').trim();

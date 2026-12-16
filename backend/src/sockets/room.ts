@@ -294,6 +294,13 @@ export function attachRoomHandlers(
       }
 
       io.to(roomId).emit('room:listeners', { roomId, count: listeners, listenersList });
+      if (typeof socket.to === 'function') {
+        socket.to(roomId).emit('room:user_joined', {
+          roomId,
+          userId: authedUserId,
+          userName: profile.name,
+        });
+      }
 
       const activePk = pkSessions.get(roomId);
       socket.emit('room:joined', {
@@ -838,6 +845,69 @@ export function attachRoomHandlers(
       }
     }
     io.to(roomId).emit('room:theme_updated', { roomId, themeId });
+  });
+
+  socket.on('room:notice', async (payload: { roomId?: string; notice?: string } | undefined) => {
+    const roomId = payload?.roomId;
+    if (!requireRoomMembership(roomId, 'room:error')) return;
+
+    const isHost = await verifyRoomHost(roomId, authedUserId, db, redisBackend);
+    if (!isHost) {
+      socket.emit('room:error', {
+        roomId,
+        code: 'FORBIDDEN',
+        message: 'Only the room host can update the room notice',
+      });
+      return;
+    }
+
+    const notice = typeof payload?.notice === 'string' ? payload.notice.trim().slice(0, 140) : '';
+    io.to(roomId).emit('room:notice_updated', { roomId, notice });
+  });
+
+  socket.on('seat:lock_all', async (payload: { roomId?: string; locked?: boolean } | undefined) => {
+    const roomId = payload?.roomId;
+    if (!requireRoomMembership(roomId, 'seat:error')) return;
+
+    const isHost = await verifyRoomHost(roomId, authedUserId, db, redisBackend);
+    if (!isHost) {
+      socket.emit('seat:error', {
+        roomId,
+        code: 'FORBIDDEN',
+        message: 'Only the room host can lock or unlock all seats',
+      });
+      return;
+    }
+
+    try {
+      const shouldLock = Boolean(payload?.locked);
+      const currentSeats = (await getSeatsRedis(roomId, redisBackend)) ?? roomSeats.get(roomId) ?? [];
+      let latestSeats = currentSeats;
+      let anyChanged = false;
+      for (const seat of currentSeats) {
+        if (seat.seatNo <= 1 || seat.userId || seat.locked === shouldLock) continue;
+        const result = await mutateRoomSeatLocked(
+          roomId,
+          shouldLock ? 'lock' : 'unlock',
+          seat.seatNo,
+          undefined,
+          { db, redisBackend },
+        );
+        if (result.ok) {
+          latestSeats = result.seats;
+          if (result.changed) anyChanged = true;
+        }
+      }
+      if (anyChanged) {
+        io.to(roomId).emit('seat:update', latestSeats);
+      }
+    } catch (err) {
+      socket.emit('seat:error', {
+        roomId,
+        code: 'SEAT_UNAVAILABLE',
+        message: err instanceof Error ? err.message : 'Failed to update seat locks',
+      });
+    }
   });
 
   // Mic Request Queue (Raise Hand -> Host Approve / Reject)
