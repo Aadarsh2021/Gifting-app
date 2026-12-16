@@ -30,3 +30,12 @@ export async function connectSocketWithAuth(): Promise<Socket> {
   }
   return socket;
 }
+
+export function disconnectSocket(): void {
+  if (socketInstance) {
+    socketInstance.auth = {};
+    if (socketInstance.connected || socketInstance.active) {
+      socketInstance.disconnect();
+    }
+  }
+}

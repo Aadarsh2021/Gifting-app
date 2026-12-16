@@ -7,6 +7,8 @@ import {
   Modal,
   KeyboardAvoidingView,
   Platform,
+  PermissionsAndroid,
+  Linking,
   Animated,
   Easing,
   StyleSheet,
@@ -488,6 +490,50 @@ export default function VoiceRoomScreen() {
     mySeatNo,
   });
 
+  const requestAndroidPermission = useCallback(
+    async (kind: 'camera' | 'audio'): Promise<boolean> => {
+      if (Platform.OS !== 'android') return true;
+      const perm =
+        kind === 'camera'
+          ? PermissionsAndroid.PERMISSIONS.CAMERA
+          : PermissionsAndroid.PERMISSIONS.RECORD_AUDIO;
+      try {
+        const already = await PermissionsAndroid.check(perm);
+        if (already) return true;
+        const result = await PermissionsAndroid.request(perm);
+        if (result === PermissionsAndroid.RESULTS.GRANTED) return true;
+      } catch {
+        // Fall through to denied dialog
+      }
+      setDialog({
+        title: kind === 'camera' ? 'Camera Permission Needed' : 'Microphone Permission Needed',
+        message:
+          kind === 'camera'
+            ? 'Allow camera access in Settings to broadcast video in this room.'
+            : 'Allow microphone access in Settings to speak on a seat.',
+        tone: 'gold',
+        confirmLabel: 'Open Settings',
+        cancelLabel: 'Cancel',
+        onConfirm: () => {
+          void Linking.openSettings();
+        },
+      });
+      return false;
+    },
+    [setDialog],
+  );
+
+  const handleToggleCam = useCallback(async () => {
+    if (camOn) {
+      setCamOn(false);
+      return;
+    }
+    const granted = await requestAndroidPermission('camera');
+    if (granted) {
+      setCamOn(true);
+    }
+  }, [camOn, requestAndroidPermission, setCamOn]);
+
   // 3. Room Seats Interaction Hook
   const {
     handleSeatPress,
@@ -648,6 +694,27 @@ export default function VoiceRoomScreen() {
   );
 
   const isVideoActive = isVideoRoom || (pkStatus === 'running' && pkMode === 'video');
+
+  useEffect(() => {
+    if (mySeatNo === null) return;
+    let active = true;
+    void (async () => {
+      const hasAudio = await requestAndroidPermission('audio');
+      if (!active) return;
+      if (!hasAudio) {
+        setMicMuted(true);
+      }
+      if (isVideoActive && camOn) {
+        const hasCam = await requestAndroidPermission('camera');
+        if (active && !hasCam) {
+          setCamOn(false);
+        }
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [mySeatNo, isVideoActive]);
   const selectedSeat = effectiveSeats.find((s) => s.seatNo === selectedSeatNo) ?? null;
   const isCompact = width < 360;
   const isShort = height < 660;
@@ -893,7 +960,7 @@ export default function VoiceRoomScreen() {
               participantId={participantId}
               camOn={camOn}
               facingMode={facingMode}
-              onToggleCam={() => setCamOn((c) => !c)}
+              onToggleCam={() => void handleToggleCam()}
               onFlipCam={toggleCameraFacing}
               cameraTracks={cameraTracks}
               onSeatPress={handleSeatPress}
@@ -941,10 +1008,13 @@ export default function VoiceRoomScreen() {
             speakerOn={speakerOn}
             isRoomHost={isRoomHost}
             isVideoRoom={isVideoRoom}
+            camOn={camOn}
             pkStatus={pkStatus}
             micQueueLength={micQueue.length}
             onToggleMic={toggleMic}
             onToggleSpeaker={() => setSpeakerOn(!speakerOn)}
+            onToggleCam={() => void handleToggleCam()}
+            onFlipCam={toggleCameraFacing}
             onMicQueue={() => setMicQueueVisible(true)}
             onTogglePK={togglePK}
             onOpenGiftTray={() => {

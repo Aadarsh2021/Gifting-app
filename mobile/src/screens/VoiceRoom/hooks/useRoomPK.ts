@@ -10,13 +10,12 @@ export function useRoomPK({
   roomTitle,
   hostName,
   isVideoRoom,
-  setPenaltyWinner,
 }: {
   roomId: string;
   roomTitle: string;
   hostName: string;
   isVideoRoom: boolean;
-  setPenaltyWinner: (winner: PKWinner | null) => void;
+  setPenaltyWinner?: (winner: PKWinner | null) => void;
 }) {
   const {
     status: pkStatus,
@@ -28,11 +27,15 @@ export function useRoomPK({
     fourWayTargetIdx,
     secondsLeft,
     is2xBuff,
-    startLocalPK,
     setFourWayTarget,
-    syncPK,
     resetPK,
   } = usePKStore();
+
+  useEffect(() => {
+    return () => {
+      resetPK();
+    };
+  }, [roomId, resetPK]);
 
   useEffect(() => {
     if (pkStatus !== 'running') return;
@@ -40,28 +43,13 @@ export function useRoomPK({
       const state = usePKStore.getState();
       if (state.status !== 'running') return;
       const nextSec = Math.max(0, state.secondsLeft - 1);
-      if (nextSec === 0) {
-        let w: PKWinner =
-          state.redScore > state.blueScore
-            ? 'red'
-            : state.blueScore > state.redScore
-              ? 'blue'
-              : 'draw';
-        if (state.mode === 'fourway') {
-          const sorted = [...state.fourWaySquads].sort((a, b) => b.score - a.score);
-          w = sorted[0]?.id === 'sq-0' ? 'red' : 'blue';
-        }
-        state.syncPK({ status: 'finished', secondsLeft: 0, winner: w });
-        setPenaltyWinner(w);
-      } else {
-        state.syncPK({
-          secondsLeft: nextSec,
-          is2xBuff: nextSec <= 30,
-        });
-      }
+      state.syncPK({
+        secondsLeft: nextSec,
+        is2xBuff: nextSec <= 30,
+      });
     }, 1000);
     return () => clearInterval(t);
-  }, [pkStatus, setPenaltyWinner]);
+  }, [pkStatus]);
 
   const togglePK = useCallback(() => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -71,7 +59,6 @@ export function useRoomPK({
       return;
     }
     const mode = isVideoRoom ? 'video' : 'voice';
-    startLocalPK(mode, undefined, hostName);
     getSocket().emit('pk:start', {
       roomId,
       mode,
@@ -82,7 +69,7 @@ export function useRoomPK({
       roomTitle,
       targetName: hostName,
     });
-  }, [pkStatus, roomId, roomTitle, hostName, isVideoRoom, resetPK, startLocalPK]);
+  }, [pkStatus, roomId, roomTitle, hostName, isVideoRoom, resetPK]);
 
   return {
     pkStatus,

@@ -484,12 +484,12 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   videoScoreRed: {
-    color: '#EF4444',
+    color: '#F43F5E',
     fontSize: 12,
     fontWeight: '800',
   },
   videoScoreBlue: {
-    color: '#3B82F6',
+    color: '#C084FC',
     fontSize: 12,
     fontWeight: '800',
   },
@@ -563,12 +563,12 @@ const styles = StyleSheet.create({
   },
   clashRedFill: {
     height: '100%',
-    backgroundColor: '#EF4444',
+    backgroundColor: '#E11D48',
   },
   clashBlueFill: {
     flex: 1,
     height: '100%',
-    backgroundColor: '#3B82F6',
+    backgroundColor: '#9333EA',
   },
   clashPctText: {
     position: 'absolute',

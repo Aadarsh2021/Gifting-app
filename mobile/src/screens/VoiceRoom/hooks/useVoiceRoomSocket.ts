@@ -444,8 +444,27 @@ export function useVoiceRoomSocket({
       }
     };
 
-    const onPKEnded = (payload: { winner: PKWinner }) => {
-      syncPK({ status: 'finished', winner: payload.winner });
+    const onPKEnded = (payload: {
+      winner: PKWinner;
+      redScore?: number;
+      blueScore?: number;
+      fourWayScores?: number[];
+    }) => {
+      const currentFourWay = usePKStore.getState().fourWaySquads;
+      const nextFourWay = Array.isArray(payload.fourWayScores)
+        ? currentFourWay.map((sq, idx) => ({
+            ...sq,
+            score: payload.fourWayScores?.[idx] ?? sq.score,
+          }))
+        : currentFourWay;
+      syncPK({
+        status: 'finished',
+        secondsLeft: 0,
+        winner: payload.winner,
+        ...(typeof payload.redScore === 'number' ? { redScore: payload.redScore } : {}),
+        ...(typeof payload.blueScore === 'number' ? { blueScore: payload.blueScore } : {}),
+        fourWaySquads: nextFourWay,
+      });
       setPenaltyWinner(payload.winner);
     };
 

@@ -39,6 +39,7 @@ import NotFoundScreen from '../screens/NotFoundScreen';
 import RankingsScreen from '../screens/RankingsScreen';
 import WalletRechargeScreen from '../screens/WalletRechargeScreen';
 import GiftsStoreScreen from '../screens/GiftsStoreScreen';
+import SettingsScreen from '../screens/SettingsScreen';
 import GoLiveLauncher from '../screens/GoLiveLauncher';
 import BootSplash from '../components/BootSplash';
 import { useAppStore } from '../store/useAppStore';
@@ -64,6 +65,7 @@ export type RootStackParamList = {
   Rankings: undefined;
   WalletRecharge: undefined;
   GiftsStore: undefined;
+  Settings: undefined;
   NotFound: undefined;
 };
 
@@ -107,11 +109,11 @@ const SafeExploreScreen = withFeatureBoundary(ExploreScreen, 'Party Rooms');
 const SafeMomentsScreen = withFeatureBoundary(MomentsScreen, 'Moments');
 const SafeChatScreen = withFeatureBoundary(ChatScreen, 'Chat');
 const SafeWalletScreen = withFeatureBoundary(WalletScreen, 'Profile & Wallet');
-const SafeAuthScreen = withFeatureBoundary(AuthScreen, 'Sign In');
 const SafeVoiceRoomScreen = withFeatureBoundary(VoiceRoomScreen, 'Live Room');
 const SafeRankingsScreen = withFeatureBoundary(RankingsScreen, 'Rankings');
 const SafeWalletRechargeScreen = withFeatureBoundary(WalletRechargeScreen, 'My Wallet');
 const SafeGiftsStoreScreen = withFeatureBoundary(GiftsStoreScreen, 'Gifts Store');
+const SafeSettingsScreen = withFeatureBoundary(SettingsScreen, 'Settings');
 const SafeNotFoundScreen = withFeatureBoundary(NotFoundScreen, 'Page');
 
 function MainTabs() {
@@ -205,6 +207,8 @@ export default function RootNavigator() {
   const setActiveCallSession = useAppStore((s) => s.setActiveCallSession);
 
   const [hasHydrated, setHasHydrated] = useState(false);
+  const [sessionChecked, setSessionChecked] = useState(!supabase);
+  const [passwordRecovery, setPasswordRecovery] = useState(false);
 
   useEffect(() => {
     const unsub = useAppStore.persist?.onFinishHydration?.(() => {
@@ -221,6 +225,51 @@ export default function RootNavigator() {
     }
     return () => unsub?.();
   }, []);
+
+  useEffect(() => {
+    if (!hasHydrated) return;
+    if (!supabase) {
+      setSessionChecked(true);
+      return;
+    }
+
+    let active = true;
+    supabase.auth
+      .getSession()
+      .then(async ({ data }) => {
+        if (!active) return;
+        const currentUser = useAppStore.getState().user;
+        if (!data.session) {
+          if (currentUser && isUuid(currentUser.id)) {
+            useAppStore.getState().logout();
+          }
+        } else if (!currentUser && data.session.user?.id) {
+          await useAppStore.getState().hydrateFromSupabase();
+        }
+      })
+      .catch(() => {
+        // Keep current hydrated state on transient storage errors
+      })
+      .finally(() => {
+        if (active) setSessionChecked(true);
+      });
+
+    const { data: authSub } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_OUT') {
+        setPasswordRecovery(false);
+        if (useAppStore.getState().user) {
+          useAppStore.getState().logout();
+        }
+      } else if (event === 'PASSWORD_RECOVERY') {
+        setPasswordRecovery(true);
+      }
+    });
+
+    return () => {
+      active = false;
+      authSub.subscription.unsubscribe();
+    };
+  }, [hasHydrated]);
 
   useEffect(() => {
     if (!userId) return;
@@ -484,9 +533,9 @@ export default function RootNavigator() {
     setIncomingCall(null);
   };
 
-  if (!hasHydrated) {
+  if (!hasHydrated || !sessionChecked) {
     return (
-      <View style={{ flex: 1, backgroundColor: '#05060A', justifyContent: 'center', alignItems: 'center' }}>
+      <View style={{ flex: 1, backgroundColor: '#05050A', justifyContent: 'center', alignItems: 'center' }}>
         <BootSplash />
       </View>
     );
@@ -496,8 +545,17 @@ export default function RootNavigator() {
     <View style={{ flex: 1 }}>
       <NavigationContainer ref={navigationRef} linking={linking}>
         <Stack.Navigator screenOptions={{ headerShown: false }}>
-          {!user ? (
-            <Stack.Screen name="Auth" component={SafeAuthScreen} />
+          {!user || passwordRecovery ? (
+            <Stack.Screen name="Auth">
+              {() => (
+                <FeatureErrorBoundary featureName="Sign In">
+                  <AuthScreen
+                    passwordRecovery={passwordRecovery}
+                    onPasswordRecoveryDone={() => setPasswordRecovery(false)}
+                  />
+                </FeatureErrorBoundary>
+              )}
+            </Stack.Screen>
           ) : (
             <>
               <Stack.Screen name="MainTabs" component={MainTabs} />
@@ -505,6 +563,7 @@ export default function RootNavigator() {
               <Stack.Screen name="Rankings" component={SafeRankingsScreen} />
               <Stack.Screen name="WalletRecharge" component={SafeWalletRechargeScreen} />
               <Stack.Screen name="GiftsStore" component={SafeGiftsStoreScreen} />
+              <Stack.Screen name="Settings" component={SafeSettingsScreen} />
               <Stack.Screen name="NotFound" component={SafeNotFoundScreen} />
             </>
           )}

@@ -339,7 +339,7 @@ export default function WalletScreen() {
   };
 
   const openSettings = () => {
-    setSettingsVisible(true);
+    navigation.navigate('Settings');
   };
 
   const saveProfile = () => {

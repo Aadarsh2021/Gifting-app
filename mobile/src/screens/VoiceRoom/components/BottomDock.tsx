@@ -1,6 +1,6 @@
 import React, { memo } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
-import { Mic, MicOff, Volume2, VolumeX, Hand, Swords, Gift } from 'lucide-react-native';
+import { Mic, MicOff, Volume2, VolumeX, Hand, Swords, Gift, Video, VideoOff, SwitchCamera } from 'lucide-react-native';
 import { LinearGradient } from '../../../components/LinearGradient';
 
 interface BottomDockProps {
@@ -9,10 +9,13 @@ interface BottomDockProps {
   speakerOn: boolean;
   isRoomHost: boolean;
   isVideoRoom: boolean;
+  camOn?: boolean;
   pkStatus: string;
   micQueueLength: number;
   onToggleMic: () => void;
   onToggleSpeaker: () => void;
+  onToggleCam?: () => void;
+  onFlipCam?: () => void;
   onMicQueue: () => void;
   onTogglePK: () => void;
   onOpenGiftTray: () => void;
@@ -24,10 +27,13 @@ export const BottomDock = memo(function BottomDock({
   speakerOn,
   isRoomHost,
   isVideoRoom,
+  camOn = true,
   pkStatus,
   micQueueLength,
   onToggleMic,
   onToggleSpeaker,
+  onToggleCam,
+  onFlipCam,
   onMicQueue,
   onTogglePK,
   onOpenGiftTray,
@@ -70,6 +76,31 @@ export const BottomDock = memo(function BottomDock({
             <VolumeX size={17} color="#94A3B8" />
           )}
         </TouchableOpacity>
+        {isVideoRoom && isOnSeat && onToggleCam ? (
+          <TouchableOpacity
+            style={[
+              styles.iconCircle,
+              !camOn && { borderColor: '#EF4444', borderWidth: 1, backgroundColor: 'rgba(239, 68, 68, 0.2)' },
+            ]}
+            onPress={onToggleCam}
+            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+            accessibilityRole="button"
+            accessibilityLabel={camOn ? 'Turn camera off' : 'Turn camera on'}
+          >
+            {camOn ? <Video size={17} color="#F5D08A" /> : <VideoOff size={17} color="#EF4444" />}
+          </TouchableOpacity>
+        ) : null}
+        {isVideoRoom && isOnSeat && camOn && onFlipCam ? (
+          <TouchableOpacity
+            style={styles.iconCircle}
+            onPress={onFlipCam}
+            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+            accessibilityRole="button"
+            accessibilityLabel="Switch camera"
+          >
+            <SwitchCamera size={17} color="#F5D08A" />
+          </TouchableOpacity>
+        ) : null}
         {isRoomHost || !isOnSeat ? (
           <TouchableOpacity
             style={styles.iconCircle}

@@ -83,8 +83,16 @@ export interface CallsUiSlice {
       | 'video_declined';
     at: number;
   } | null;
+  soundEnabled: boolean;
+  hapticsEnabled: boolean;
+  notificationsEnabled: boolean;
+  dmNotificationsEnabled: boolean;
   setAppTheme: (theme: 'midnight' | 'plum' | 'obsidian' | 'rosegold') => void;
   setActiveLanguage: (lang: string) => void;
+  setSoundEnabled: (enabled: boolean) => void;
+  setHapticsEnabled: (enabled: boolean) => void;
+  setNotificationsEnabled: (enabled: boolean) => void;
+  setDmNotificationsEnabled: (enabled: boolean) => void;
   setUnreadDmCount: (count: number) => void;
   setDmBanner: (banner: { senderId: string; senderName: string; text: string } | null) => void;
   setIncomingCall: (call: CallsUiSlice['incomingCall']) => void;

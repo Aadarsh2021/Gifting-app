@@ -1,5 +1,6 @@
 import { updateProfileApi } from '../../services/api';
-import { isUuid, supabase } from '../../services/supabase';
+import { disconnectSocket } from '../../services/socket';
+import { isUuid, signOutSupabase, supabase } from '../../services/supabase';
 import {
   AppSliceCreator,
   AvatarFrameId,
@@ -239,6 +240,8 @@ export const createProfileAuthSlice: AppSliceCreator<ProfileAuthSlice> = (set, g
     }
   },
   logout: () => {
+    disconnectSocket();
+    void signOutSupabase();
     set({
       user: null,
       rooms: [],
