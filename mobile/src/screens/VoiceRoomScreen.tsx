@@ -84,6 +84,9 @@ import {
 
 function LiveKitMediaSync({
   muted,
+  audioPermissionGranted,
+  audioPermissionChecked,
+  cameraPermissionGranted,
   speakerOn,
   aiNoiseCancel,
   isVideoActive,
@@ -94,6 +97,9 @@ function LiveKitMediaSync({
   onParticipantsChange,
 }: {
   muted: boolean;
+  audioPermissionGranted: boolean;
+  audioPermissionChecked: boolean;
+  cameraPermissionGranted: boolean;
   speakerOn: boolean;
   aiNoiseCancel: boolean;
   isVideoActive: boolean;
@@ -107,6 +113,10 @@ function LiveKitMediaSync({
   const room = useRoomContext();
   const prevNoiseRef = useRef(aiNoiseCancel);
   const prevFacingRef = useRef(facingMode);
+  const hadConnectionAttemptRef = useRef(false);
+  const mediaOpQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const micOpSeqRef = useRef(0);
+  const camOpSeqRef = useRef(0);
   const [isRoomConnected, setIsRoomConnected] = useState(
     () => room?.state === ConnectionState.Connected,
   );
@@ -117,13 +127,18 @@ function LiveKitMediaSync({
       setIsRoomConnected(state === ConnectionState.Connected);
       if (!onConnectionStateChange) return;
       if (state === ConnectionState.Connected) {
+        hadConnectionAttemptRef.current = true;
         onConnectionStateChange('connected');
       } else if (state === ConnectionState.Reconnecting) {
+        hadConnectionAttemptRef.current = true;
         onConnectionStateChange('reconnecting');
       } else if (state === ConnectionState.Connecting) {
+        hadConnectionAttemptRef.current = true;
         onConnectionStateChange('connecting');
       } else if (state === ConnectionState.Disconnected) {
-        onConnectionStateChange('error', 'Audio disconnected from room');
+        if (hadConnectionAttemptRef.current) {
+          onConnectionStateChange('disconnected', 'Disconnected from room media');
+        }
       }
     };
     syncState(room.state);
@@ -174,25 +189,107 @@ function LiveKitMediaSync({
   }, [room, onParticipantsChange]);
 
   useEffect(() => {
+    if (!room) return;
+    const onParticipantConnected = (p: { identity?: string; audioTrackPublications?: Map<string, unknown> }) => {
+      console.log('[LiveKit Audio] remote_participant_joined', {
+        identity: p?.identity,
+        audioPubs: p?.audioTrackPublications?.size ?? 0,
+      });
+    };
+    const onTrackPublished = (pub: { kind?: string; source?: string; trackSid?: string }, p: { identity?: string }) => {
+      if (pub?.kind === Track.Kind.Audio) {
+        console.log('[LiveKit Audio] remote_audio_published', {
+          identity: p?.identity,
+          trackSid: pub?.trackSid,
+          source: pub?.source,
+        });
+      }
+    };
+    const onTrackSubscribed = (
+      track: { kind?: string; sid?: string; mediaStreamTrack?: { enabled: boolean } },
+      pub: { trackSid?: string; isMuted?: boolean },
+      p: { identity?: string },
+    ) => {
+      if (track?.kind === Track.Kind.Audio) {
+        console.log('[LiveKit Audio] remote_audio_subscribed', {
+          identity: p?.identity,
+          trackSid: pub?.trackSid ?? track?.sid,
+          isMuted: pub?.isMuted,
+          mediaStreamEnabled: track?.mediaStreamTrack?.enabled,
+          speakerOn,
+        });
+      }
+    };
+    const onTrackSubscriptionFailed = (trackSid: string, p: { identity?: string }, reason?: unknown) => {
+      console.warn('[LiveKit Audio] track_subscription_failed', {
+        identity: p?.identity,
+        trackSid,
+        reason: reason instanceof Error ? reason.message : String(reason ?? ''),
+      });
+    };
+    const onLocalTrackPublished = (pub: { kind?: string; trackSid?: string; isMuted?: boolean }) => {
+      if (pub?.kind === Track.Kind.Audio) {
+        console.log('[LiveKit Audio] local_audio_published', {
+          trackSid: pub?.trackSid,
+          isMuted: pub?.isMuted,
+        });
+      }
+    };
+    const onAudioPlaybackChanged = () => {
+      console.log('[LiveKit Audio] playback_status_changed', {
+        canPlaybackAudio: room.canPlaybackAudio,
+      });
+    };
+
+    room.on(RoomEvent.ParticipantConnected, onParticipantConnected);
+    room.on(RoomEvent.TrackPublished, onTrackPublished as never);
+    room.on(RoomEvent.TrackSubscribed, onTrackSubscribed as never);
+    room.on(RoomEvent.TrackSubscriptionFailed, onTrackSubscriptionFailed as never);
+    room.on(RoomEvent.LocalTrackPublished, onLocalTrackPublished as never);
+    room.on(RoomEvent.AudioPlaybackStatusChanged, onAudioPlaybackChanged);
+    return () => {
+      room.off(RoomEvent.ParticipantConnected, onParticipantConnected);
+      room.off(RoomEvent.TrackPublished, onTrackPublished as never);
+      room.off(RoomEvent.TrackSubscribed, onTrackSubscribed as never);
+      room.off(RoomEvent.TrackSubscriptionFailed, onTrackSubscriptionFailed as never);
+      room.off(RoomEvent.LocalTrackPublished, onLocalTrackPublished as never);
+      room.off(RoomEvent.AudioPlaybackStatusChanged, onAudioPlaybackChanged);
+    };
+  }, [room, speakerOn, isRoomConnected]);
+
+  useEffect(() => {
     let active = true;
     const syncAudioRoute = async () => {
-      if (Platform.OS === 'ios') {
-        const outDevice = speakerOn ? 'force_speaker' : 'default';
-        await AudioSession.selectAudioOutput(outDevice).catch(() => undefined);
-        return;
-      }
-      const outputs = await AudioSession.getAudioOutputs().catch(() => [] as string[]);
-      if (!active) return;
-      if (outputs.includes('bluetooth')) {
-        await AudioSession.selectAudioOutput('bluetooth').catch(() => undefined);
-      } else if (outputs.includes('headset')) {
-        await AudioSession.selectAudioOutput('headset').catch(() => undefined);
-      } else {
-        await AudioSession.selectAudioOutput(speakerOn ? 'speaker' : 'earpiece').catch(() => undefined);
+      try {
+        if (Platform.OS === 'ios') {
+          const outDevice = speakerOn ? 'force_speaker' : 'default';
+          await AudioSession.selectAudioOutput(outDevice);
+          console.log('[LiveKit Audio] ios_audio_output_selected', { outDevice });
+          return;
+        }
+        const outputs = await AudioSession.getAudioOutputs().catch((err) => {
+          console.warn('[LiveKit Audio] getAudioOutputs_failed', err);
+          return [] as string[];
+        });
+        if (!active) return;
+        let selected: string;
+        if (outputs.includes('bluetooth')) {
+          selected = 'bluetooth';
+        } else if (outputs.includes('headset')) {
+          selected = 'headset';
+        } else {
+          selected = speakerOn ? 'speaker' : 'earpiece';
+        }
+        await AudioSession.selectAudioOutput(selected);
+        console.log('[LiveKit Audio] android_audio_output_selected', { outputs, selected, speakerOn });
+      } catch (err) {
+        console.warn('[LiveKit Audio] selectAudioOutput_failed', err);
       }
     };
     void syncAudioRoute();
-    void AudioSession.setDefaultRemoteAudioTrackVolume(speakerOn ? 1 : 0).catch(() => undefined);
+    void AudioSession.setDefaultRemoteAudioTrackVolume(speakerOn ? 1 : 0).catch((err) => {
+      console.warn('[LiveKit Audio] setDefaultRemoteAudioTrackVolume_failed', err);
+    });
 
     const applyRemoteVolume = () => {
       if (!room?.remoteParticipants) return;
@@ -219,75 +316,152 @@ function LiveKitMediaSync({
       active = false;
       room.off(RoomEvent.TrackSubscribed, applyRemoteVolume);
     };
-  }, [room, speakerOn]);
+  }, [room, speakerOn, isRoomConnected]);
 
   useEffect(() => {
     if (!localParticipant || !isRoomConnected) return;
+    if (!muted && !audioPermissionChecked) return;
+
+    const seq = ++micOpSeqRef.current;
     const captureOpts = {
       noiseSuppression: aiNoiseCancel,
       echoCancellation: true,
       autoGainControl: true,
     };
-    const micPub = localParticipant.getTrackPublication(Track.Source.Microphone);
-    if (muted) {
-      void localParticipant.setMicrophoneEnabled(false).catch(() => undefined);
-      if (micPub?.track) void micPub.track.mute();
-    } else if (micPub?.track && prevNoiseRef.current !== aiNoiseCancel) {
-      const localTrack = micPub.track as unknown as {
-        restartTrack?: (opts: typeof captureOpts) => Promise<void>;
-      };
-      if (typeof localTrack.restartTrack === 'function') {
-        void localTrack.restartTrack(captureOpts).catch(() => {
-          void localParticipant.setMicrophoneEnabled(false).then(() => {
-            void localParticipant.setMicrophoneEnabled(true, captureOpts);
-            if (micPub?.track) void micPub.track.unmute();
-          });
-        });
-      } else {
-        void localParticipant.setMicrophoneEnabled(false).then(() => {
-          void localParticipant.setMicrophoneEnabled(true, captureOpts);
-          if (micPub?.track) void micPub.track.unmute();
-        });
-      }
-    } else {
-      void localParticipant.setMicrophoneEnabled(true, captureOpts).catch((err) => {
-        console.warn('[LiveKit] setMicrophoneEnabled failed:', err);
-      });
-      if (micPub?.track) {
-        void micPub.track.unmute();
-      }
-    }
+    const shouldMuteMic = muted || !audioPermissionGranted;
+    const noiseChanged = prevNoiseRef.current !== aiNoiseCancel;
     prevNoiseRef.current = aiNoiseCancel;
 
-    if (isVideoActive && camOn) {
+    mediaOpQueueRef.current = mediaOpQueueRef.current.then(async () => {
+      if (seq !== micOpSeqRef.current) return;
+      const micPub = localParticipant.getTrackPublication(Track.Source.Microphone);
+      console.log('[LiveKit Audio] sync_local_mic', {
+        isRoomConnected,
+        muted,
+        audioPermissionGranted,
+        audioPermissionChecked,
+        shouldMuteMic,
+        hasMicPub: Boolean(micPub),
+        micPubMuted: micPub?.isMuted,
+        isMicrophoneEnabled: localParticipant.isMicrophoneEnabled,
+      });
+
+      if (shouldMuteMic) {
+        if (!localParticipant.isMicrophoneEnabled && (!micPub || micPub.isMuted)) {
+          return;
+        }
+        try {
+          await localParticipant.setMicrophoneEnabled(false);
+          if (micPub?.track && !micPub.isMuted) {
+            await micPub.track.mute();
+          }
+        } catch (err) {
+          console.warn('[LiveKit Audio] disable_mic_failed', err);
+        }
+        return;
+      }
+
+      if (micPub?.track && noiseChanged) {
+        const localTrack = micPub.track as unknown as {
+          restartTrack?: (opts: typeof captureOpts) => Promise<void>;
+        };
+        try {
+          if (typeof localTrack.restartTrack === 'function') {
+            await localTrack.restartTrack(captureOpts);
+          } else {
+            await localParticipant.setMicrophoneEnabled(false);
+            await localParticipant.setMicrophoneEnabled(true, captureOpts);
+          }
+          if (micPub.isMuted) await micPub.track.unmute();
+        } catch {
+          try {
+            await localParticipant.setMicrophoneEnabled(false);
+            await localParticipant.setMicrophoneEnabled(true, captureOpts);
+          } catch (err) {
+            console.warn('[LiveKit Audio] setMicrophoneEnabled_failed', err);
+          }
+        }
+        return;
+      }
+
+      if (localParticipant.isMicrophoneEnabled && micPub?.track && !micPub.isMuted) {
+        return;
+      }
+
+      try {
+        const pub = await localParticipant.setMicrophoneEnabled(true, captureOpts);
+        console.log('[LiveKit Audio] setMicrophoneEnabled_success', {
+          trackSid: pub?.trackSid,
+          isMuted: pub?.isMuted,
+          isMicrophoneEnabled: localParticipant.isMicrophoneEnabled,
+        });
+        if (pub?.track && pub.isMuted) {
+          await pub.track.unmute();
+        }
+      } catch (err) {
+        console.warn('[LiveKit Audio] setMicrophoneEnabled_failed', err);
+      }
+    });
+  }, [localParticipant, isRoomConnected, muted, audioPermissionGranted, audioPermissionChecked, aiNoiseCancel]);
+
+  useEffect(() => {
+    if (!localParticipant || !isRoomConnected) return;
+
+    const seq = ++camOpSeqRef.current;
+    const shouldEnableCam = isVideoActive && camOn && cameraPermissionGranted;
+    const facingChanged = prevFacingRef.current !== facingMode;
+    prevFacingRef.current = facingMode;
+    const camOpts = {
+      facingMode,
+      resolution: { width: 1280, height: 720, frameRate: 30 },
+    };
+
+    mediaOpQueueRef.current = mediaOpQueueRef.current.then(async () => {
+      if (seq !== camOpSeqRef.current) return;
       const camPub = localParticipant.getTrackPublication(Track.Source.Camera);
-      const camOpts = {
-        facingMode,
-        resolution: { width: 1280, height: 720, frameRate: 30 },
-      };
-      if (camPub?.track && prevFacingRef.current !== facingMode) {
+
+      if (!shouldEnableCam) {
+        if (!localParticipant.isCameraEnabled && (!camPub || camPub.isMuted)) {
+          return;
+        }
+        await localParticipant.setCameraEnabled(false).catch(() => undefined);
+        return;
+      }
+
+      if (camPub?.track && facingChanged) {
         const localCam = camPub.track as unknown as {
           restartTrack?: (opts: typeof camOpts) => Promise<void>;
         };
-        if (typeof localCam.restartTrack === 'function') {
-          void localCam.restartTrack(camOpts).catch(() => {
-            void localParticipant.setCameraEnabled(false).then(() => {
-              void localParticipant.setCameraEnabled(true, camOpts);
-            });
-          });
-        } else {
-          void localParticipant.setCameraEnabled(false).then(() => {
-            void localParticipant.setCameraEnabled(true, camOpts);
-          });
+        try {
+          if (typeof localCam.restartTrack === 'function') {
+            await localCam.restartTrack(camOpts);
+          } else {
+            await localParticipant.setCameraEnabled(false);
+            await localParticipant.setCameraEnabled(true, camOpts);
+          }
+        } catch {
+          await localParticipant.setCameraEnabled(false).catch(() => undefined);
+          await localParticipant.setCameraEnabled(true, camOpts).catch(() => undefined);
         }
-      } else {
-        void localParticipant.setCameraEnabled(true, camOpts).catch(() => undefined);
+        return;
       }
-    } else {
-      void localParticipant.setCameraEnabled(false).catch(() => undefined);
-    }
-    prevFacingRef.current = facingMode;
-  }, [localParticipant, isRoomConnected, muted, aiNoiseCancel, isVideoActive, camOn, facingMode]);
+
+      if (localParticipant.isCameraEnabled && camPub?.track && !camPub.isMuted) {
+        return;
+      }
+
+      try {
+        const pub = await localParticipant.setCameraEnabled(true, camOpts);
+        console.log('[LiveKit Video] setCameraEnabled_success', {
+          trackSid: pub?.trackSid,
+          isMuted: pub?.isMuted,
+          isCameraEnabled: localParticipant.isCameraEnabled,
+        });
+      } catch (err) {
+        console.warn('[LiveKit Video] setCameraEnabled_failed', err);
+      }
+    });
+  }, [localParticipant, isRoomConnected, isVideoActive, camOn, cameraPermissionGranted, facingMode]);
 
   return null;
 }
@@ -514,8 +688,9 @@ export default function VoiceRoomScreen() {
           },
         });
         await AudioSession.startAudioSession();
-      } catch {
-        // Keep LiveKit connection resilient if native AudioSession throws a non-fatal warning
+        console.log('[LiveKit Audio] audio_session_started');
+      } catch (err) {
+        console.warn('[LiveKit Audio] audio_session_start_failed', err);
       } finally {
         if (mounted) setAudioSessionReady(true);
       }
@@ -534,6 +709,7 @@ export default function VoiceRoomScreen() {
     lkCanPublish,
     lkStatus,
     lkError,
+    lkRetryTick,
     retryLiveKit,
     handleRoomStateChange,
     speakerOn,
@@ -785,6 +961,9 @@ export default function VoiceRoomScreen() {
   const isVideoActive = isVideoRoom || (pkStatus === 'running' && pkMode === 'video');
 
   const [permissionDenied, setPermissionDenied] = useState(false);
+  const [audioPermissionGranted, setAudioPermissionGranted] = useState(Platform.OS !== 'android');
+  const [audioPermissionChecked, setAudioPermissionChecked] = useState(Platform.OS !== 'android');
+  const [cameraPermissionGranted, setCameraPermissionGranted] = useState(Platform.OS !== 'android');
 
   useEffect(() => {
     if (mySeatNo === null) {
@@ -794,7 +973,10 @@ export default function VoiceRoomScreen() {
     let active = true;
     void (async () => {
       const hasAudio = await requestAndroidPermission('audio');
+      console.log('[LiveKit Audio] mic_permission_status', { mySeatNo, hasAudio });
       if (!active) return;
+      setAudioPermissionGranted(hasAudio);
+      setAudioPermissionChecked(true);
       let denied = false;
       if (!hasAudio) {
         setMicMuted(true);
@@ -802,7 +984,10 @@ export default function VoiceRoomScreen() {
       }
       if (isVideoActive && camOn) {
         const hasCam = await requestAndroidPermission('camera');
-        if (active && !hasCam) {
+        console.log('[LiveKit Video] cam_permission_status', { mySeatNo, hasCam });
+        if (!active) return;
+        setCameraPermissionGranted(hasCam);
+        if (!hasCam) {
           setCamOn(false);
           denied = true;
         }
@@ -812,7 +997,7 @@ export default function VoiceRoomScreen() {
     return () => {
       active = false;
     };
-  }, [mySeatNo, isVideoActive]);
+  }, [mySeatNo, isVideoActive, camOn, requestAndroidPermission, setCamOn, setMicMuted]);
   const selectedSeat = effectiveSeats.find((s) => s.seatNo === selectedSeatNo) ?? null;
   const isCompact = width < 360;
   const isShort = height < 660;
@@ -978,33 +1163,24 @@ export default function VoiceRoomScreen() {
         >
           {lkToken ? (
             <LiveKitRoom
-              key={`${route.params.roomId}:${lkCanPublish ? 'pub' : 'sub'}`}
+              key={`${route.params.roomId}:${lkCanPublish ? 'pub' : 'sub'}:${lkRetryTick}`}
               serverUrl={ENV.LIVEKIT_URL}
               token={lkToken}
               connect={audioSessionReady}
               audioVolume={speakerOn ? 1 : 0}
               options={LIVEKIT_ROOM_OPTIONS}
-              audio={
-                lkCanPublish && mySeatNo !== null && !micMuted
-                  ? {
-                    noiseSuppression: aiNoiseCancel,
-                    echoCancellation: true,
-                    autoGainControl: true,
-                  }
-                  : false
-              }
-              video={
-                lkCanPublish && mySeatNo !== null && isVideoActive && camOn
-                  ? { facingMode, resolution: { width: 1280, height: 720, frameRate: 30 } }
-                  : false
-              }
+              audio={false}
+              video={false}
               onError={(err) => {
                 console.error('LiveKit Error:', err);
-                handleRoomStateChange('error', err instanceof Error ? err.message : 'Audio error');
+                handleRoomStateChange('failed', err instanceof Error ? err.message : 'Audio error');
               }}
             >
               <LiveKitMediaSync
                 muted={micMuted || mySeatNo === null || !lkCanPublish}
+                audioPermissionGranted={audioPermissionGranted}
+                audioPermissionChecked={audioPermissionChecked}
+                cameraPermissionGranted={cameraPermissionGranted}
                 speakerOn={speakerOn}
                 aiNoiseCancel={aiNoiseCancel}
                 isVideoActive={isVideoActive}

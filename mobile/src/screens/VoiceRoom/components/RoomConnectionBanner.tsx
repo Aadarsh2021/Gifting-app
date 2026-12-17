@@ -53,12 +53,15 @@ export const RoomConnectionBanner = memo(function RoomConnectionBanner({
     );
   }
 
-  if (lkStatus === 'error') {
+  if (lkStatus === 'failed' || lkStatus === 'disconnected') {
     return (
       <View style={[styles.banner, styles.bannerError]}>
         <WifiOff size={14} color="#F87171" />
         <Text style={[styles.text, { color: '#FCA5A5' }]} numberOfLines={2}>
-          {lkError || 'Media connection failed'}
+          {lkError ||
+            (lkStatus === 'disconnected'
+              ? 'Disconnected from room media'
+              : 'Media connection failed')}
         </Text>
         <TouchableOpacity onPress={onRetry} style={styles.actionPill}>
           <Text style={styles.actionText}>Retry</Text>
@@ -76,7 +79,11 @@ export const RoomConnectionBanner = memo(function RoomConnectionBanner({
     );
   }
 
-  if (!lkToken || lkStatus === 'connecting' || !roomJoined) {
+  if (lkStatus === 'connected') {
+    return null;
+  }
+
+  if (!lkToken || lkStatus === 'connecting' || lkStatus === 'idle' || !roomJoined) {
     return (
       <View style={styles.banner}>
         <ActivityIndicator color={COLORS.goldSoft} size="small" />

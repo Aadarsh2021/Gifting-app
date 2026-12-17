@@ -60,7 +60,7 @@ export const LiveVideoTile = memo(function LiveVideoTile({
         trackRef={matchedTrack as any}
         style={StyleSheet.flatten([style, mirror ? { transform: [{ scaleX: -1 }] } : undefined])}
         objectFit="cover"
-        zOrder={0}
+        zOrder={1}
       />
     );
   }

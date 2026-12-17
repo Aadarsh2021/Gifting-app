@@ -86,8 +86,6 @@ export const PKBar = memo(function PKBar({
   setPenaltyWinner,
   isShort = false,
 }: PKBarProps) {
-  if (pkStatus !== 'running') return null;
-
   const redDisplayName = challengerName || hostName;
   const totalPK = Math.max(1, redScore + blueScore);
   const redPct = redScore === blueScore ? 50 : Math.round((redScore / totalPK) * 100);
@@ -104,14 +102,16 @@ export const PKBar = memo(function PKBar({
   const lastEventAtRef = useRef<number>(0);
 
   useEffect(() => {
+    if (pkStatus !== 'running') return;
     Animated.timing(clashAnim, {
       toValue: clampedClashPct,
       duration: 280,
       useNativeDriver: false,
     }).start();
-  }, [clampedClashPct, clashAnim]);
+  }, [pkStatus, clampedClashPct, clashAnim]);
 
   useEffect(() => {
+    if (pkStatus !== 'running') return;
     if (!lastScoreEvent?.at || lastScoreEvent.at === lastEventAtRef.current) return;
     lastEventAtRef.current = lastScoreEvent.at;
     deltaAnim.setValue(0);
@@ -128,7 +128,9 @@ export const PKBar = memo(function PKBar({
         useNativeDriver: true,
       }),
     ]).start();
-  }, [lastScoreEvent?.at, deltaAnim]);
+  }, [pkStatus, lastScoreEvent?.at, deltaAnim]);
+
+  if (pkStatus !== 'running') return null;
 
   const animatedRedWidth = clashAnim.interpolate({
     inputRange: [12, 88],

@@ -7,7 +7,10 @@ export type LiveKitConnectionStatus =
   | 'connecting'
   | 'connected'
   | 'reconnecting'
-  | 'error';
+  | 'disconnected'
+  | 'failed';
+
+export const LIVEKIT_CONNECT_TIMEOUT_MS = 15_000;
 
 export function useLiveKitRoom({
   roomId,
@@ -70,7 +73,7 @@ export function useLiveKitRoom({
       })
       .catch((err) => {
         if (!active) return;
-        setLkStatus('error');
+        setLkStatus('failed');
         setLkError(
           err instanceof Error ? err.message : 'Unable to connect to room audio',
         );
@@ -81,16 +84,36 @@ export function useLiveKitRoom({
     };
   }, [roomId, roomJoined, roomError, fetchKey]);
 
+  useEffect(() => {
+    if (lkStatus !== 'connecting' && lkStatus !== 'reconnecting') return;
+    const timer = setTimeout(() => {
+      setLkStatus((prev) => (prev === 'connecting' || prev === 'reconnecting' ? 'failed' : prev));
+      setLkError((prev) =>
+        prev || 'Timed out connecting to room media. Check network and retry.',
+      );
+    }, LIVEKIT_CONNECT_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [lkStatus, retryTick]);
+
   const retryLiveKit = useCallback(() => {
     lastFetchedKeyRef.current = null;
+    setLkError(null);
+    setLkStatus('connecting');
     setRetryTick((t) => t + 1);
   }, []);
 
   const handleRoomStateChange = useCallback(
     (status: LiveKitConnectionStatus, errorMsg?: string) => {
-      setLkStatus(status);
-      if (status === 'error') {
-        setLkError(errorMsg || 'LiveKit audio connection failed');
+      setLkStatus((prev) => {
+        if (status === 'disconnected' && prev === 'failed') {
+          return prev;
+        }
+        return status;
+      });
+      if (status === 'failed') {
+        setLkError(errorMsg || 'LiveKit media connection failed');
+      } else if (status === 'disconnected') {
+        setLkError((prev) => prev || errorMsg || 'Disconnected from room media');
       } else if (status === 'connected') {
         setLkError(null);
       }
@@ -103,6 +126,7 @@ export function useLiveKitRoom({
     lkCanPublish,
     lkStatus,
     lkError,
+    lkRetryTick: retryTick,
     retryLiveKit,
     handleRoomStateChange,
     speakerOn,
