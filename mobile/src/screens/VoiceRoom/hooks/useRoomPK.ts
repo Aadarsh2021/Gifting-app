@@ -1,14 +1,14 @@
-import { useEffect, useCallback } from 'react';
+import { useEffect, useCallback, useState } from 'react';
 import * as Haptics from 'expo-haptics';
 import { getSocket } from '../../../services/socket';
 import { usePKStore } from '../../../store/usePKStore';
 import { notifyPkInviteApi } from '../../../services/api';
+import { PKMode } from '../../../types';
 import { PKWinner } from '../../../components/PenaltyWheelModal';
 
 export function useRoomPK({
   roomId,
   roomTitle,
-  hostName,
   isVideoRoom,
 }: {
   roomId: string;
@@ -17,17 +17,31 @@ export function useRoomPK({
   isVideoRoom: boolean;
   setPenaltyWinner?: (winner: PKWinner | null) => void;
 }) {
+  const [pkPickerVisible, setPkPickerVisible] = useState(false);
+
   const {
     status: pkStatus,
     mode: pkMode,
+    challengerId,
+    challengerName,
+    opponentId,
     opponentName,
+    opponentAvatar,
     redScore,
     blueScore,
     fourWaySquads,
     fourWayTargetIdx,
+    supporters,
+    lastScoreEvent,
+    countdownSeconds,
     secondsLeft,
     is2xBuff,
+    winner,
+    pendingRequest,
+    lastOpponent,
+    resultDismissed,
     setFourWayTarget,
+    setResultDismissed,
     resetPK,
   } = usePKStore();
 
@@ -37,51 +51,104 @@ export function useRoomPK({
     };
   }, [roomId, resetPK]);
 
-  useEffect(() => {
-    if (pkStatus !== 'running') return;
-    const t = setInterval(() => {
-      const state = usePKStore.getState();
-      if (state.status !== 'running') return;
-      const nextSec = Math.max(0, state.secondsLeft - 1);
-      state.syncPK({
-        secondsLeft: nextSec,
-        is2xBuff: nextSec <= 30,
-      });
-    }, 1000);
-    return () => clearInterval(t);
-  }, [pkStatus]);
-
   const togglePK = useCallback(() => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    if (pkStatus === 'running') {
+    if (pkStatus === 'running' || pkStatus === 'countdown') {
       getSocket().emit('pk:end', { roomId });
-      resetPK();
       return;
     }
-    const mode = isVideoRoom ? 'video' : 'voice';
-    getSocket().emit('pk:start', {
+    if (pendingRequest?.status === 'requested') {
+      return;
+    }
+    setPkPickerVisible(true);
+  }, [pkStatus, pendingRequest, roomId]);
+
+  const sendPKRequest = useCallback(
+    (targetUserId: string, targetName: string, modeOverride?: PKMode) => {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      const mode = modeOverride ?? (isVideoRoom ? 'video' : 'voice');
+      getSocket().emit('pk:request', {
+        roomId,
+        targetUserId,
+        mode,
+      });
+      void notifyPkInviteApi({
+        roomId,
+        roomTitle,
+        targetName,
+      });
+      setPkPickerVisible(false);
+    },
+    [roomId, roomTitle, isVideoRoom],
+  );
+
+  const cancelPKRequest = useCallback(() => {
+    if (!pendingRequest) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    getSocket().emit('pk:cancel', {
       roomId,
-      mode,
-      opponentName: hostName,
+      requestId: pendingRequest.requestId,
     });
-    void notifyPkInviteApi({
+  }, [roomId, pendingRequest]);
+
+  const acceptPKRequest = useCallback(() => {
+    if (!pendingRequest) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    getSocket().emit('pk:accept', {
       roomId,
-      roomTitle,
-      targetName: hostName,
+      requestId: pendingRequest.requestId,
     });
-  }, [pkStatus, roomId, roomTitle, hostName, isVideoRoom, resetPK]);
+  }, [roomId, pendingRequest]);
+
+  const rejectPKRequest = useCallback(() => {
+    if (!pendingRequest) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    getSocket().emit('pk:reject', {
+      roomId,
+      requestId: pendingRequest.requestId,
+    });
+  }, [roomId, pendingRequest]);
+
+  const rematchPK = useCallback(() => {
+    if (!lastOpponent) return;
+    setResultDismissed(true);
+    sendPKRequest(lastOpponent.id, lastOpponent.name, lastOpponent.mode);
+  }, [lastOpponent, sendPKRequest, setResultDismissed]);
+
+  const closeResultModal = useCallback(() => {
+    setResultDismissed(true);
+  }, [setResultDismissed]);
 
   return {
     pkStatus,
     pkMode,
+    challengerId,
+    challengerName,
+    opponentId,
     opponentName,
+    opponentAvatar,
     redScore,
     blueScore,
     fourWaySquads,
     fourWayTargetIdx,
+    supporters,
+    lastScoreEvent,
+    countdownSeconds,
     secondsLeft,
     is2xBuff,
+    winner,
+    pendingRequest,
+    lastOpponent,
+    resultDismissed,
+    pkPickerVisible,
+    setPkPickerVisible,
     setFourWayTarget,
     togglePK,
+    sendPKRequest,
+    cancelPKRequest,
+    acceptPKRequest,
+    rejectPKRequest,
+    rematchPK,
+    closeResultModal,
   };
 }

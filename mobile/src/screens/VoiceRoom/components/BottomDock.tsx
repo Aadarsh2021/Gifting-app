@@ -8,6 +8,8 @@ interface BottomDockProps {
   isOnSeat: boolean;
   speakerOn: boolean;
   isRoomHost: boolean;
+  canSendGifts?: boolean;
+  pkRoleLabel?: string;
   isVideoRoom: boolean;
   camOn?: boolean;
   pkStatus: string;
@@ -26,6 +28,8 @@ export const BottomDock = memo(function BottomDock({
   isOnSeat,
   speakerOn,
   isRoomHost,
+  canSendGifts = true,
+  pkRoleLabel,
   isVideoRoom,
   camOn = true,
   pkStatus,
@@ -131,22 +135,42 @@ export const BottomDock = memo(function BottomDock({
             </Text>
           </TouchableOpacity>
         ) : null}
-        <TouchableOpacity
-          onPress={onOpenGiftTray}
-          activeOpacity={0.9}
-          hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-          accessibilityRole="button"
-          accessibilityLabel="Open gift tray"
-        >
-          <LinearGradient
-            colors={['#FDE68A', '#E5A93C']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={styles.giftCircle}
+        {canSendGifts ? (
+          <TouchableOpacity
+            onPress={onOpenGiftTray}
+            activeOpacity={0.9}
+            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+            accessibilityRole="button"
+            accessibilityLabel="Open gift tray"
           >
-            <Gift size={19} color="#05060A" />
-          </LinearGradient>
-        </TouchableOpacity>
+            <LinearGradient
+              colors={['#FDE68A', '#E5A93C']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.giftCircle}
+            >
+              <Gift size={19} color="#05060A" />
+            </LinearGradient>
+          </TouchableOpacity>
+        ) : pkRoleLabel ? (
+          <View
+            style={[
+              styles.pkPill,
+              pkRoleLabel.includes('RED')
+                ? { borderColor: 'rgba(244,63,94,0.55)', backgroundColor: 'rgba(225,29,72,0.18)' }
+                : { borderColor: 'rgba(192,132,252,0.55)', backgroundColor: 'rgba(147,51,234,0.18)' },
+            ]}
+          >
+            <Text
+              style={[
+                styles.pkPillText,
+                { color: pkRoleLabel.includes('RED') ? '#FDA4AF' : '#E9D5FF' },
+              ]}
+            >
+              {pkRoleLabel}
+            </Text>
+          </View>
+        ) : null}
       </View>
     </View>
   );

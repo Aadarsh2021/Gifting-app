@@ -4,7 +4,7 @@ import { sendHostHeartbeatApi } from '../../../services/api';
 import { useAppStore } from '../../../store/useAppStore';
 import { useGiftStore } from '../../../store/useGiftStore';
 import { usePKStore } from '../../../store/usePKStore';
-import { ChatMessage } from '../../../types';
+import { ChatMessage, PKRequestState } from '../../../types';
 import { SeatInfo, FloatingParticle } from '../types';
 import { ROOM_WALLPAPERS } from '../constants';
 import { PKWinner } from '../../../components/PenaltyWheelModal';
@@ -41,7 +41,7 @@ export function useVoiceRoomSocket({
 }) {
   const { updateBalances } = useAppStore();
   const { enqueueGift, triggerEntrance } = useGiftStore();
-  const { syncPK, resetPK } = usePKStore();
+  const { syncPK, setPendingRequest, setLastOpponent, resetPK } = usePKStore();
 
   const [seats, setSeats] = useState<SeatInfo[]>(() =>
     Array.from({ length: totalSeats }, (_, idx) => ({
@@ -57,6 +57,7 @@ export function useVoiceRoomSocket({
   );
 
   const [mySeatNo, setMySeatNo] = useState<number | null>(null);
+  const [seatSettledSeq, setSeatSettledSeq] = useState(0);
   const mySeatNoRef = useRef<number | null>(null);
   const seatsRef = useRef<SeatInfo[]>(seats);
   const hasJoinedRef = useRef(false);
@@ -179,12 +180,30 @@ export function useVoiceRoomSocket({
       listenersList?: { userId: string; userName: string; avatar: string; joinedAt?: number }[];
       themeId?: string;
       micQueue?: { userId: string; userName: string; avatar: string; requestedAt: number }[];
+      pendingPkRequest?: PKRequestState | null;
       pk?: {
+        status?: 'countdown' | 'running' | 'finished';
         mode?: 'voice' | 'video' | 'fourway';
+        challengerId?: string;
+        challengerName?: string;
+        opponentId?: string;
         opponentName?: string;
+        opponentAvatar?: string;
         redScore: number;
         blueScore: number;
         fourWayScores?: number[];
+        supporters?: {
+          red: { userId: string; userName: string; points: number }[];
+          blue: { userId: string; userName: string; points: number }[];
+        };
+        lastScoreEvent?: {
+          team: 'red' | 'blue';
+          points: number;
+          multiplier: number;
+          senderName: string;
+          at: number;
+        };
+        countdownSeconds?: number;
         secondsLeft: number;
         is2xBuff: boolean;
       } | null;
@@ -230,17 +249,37 @@ export function useVoiceRoomSocket({
             }))
           : currentFourWay;
         syncPK({
-          status: 'running',
+          status: payload.pk.status === 'countdown' ? 'countdown' : 'running',
           mode: payload.pk.mode ?? 'voice',
-          opponentName: payload.pk.opponentName,
+          challengerId: payload.pk.challengerId,
+          challengerName: payload.pk.challengerName,
+          opponentId: payload.pk.opponentId,
+          opponentName: payload.pk.opponentName ?? 'Opponent',
+          opponentAvatar: payload.pk.opponentAvatar,
           redScore: payload.pk.redScore,
           blueScore: payload.pk.blueScore,
           fourWaySquads: nextFourWay,
+          supporters: payload.pk.supporters ?? { red: [], blue: [] },
+          lastScoreEvent: payload.pk.lastScoreEvent ?? null,
+          countdownSeconds: payload.pk.countdownSeconds ?? 0,
           secondsLeft: payload.pk.secondsLeft,
           is2xBuff: payload.pk.is2xBuff,
+          resultDismissed: true,
         });
+        if (payload.pk.opponentId) {
+          setLastOpponent({
+            id: payload.pk.opponentId,
+            name: payload.pk.opponentName ?? 'Opponent',
+            avatar: payload.pk.opponentAvatar ?? '',
+            mode: payload.pk.mode ?? 'voice',
+          });
+        }
+        setPendingRequest(null);
       } else {
         resetPK();
+        if (payload.pendingPkRequest && payload.pendingPkRequest.roomId === roomId) {
+          setPendingRequest(payload.pendingPkRequest);
+        }
       }
       if (!payload.seats || payload.seats.length === 0) return;
       applySeats(payload.seats);
@@ -266,7 +305,22 @@ export function useVoiceRoomSocket({
       applySeats(payload);
     };
 
-    const onChat = (payload: { clientMsgId?: string; user: string; userId?: string; text: string }) => {
+    const onSeatSwitched = (payload: { roomId?: string; seats?: SeatInfo[] }) => {
+      if (payload?.roomId && payload.roomId !== roomId) return;
+      if (Array.isArray(payload?.seats) && payload.seats.length > 0) {
+        applySeats(payload.seats);
+      }
+      setSeatSettledSeq((s) => s + 1);
+    };
+
+    const onChat = (payload: {
+      clientMsgId?: string;
+      user: string;
+      userId?: string;
+      isHost?: boolean;
+      pkTeam?: 'red' | 'blue';
+      text: string;
+    }) => {
       setMessages((prev) => {
         if (payload.clientMsgId && prev.some((m) => m.id === payload.clientMsgId)) {
           return prev;
@@ -277,6 +331,8 @@ export function useVoiceRoomSocket({
             id: payload.clientMsgId || `sock-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
             user: payload.user,
             userId: payload.userId,
+            isHost: Boolean(payload.isHost),
+            pkTeam: payload.pkTeam === 'red' || payload.pkTeam === 'blue' ? payload.pkTeam : undefined,
             text: payload.text,
             kind: 'chat',
           },
@@ -341,6 +397,29 @@ export function useVoiceRoomSocket({
         }
       }
 
+      const pkState = usePKStore.getState();
+      let eventPkSide: 'red' | 'blue' | undefined;
+      let eventPkPoints: number | undefined;
+      if (
+        !payload.allSeats &&
+        pkState.status === 'running' &&
+        (pkState.mode === 'voice' || pkState.mode === 'video')
+      ) {
+        const redId = pkState.challengerId || resolvedHostId;
+        const blueId = pkState.opponentId;
+        if (redId && payload.receiverId === redId) {
+          eventPkSide = 'red';
+        } else if (blueId && payload.receiverId === blueId && blueId !== redId) {
+          eventPkSide = 'blue';
+        }
+        const senderIsFighter =
+          Boolean(payload.senderId) &&
+          (payload.senderId === redId || payload.senderId === blueId);
+        if (eventPkSide && !senderIsFighter) {
+          eventPkPoints = payload.coins * (pkState.is2xBuff ? 2 : 1);
+        }
+      }
+
       enqueueGift({
         id: `rx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         giftId: payload.giftId,
@@ -353,6 +432,8 @@ export function useVoiceRoomSocket({
         senderName: payload.senderName ?? 'Guest',
         recipientName: recipientLabel,
         roomId,
+        pkSide: eventPkSide,
+        pkPoints: eventPkPoints,
       });
 
       const perSeatCoins = payload.perRecipientCoins ?? payload.coins;
@@ -402,11 +483,19 @@ export function useVoiceRoomSocket({
     };
 
     const onPKUpdate = (payload: {
+      status?: 'countdown' | 'running' | 'finished';
       mode?: 'voice' | 'video' | 'fourway';
+      challengerId?: string;
+      challengerName?: string;
+      opponentId?: string;
       opponentName?: string;
+      opponentAvatar?: string;
       redScore: number;
       blueScore: number;
       fourWayScores?: number[];
+      supporters?: { red: { userId: string; userName: string; points: number }[]; blue: { userId: string; userName: string; points: number }[] };
+      lastScoreEvent?: { team: 'red' | 'blue'; points: number; multiplier: number; senderName: string; at: number };
+      countdownSeconds?: number;
       secondsLeft: number;
       is2xBuff: boolean;
     }) => {
@@ -418,15 +507,32 @@ export function useVoiceRoomSocket({
           }))
         : currentFourWay;
       syncPK({
-        status: 'running',
+        status: payload.status === 'countdown' ? 'countdown' : 'running',
         mode: payload.mode,
+        challengerId: payload.challengerId,
+        challengerName: payload.challengerName,
+        opponentId: payload.opponentId,
         opponentName: payload.opponentName,
+        opponentAvatar: payload.opponentAvatar,
         redScore: payload.redScore,
         blueScore: payload.blueScore,
         fourWaySquads: nextFourWay,
+        ...(payload.supporters ? { supporters: payload.supporters } : {}),
+        ...(payload.lastScoreEvent ? { lastScoreEvent: payload.lastScoreEvent } : {}),
+        countdownSeconds: payload.countdownSeconds ?? 0,
         secondsLeft: payload.secondsLeft,
         is2xBuff: payload.is2xBuff,
+        resultDismissed: true,
       });
+      if (payload.opponentId) {
+        setLastOpponent({
+          id: payload.opponentId,
+          name: payload.opponentName ?? 'Opponent',
+          avatar: payload.opponentAvatar ?? '',
+          mode: payload.mode ?? 'voice',
+        });
+      }
+      setPendingRequest(null);
     };
 
     const onRoomListeners = (payload: {
@@ -449,6 +555,7 @@ export function useVoiceRoomSocket({
       redScore?: number;
       blueScore?: number;
       fourWayScores?: number[];
+      supporters?: { red: { userId: string; userName: string; points: number }[]; blue: { userId: string; userName: string; points: number }[] };
     }) => {
       const currentFourWay = usePKStore.getState().fourWaySquads;
       const nextFourWay = Array.isArray(payload.fourWayScores)
@@ -459,13 +566,55 @@ export function useVoiceRoomSocket({
         : currentFourWay;
       syncPK({
         status: 'finished',
+        countdownSeconds: 0,
         secondsLeft: 0,
         winner: payload.winner,
+        resultDismissed: false,
         ...(typeof payload.redScore === 'number' ? { redScore: payload.redScore } : {}),
         ...(typeof payload.blueScore === 'number' ? { blueScore: payload.blueScore } : {}),
+        ...(payload.supporters ? { supporters: payload.supporters } : {}),
         fourWaySquads: nextFourWay,
       });
-      setPenaltyWinner(payload.winner);
+      setPendingRequest(null);
+    };
+
+    const onPKRequest = (payload: PKRequestState) => {
+      if (!payload || payload.roomId !== roomId) return;
+      setPendingRequest(payload);
+    };
+
+    const onPKRequestResolved = (payload: {
+      requestId?: string;
+      roomId?: string;
+      status?: 'accepted' | 'rejected' | 'cancelled' | 'expired';
+      reason?: string;
+      challengerId?: string;
+      targetUserId?: string;
+    }) => {
+      if (!payload || payload.roomId !== roomId) return;
+      const current = usePKStore.getState().pendingRequest;
+      if (!current || current.requestId === payload.requestId) {
+        setPendingRequest(null);
+      }
+      if (payload.status && payload.status !== 'accepted' && payload.reason) {
+        setMessages((prev) => [
+          ...prev.slice(-30),
+          {
+            id: `pk-res-${Date.now()}`,
+            user: 'PK Arena',
+            text: payload.reason as string,
+            kind: 'system',
+          },
+        ]);
+        if (payload.status === 'rejected' || payload.status === 'expired') {
+          setDialog({
+            title: payload.status === 'rejected' ? 'PK Challenge Declined' : 'PK Request Expired',
+            message: payload.reason,
+            tone: 'info',
+            confirmLabel: 'OK',
+          });
+        }
+      }
     };
 
     const onPKInvite = (payload: { fromName?: string }) => {
@@ -598,8 +747,12 @@ export function useVoiceRoomSocket({
       });
     };
 
-    const onSeatError = (payload: { roomId?: string; message?: string }) => {
+    const onSeatError = (payload: { roomId?: string; message?: string; seats?: SeatInfo[] }) => {
       if (payload?.roomId && payload.roomId !== roomId) return;
+      if (Array.isArray(payload?.seats) && payload.seats.length > 0) {
+        applySeats(payload.seats);
+      }
+      setSeatSettledSeq((s) => s + 1);
       if (payload?.message) {
         setDialog({
           title: 'Seat Action Failed',
@@ -715,6 +868,7 @@ export function useVoiceRoomSocket({
     socket.on('room:error', onRoomError);
     socket.on('room:listeners', onRoomListeners);
     socket.on('seat:update', onSeatUpdate);
+    socket.on('seat:switched', onSeatSwitched);
     socket.on('seat:error', onSeatError);
     socket.on('seat:invited', onSeatInvited);
     socket.on('seat:invite_sent', onSeatInviteSent);
@@ -725,6 +879,8 @@ export function useVoiceRoomSocket({
     socket.on('gift:received', onGiftReceived);
     socket.on('gift:ack', onGiftAck);
     socket.on('gift:error', onGiftError);
+    socket.on('pk:request', onPKRequest);
+    socket.on('pk:request_resolved', onPKRequestResolved);
     socket.on('pk:update', onPKUpdate);
     socket.on('pk:ended', onPKEnded);
     socket.on('pk:invite', onPKInvite);
@@ -760,6 +916,7 @@ export function useVoiceRoomSocket({
       socket.off('room:error', onRoomError);
       socket.off('room:listeners', onRoomListeners);
       socket.off('seat:update', onSeatUpdate);
+      socket.off('seat:switched', onSeatSwitched);
       socket.off('seat:error', onSeatError);
       socket.off('seat:invited', onSeatInvited);
       socket.off('seat:invite_sent', onSeatInviteSent);
@@ -770,6 +927,8 @@ export function useVoiceRoomSocket({
       socket.off('gift:received', onGiftReceived);
       socket.off('gift:ack', onGiftAck);
       socket.off('gift:error', onGiftError);
+      socket.off('pk:request', onPKRequest);
+      socket.off('pk:request_resolved', onPKRequestResolved);
       socket.off('pk:update', onPKUpdate);
       socket.off('pk:ended', onPKEnded);
       socket.off('pk:invite', onPKInvite);
@@ -794,6 +953,8 @@ export function useVoiceRoomSocket({
     equippedRide,
     enqueueGift,
     syncPK,
+    setPendingRequest,
+    setLastOpponent,
     resetPK,
     updateBalances,
     setMicMuted,
@@ -811,6 +972,7 @@ export function useVoiceRoomSocket({
     sendChat,
     mySeatNo,
     mySeatNoRef,
+    seatSettledSeq,
     roomJoined,
     roomError,
     resolvedHostId,

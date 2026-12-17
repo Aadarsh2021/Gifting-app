@@ -1,6 +1,6 @@
 import React, { memo } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
-import GiftTrayModal, { GiftRecipientOption } from '../../../components/GiftTrayModal';
+import GiftTrayModal, { GiftRecipientOption, PKGiftContext } from '../../../components/GiftTrayModal';
 import GiftAnimationOverlay from '../../../components/GiftAnimationOverlay';
 
 interface GiftOverlaysProps {
@@ -8,6 +8,8 @@ interface GiftOverlaysProps {
   roomId: string;
   giftRecipient: string;
   recipientOptions: GiftRecipientOption[];
+  pkContext?: PKGiftContext;
+  isVideoStage?: boolean;
   vipEntryBanner: string | null;
   onCloseGiftModal: () => void;
   onGiftSent: (
@@ -26,13 +28,15 @@ export const GiftOverlays = memo(function GiftOverlays({
   roomId,
   giftRecipient,
   recipientOptions,
+  pkContext,
+  isVideoStage = false,
   vipEntryBanner,
   onCloseGiftModal,
   onGiftSent,
 }: GiftOverlaysProps) {
   return (
     <>
-      <GiftAnimationOverlay />
+      <GiftAnimationOverlay isVideoStage={isVideoStage} />
 
       {vipEntryBanner ? (
         <View style={styles.vipEntryBanner}>
@@ -47,6 +51,7 @@ export const GiftOverlays = memo(function GiftOverlays({
         roomId={roomId}
         targetRecipient={giftRecipient}
         recipientOptions={recipientOptions}
+        pkContext={pkContext}
         onClose={onCloseGiftModal}
         onGiftSent={onGiftSent}
       />

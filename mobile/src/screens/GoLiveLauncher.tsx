@@ -15,6 +15,7 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowRight, ImageIcon, Mic, Radio, Shield, Swords, Video } from 'lucide-react-native';
+import AppBackground from '../components/AppBackground';
 import AppDialog, { AppDialogConfig } from '../components/AppDialog';
 import CachedImage from '../components/CachedImage';
 import { GoLivePayload } from '../components/GoLiveModal';
@@ -23,7 +24,7 @@ import { INDIAN_LANGUAGES } from '../data/catalog';
 import type { RootStackParamList } from '../navigation/RootNavigator';
 import { pickAndUploadImage } from '../services/mediaUpload';
 import { useAppStore } from '../store/useAppStore';
-import { RADIUS } from '../theme/tokens';
+import { COLORS, GRADIENTS, RADIUS } from '../theme/tokens';
 import { AppLanguage, RoomCategory, VideoLayoutMode } from '../types';
 
 const COVER_OPTIONS = [
@@ -64,6 +65,7 @@ export default function GoLiveLauncher() {
   const [roomNotice, setRoomNotice] = useState('');
   const [isFamilyOnly, setIsFamilyOnly] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
+  const [titleError, setTitleError] = useState('');
   const [dialog, setDialog] = useState<AppDialogConfig | null>(null);
 
   const launchRoom = async ({
@@ -143,9 +145,15 @@ export default function GoLiveLauncher() {
   };
 
   const handleGoLive = () => {
+    const cleanTitle = title.trim();
+    if (!cleanTitle) {
+      setTitleError('Please enter a room title before going live.');
+      return;
+    }
+    setTitleError('');
     const resolvedVideoSeats = videoLayout === 'solo' ? 1 : 4;
     void launchRoom({
-      title: title.trim() || 'Midnight Music & Chill',
+      title: cleanTitle,
       category,
       videoLayout: category === 'Video' ? videoLayout : undefined,
       language,
@@ -156,10 +164,12 @@ export default function GoLiveLauncher() {
   };
 
   return (
-    <KeyboardAvoidingView
-      style={styles.studioScreen}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
+    <View style={[styles.studioScreen, { backgroundColor: COLORS.bgPrimary }]}>
+      <AppBackground />
+      <KeyboardAvoidingView
+        style={styles.studioScreen}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      >
       <ScrollView
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
@@ -225,12 +235,16 @@ export default function GoLiveLauncher() {
             <Text style={styles.inputLabel}>Room title</Text>
             <TextInput
               value={title}
-              onChangeText={setTitle}
+              onChangeText={(v) => {
+                setTitle(v);
+                if (titleError) setTitleError('');
+              }}
               placeholder="Give your room a name"
               placeholderTextColor="#94A3B8"
               maxLength={40}
               style={styles.titleInput}
             />
+            {titleError ? <Text style={styles.errorText}>{titleError}</Text> : null}
           </View>
         </View>
 
@@ -323,7 +337,7 @@ export default function GoLiveLauncher() {
             placeholder="Welcome! Hop on mic & be respectful..."
             placeholderTextColor="#64748B"
             maxLength={140}
-            style={[styles.titleInput, { fontSize: 13 }]}
+            style={styles.noticeInput}
           />
         </View>
 
@@ -343,132 +357,161 @@ export default function GoLiveLauncher() {
 
         <TouchableOpacity activeOpacity={0.9} onPress={handleGoLive} disabled={isCreating} style={{ marginTop: 4 }}>
           <LinearGradient
-            colors={['#FDE68A', '#E5A93C']}
+            colors={GRADIENTS.goldHighlight}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 0 }}
             style={styles.goLiveBtn}
           >
             {isCreating ? (
-              <ActivityIndicator size="small" color="#05060A" />
+              <ActivityIndicator size="small" color="#05050A" />
             ) : (
               <>
                 <Text style={styles.goLiveBtnText}>Start Live Room</Text>
-                <ArrowRight size={17} color="#05060A" />
+                <ArrowRight size={17} color="#05050A" />
               </>
             )}
           </LinearGradient>
         </TouchableOpacity>
       </ScrollView>
       <AppDialog dialog={dialog} onClose={() => setDialog(null)} />
-    </KeyboardAvoidingView>
+      </KeyboardAvoidingView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  studioScreen: { flex: 1, backgroundColor: '#05060A' },
-  studioScroll: { width: '100%', maxWidth: 540, alignSelf: 'center', gap: 18 },
-  studioHeader: { gap: 3 },
-  studioTitle: { color: '#F8FAFC', fontSize: 24, fontWeight: '800', letterSpacing: -0.5 },
-  studioSub: { color: '#94A3B8', fontSize: 13 },
+  studioScreen: { flex: 1 },
+  studioScroll: { width: '100%', maxWidth: 540, alignSelf: 'center', gap: 14 },
+  studioHeader: { gap: 2 },
+  studioTitle: { color: COLORS.textPrimary, fontSize: 24, fontWeight: '800', letterSpacing: -0.5 },
+  studioSub: { color: COLORS.textSecondary, fontSize: 13 },
   previewCard: {
-    height: 176,
+    height: 162,
     borderRadius: 20,
     overflow: 'hidden',
-    padding: 15,
+    padding: 14,
     justifyContent: 'space-between',
-    backgroundColor: '#11131D',
+    backgroundColor: COLORS.bgCard,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
+    borderColor: COLORS.goldBorder,
   },
   previewTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   hostPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
-    backgroundColor: 'rgba(5,6,10,0.68)',
+    backgroundColor: 'rgba(5,5,10,0.72)',
     paddingHorizontal: 9,
     paddingVertical: 4.5,
     borderRadius: RADIUS.full,
+    borderWidth: 1,
+    borderColor: COLORS.goldBorder,
   },
   hostAvatar: { width: 22, height: 22, borderRadius: 11 },
-  hostName: { color: '#F8FAFC', fontSize: 12, fontWeight: '700' },
+  hostName: { color: COLORS.textPrimary, fontSize: 12, fontWeight: '700' },
   coverSwitchBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: 'rgba(5,6,10,0.72)',
+    backgroundColor: 'rgba(5,5,10,0.75)',
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: RADIUS.full,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
   },
-  coverSwitchText: { color: '#F8FAFC', fontSize: 11.5, fontWeight: '600' },
+  coverSwitchText: { color: COLORS.textPrimary, fontSize: 11.5, fontWeight: '600' },
   previewBottom: { gap: 4 },
-  inputLabel: { color: '#CBD5E1', fontSize: 11, fontWeight: '600' },
+  inputLabel: { color: COLORS.goldSoft, fontSize: 11, fontWeight: '700' },
   titleInput: {
-    color: '#F8FAFC',
-    fontSize: 18,
+    color: COLORS.textPrimary,
+    fontSize: 17,
     fontWeight: '700',
     paddingVertical: 4,
     paddingHorizontal: 0,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(245,208,138,0.4)',
+    borderBottomColor: COLORS.goldBorder,
   },
-  section: { gap: 9 },
-  sectionLabel: { color: '#94A3B8', fontSize: 12.5, fontWeight: '600' },
-  modeGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 9 },
+  errorText: { color: '#FCA5A5', fontSize: 11.5, fontWeight: '600', marginTop: 2 },
+  noticeInput: {
+    color: COLORS.textPrimary,
+    fontSize: 13,
+    backgroundColor: COLORS.bgCard,
+    borderWidth: 1,
+    borderColor: COLORS.borderPurple,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  section: { gap: 8 },
+  sectionLabel: { color: COLORS.textSecondary, fontSize: 12, fontWeight: '700' },
+  modeGrid: { flexDirection: 'row', gap: 8 },
   modeCard: {
-    width: '48.6%',
-    backgroundColor: '#11131D',
-    borderRadius: 16,
-    paddingVertical: 13,
-    paddingHorizontal: 10,
+    flex: 1,
+    backgroundColor: COLORS.bgCard,
+    borderRadius: 14,
+    paddingVertical: 11,
+    paddingHorizontal: 8,
     alignItems: 'center',
-    gap: 4,
+    gap: 3,
+    borderWidth: 1,
+    borderColor: COLORS.borderPurple,
   },
-  modeCardActive: { backgroundColor: '#F5D08A' },
-  modeTitle: { color: '#F8FAFC', fontSize: 12.5, fontWeight: '700', marginTop: 2 },
-  modeTitleActive: { color: '#05060A' },
-  modeSub: { color: '#64748B', fontSize: 10.5 },
-  modeSubActive: { color: 'rgba(5,6,10,0.72)' },
-  seatRow: { flexDirection: 'row', gap: 9 },
+  modeCardActive: { backgroundColor: COLORS.goldSoft, borderColor: COLORS.gold },
+  modeTitle: { color: COLORS.textPrimary, fontSize: 12, fontWeight: '700', marginTop: 2 },
+  modeTitleActive: { color: '#05050A' },
+  modeSub: { color: COLORS.textMuted, fontSize: 10 },
+  modeSubActive: { color: 'rgba(5,5,10,0.72)' },
+  seatRow: { flexDirection: 'row', gap: 8 },
   seatChip: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
-    backgroundColor: '#11131D',
-    paddingVertical: 11,
-    borderRadius: 14,
+    backgroundColor: COLORS.bgCard,
+    paddingVertical: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: COLORS.borderPurple,
   },
-  seatChipActive: { backgroundColor: '#F5D08A' },
-  seatText: { color: '#94A3B8', fontSize: 13, fontWeight: '700' },
-  seatTextActive: { color: '#05060A', fontWeight: '800' },
+  seatChipActive: { backgroundColor: COLORS.goldSoft, borderColor: COLORS.gold },
+  seatText: { color: COLORS.textSecondary, fontSize: 13, fontWeight: '700' },
+  seatTextActive: { color: '#05050A', fontWeight: '800' },
   langRow: { gap: 8 },
-  langChip: { backgroundColor: '#11131D', paddingHorizontal: 13, paddingVertical: 7, borderRadius: RADIUS.full },
-  langChipActive: { backgroundColor: '#F5D08A' },
-  langText: { color: '#94A3B8', fontSize: 12, fontWeight: '600' },
-  langTextActive: { color: '#05060A', fontWeight: '700' },
+  langChip: {
+    backgroundColor: COLORS.bgCard,
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    borderRadius: RADIUS.full,
+    borderWidth: 1,
+    borderColor: COLORS.borderPurple,
+  },
+  langChipActive: { backgroundColor: COLORS.goldSoft, borderColor: COLORS.gold },
+  langText: { color: COLORS.textSecondary, fontSize: 12, fontWeight: '600' },
+  langTextActive: { color: '#05050A', fontWeight: '700' },
   accessRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    backgroundColor: '#11131D',
+    backgroundColor: COLORS.bgCard,
     paddingHorizontal: 14,
-    paddingVertical: 13,
+    paddingVertical: 12,
     borderRadius: 14,
+    borderWidth: 1,
+    borderColor: COLORS.borderPurple,
   },
-  accessRowActive: { backgroundColor: 'rgba(245,208,138,0.12)' },
+  accessRowActive: { backgroundColor: 'rgba(245,208,138,0.12)', borderColor: COLORS.goldBorderStrong },
   accessLeft: { flexDirection: 'row', alignItems: 'center', gap: 9 },
   accessText: { color: '#CBD5E1', fontSize: 13, fontWeight: '600' },
-  accessHint: { color: '#64748B', fontSize: 12, fontWeight: '600' },
+  accessHint: { color: COLORS.textMuted, fontSize: 12, fontWeight: '600' },
   goLiveBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    paddingVertical: 15,
+    paddingVertical: 14,
     borderRadius: RADIUS.full,
   },
-  goLiveBtnText: { color: '#05060A', fontSize: 15, fontWeight: '800' },
+  goLiveBtnText: { color: '#05050A', fontSize: 15, fontWeight: '800' },
 });

@@ -1,10 +1,12 @@
-import React, { memo } from 'react';
+import React, { memo, useEffect, useRef } from 'react';
 import { View, Text, TouchableOpacity, Animated, StyleSheet } from 'react-native';
-import { Flame, Video, Swords, VideoOff, Mic } from 'lucide-react-native';
+import { Flame, Video, Swords, VideoOff, Mic, Crown } from 'lucide-react-native';
 import { LinearGradient } from '../../../components/LinearGradient';
 import LiveVideoTile from './LiveVideoTile';
 import { SEAT_AVATARS } from '../constants';
 import { PKWinner } from '../../../components/PenaltyWheelModal';
+import { PKScoreEvent, PKSupporter } from '../../../types';
+import { COLORS } from '../../../theme/tokens';
 
 interface PKBarProps {
   pkStatus: string;
@@ -14,12 +16,25 @@ interface PKBarProps {
   fourWaySquads: any[];
   fourWayTargetIdx: number;
   fourWayRanks: string[];
+  supporters?: {
+    red: PKSupporter[];
+    blue: PKSupporter[];
+  };
+  lastScoreEvent?: PKScoreEvent | null;
   secondsLeft: number;
   is2xBuff: boolean;
   buffPulse: any;
+  challengerId?: string;
+  challengerName?: string;
+  opponentId?: string;
   opponentName: string;
+  opponentAvatar?: string;
   hostName: string;
   isRoomHost: boolean;
+  isRedFighter?: boolean;
+  isBlueFighter?: boolean;
+  isLandscape?: boolean;
+  pkVideoTileHeight?: number;
   camOn: boolean;
   setCamOn: (f: (c: boolean) => boolean) => void;
   cameraTracks: any[];
@@ -42,12 +57,22 @@ export const PKBar = memo(function PKBar({
   fourWaySquads,
   fourWayTargetIdx,
   fourWayRanks,
+  supporters,
+  lastScoreEvent,
   secondsLeft,
   is2xBuff,
   buffPulse,
+  challengerId,
+  challengerName,
+  opponentId,
   opponentName,
+  opponentAvatar,
   hostName,
   isRoomHost,
+  isRedFighter = false,
+  isBlueFighter = false,
+  isLandscape = false,
+  pkVideoTileHeight = 148,
   camOn,
   setCamOn,
   cameraTracks,
@@ -63,72 +88,215 @@ export const PKBar = memo(function PKBar({
 }: PKBarProps) {
   if (pkStatus !== 'running') return null;
 
+  const redDisplayName = challengerName || hostName;
   const totalPK = Math.max(1, redScore + blueScore);
-  const redPct = Math.round((redScore / totalPK) * 100);
+  const redPct = redScore === blueScore ? 50 : Math.round((redScore / totalPK) * 100);
   const clampedClashPct = Math.min(88, Math.max(12, redPct));
+  const leadLabel =
+    redScore > blueScore
+      ? `${redDisplayName} Lead`
+      : blueScore > redScore
+        ? `${opponentName} Lead`
+        : 'Tied';
+
+  const clashAnim = useRef(new Animated.Value(clampedClashPct)).current;
+  const deltaAnim = useRef(new Animated.Value(0)).current;
+  const lastEventAtRef = useRef<number>(0);
+
+  useEffect(() => {
+    Animated.timing(clashAnim, {
+      toValue: clampedClashPct,
+      duration: 280,
+      useNativeDriver: false,
+    }).start();
+  }, [clampedClashPct, clashAnim]);
+
+  useEffect(() => {
+    if (!lastScoreEvent?.at || lastScoreEvent.at === lastEventAtRef.current) return;
+    lastEventAtRef.current = lastScoreEvent.at;
+    deltaAnim.setValue(0);
+    Animated.sequence([
+      Animated.timing(deltaAnim, {
+        toValue: 1,
+        duration: 220,
+        useNativeDriver: true,
+      }),
+      Animated.delay(900),
+      Animated.timing(deltaAnim, {
+        toValue: 0,
+        duration: 300,
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [lastScoreEvent?.at, deltaAnim]);
+
+  const animatedRedWidth = clashAnim.interpolate({
+    inputRange: [12, 88],
+    outputRange: ['12%', '88%'],
+  });
+
+  const redSupporters = supporters?.red ?? [];
+  const blueSupporters = supporters?.blue ?? [];
+  const hasSupporters = redSupporters.length > 0 || blueSupporters.length > 0;
+
+  const renderSupportersRow = () =>
+    hasSupporters ? (
+      <View style={styles.supportersRow}>
+        <View style={styles.supporterSide}>
+          {redSupporters.slice(0, 3).map((s, idx) => (
+            <View key={s.userId} style={styles.supporterChipRed}>
+              <Text style={styles.supporterRank}>{idx + 1}</Text>
+              <Text style={styles.supporterName} numberOfLines={1}>
+                {s.userName}
+              </Text>
+              <Text style={styles.supporterPts}>{s.points.toLocaleString()}</Text>
+            </View>
+          ))}
+        </View>
+        <View style={[styles.supporterSide, { justifyContent: 'flex-end' }]}>
+          {blueSupporters.slice(0, 3).map((s, idx) => (
+            <View key={s.userId} style={styles.supporterChipBlue}>
+              <Text style={styles.supporterRank}>{idx + 1}</Text>
+              <Text style={styles.supporterName} numberOfLines={1}>
+                {s.userName}
+              </Text>
+              <Text style={styles.supporterPts}>{s.points.toLocaleString()}</Text>
+            </View>
+          ))}
+        </View>
+      </View>
+    ) : null;
+
+  const renderAnimatedClashBar = () => (
+    <View style={styles.clashBarWrap}>
+      <View style={styles.clashBarShell}>
+        <Animated.View style={[styles.clashRedFill, { width: animatedRedWidth }]} />
+        <View style={styles.clashBlueFill} />
+        <View style={styles.clashDivider} />
+      </View>
+      {lastScoreEvent ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.deltaPop,
+            lastScoreEvent.team === 'red' ? { left: 8 } : { right: 8 },
+            {
+              opacity: deltaAnim,
+              transform: [
+                {
+                  translateY: deltaAnim.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [6, -6],
+                  }),
+                },
+              ],
+            },
+          ]}
+        >
+          <Text style={styles.deltaPopText}>
+            +{lastScoreEvent.points.toLocaleString()}
+            {lastScoreEvent.multiplier > 1 ? ` (${lastScoreEvent.multiplier}x)` : ''}
+          </Text>
+        </Animated.View>
+      ) : null}
+    </View>
+  );
 
   if (pkMode === 'voice') {
     return (
-      <View style={[styles.pkHeaderRow, { marginBottom: 12 }]}>
-        {isRoomHost ? (
-          <View style={styles.pkModeToggle}>
-            <TouchableOpacity
-              onPress={() => {
-                syncPK({ mode: 'voice' });
-                getSocket().emit('pk:mode', { roomId, mode: 'voice' });
-              }}
-              style={[styles.pkModeBtn, styles.pkModeBtnActive]}
-            >
-              <Mic size={10} color="#05060A" />
-              <Text style={[styles.pkModeText, { color: '#05060A' }]}>Voice</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => {
-                syncPK({ mode: 'video' });
-                getSocket().emit('pk:mode', { roomId, mode: 'video' });
-              }}
-              style={styles.pkModeBtn}
-            >
-              <Video size={10} color="#94A3B8" />
-              <Text style={styles.pkModeText}>Video</Text>
-            </TouchableOpacity>
-          </View>
-        ) : (
-          <View style={styles.pkModeToggle}>
-            <View style={[styles.pkModeBtn, styles.pkModeBtnActive]}>
-              <Mic size={10} color="#05060A" />
-              <Text style={[styles.pkModeText, { color: '#05060A' }]}>Voice PK</Text>
-            </View>
+      <Animated.View
+        style={[
+          styles.pkStageBox,
+          is2xBuff && {
+            borderColor: COLORS.gold,
+            borderWidth: 1.5,
+          },
+        ]}
+      >
+        {is2xBuff && (
+          <View style={styles.hypeTag}>
+            <Text style={styles.hypeTagText}>2X FINAL SURGE</Text>
           </View>
         )}
+        <View style={styles.pkHeaderRow}>
+          {isRoomHost ? (
+            <View style={styles.pkModeToggle}>
+              <TouchableOpacity
+                onPress={() => {
+                  syncPK({ mode: 'voice' });
+                  getSocket().emit('pk:mode', { roomId, mode: 'voice' });
+                }}
+                style={[styles.pkModeBtn, styles.pkModeBtnActive]}
+              >
+                <Mic size={10} color="#05060A" />
+                <Text style={[styles.pkModeText, { color: '#05060A' }]}>Voice</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => {
+                  syncPK({ mode: 'video' });
+                  getSocket().emit('pk:mode', { roomId, mode: 'video' });
+                }}
+                style={styles.pkModeBtn}
+              >
+                <Video size={10} color="#94A3B8" />
+                <Text style={styles.pkModeText}>Video</Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <View style={styles.pkModeToggle}>
+              <View style={[styles.pkModeBtn, styles.pkModeBtnActive]}>
+                <Mic size={10} color="#05060A" />
+                <Text style={[styles.pkModeText, { color: '#05060A' }]}>Voice PK</Text>
+              </View>
+            </View>
+          )}
 
-        <View style={{ flex: 1, marginHorizontal: 10 }}>
-          <View style={styles.voicePkScoreRow}>
-            <Text style={[styles.voicePkScore, { color: '#F472B6' }]}>{redScore.toLocaleString()}</Text>
-            <Text style={styles.voicePkLeadNote}>
-              {is2xBuff ? '2x Bonus!' : redScore >= blueScore ? 'Red Lead' : 'Blue Lead'}
+          <View style={styles.leadPill}>
+            <Crown size={11} color={COLORS.gold} />
+            <Text style={styles.leadPillText} numberOfLines={1}>
+              {leadLabel}
             </Text>
-            <Text style={[styles.voicePkScore, { color: '#818CF8' }]}>{blueScore.toLocaleString()}</Text>
           </View>
-          <View style={[styles.clashBarShell, { marginTop: 2 }]}>
-            <View style={[styles.clashRedFill, { width: `${clampedClashPct}%` as `${number}%` }]} />
-            <View style={styles.clashBlueFill} />
+
+          <Animated.View
+            style={[
+              styles.pkTimerPill,
+              is2xBuff && { borderColor: COLORS.gold, borderWidth: 1, opacity: buffPulse },
+            ]}
+          >
+            <Flame size={12} color={is2xBuff ? COLORS.gold : '#F472B6'} />
+            <Text style={styles.pkTimerText}>
+              {Math.floor(secondsLeft / 60)}:{String(secondsLeft % 60).padStart(2, '0')}
+            </Text>
+            {is2xBuff ? <Text style={styles.buffTag}>2x</Text> : null}
+          </Animated.View>
+        </View>
+
+        <View style={styles.voiceTeamsRow}>
+          <View style={styles.voiceTeamCol}>
+            <Text style={styles.voiceTeamNameRed} numberOfLines={1}>
+              {redScore > blueScore ? '👑 ' : ''}
+              {redDisplayName}
+              {isRedFighter ? ' (You)' : ''}
+            </Text>
+            <Text style={styles.voiceScoreRed}>{redScore.toLocaleString()}</Text>
+          </View>
+          <View style={styles.vsBadge}>
+            <Text style={styles.vsText}>VS</Text>
+          </View>
+          <View style={[styles.voiceTeamCol, { alignItems: 'flex-end' }]}>
+            <Text style={styles.voiceTeamNameBlue} numberOfLines={1}>
+              {blueScore > redScore ? '👑 ' : ''}
+              {opponentName}
+              {isBlueFighter ? ' (You)' : ''}
+            </Text>
+            <Text style={styles.voiceScoreBlue}>{blueScore.toLocaleString()}</Text>
           </View>
         </View>
 
-        <Animated.View
-          style={[
-            styles.pkTimerPill,
-            is2xBuff && { borderColor: '#F5D08A', borderWidth: 1, opacity: buffPulse },
-          ]}
-        >
-          <Flame size={12} color={is2xBuff ? '#F5D08A' : '#F472B6'} />
-          <Text style={styles.pkTimerText}>
-            {Math.floor(secondsLeft / 60)}:{String(secondsLeft % 60).padStart(2, '0')}
-          </Text>
-          {is2xBuff ? <Text style={styles.buffTag}>2x</Text> : null}
-        </Animated.View>
-      </View>
+        {renderAnimatedClashBar()}
+        {renderSupportersRow()}
+      </Animated.View>
     );
   }
 
@@ -205,33 +373,54 @@ export const PKBar = memo(function PKBar({
         </Animated.View>
       </View>
 
-      {pkMode === 'video' ? (
-        <View style={[styles.videoSplitRow, isShort && { height: 124 }]}>
-          <View style={styles.videoTile}>
-            {camOn ? (
-              <LiveVideoTile
-                fallbackUri={SEAT_AVATARS[0]}
-                camOn={camOn}
-                style={styles.videoFeedImg}
-                cameraTracks={cameraTracks}
-                participantId={seats[0]?.userId}
-                isLocalSeat={mySeatNo === 1 || seats[0]?.userId === participantId}
-              />
-            ) : (
+      {pkMode === 'video' ? (() => {
+        const redParticipantId = challengerId || seats[0]?.userId;
+        const isRedLocal = Boolean(
+          isRedFighter || (redParticipantId && redParticipantId === participantId),
+        );
+        const blueParticipantId = opponentId;
+        const isBlueLocal = Boolean(
+          isBlueFighter || (blueParticipantId && blueParticipantId === participantId),
+        );
+        const redAvatar =
+          seats.find((s) => s.userId === redParticipantId)?.avatar ||
+          seats[0]?.avatar ||
+          SEAT_AVATARS[0];
+        const blueAvatar =
+          opponentAvatar ||
+          seats.find((s) => s.userId === blueParticipantId)?.avatar ||
+          SEAT_AVATARS[1];
+
+        const renderRedTile = (tileStyle: any) => (
+          <View style={[styles.videoTile, tileStyle, isRedLocal && styles.redTileBorder]}>
+            {isRedLocal && !camOn ? (
               <View style={styles.camOffBox}>
                 <VideoOff size={22} color="#64748B" />
                 <Text style={styles.camOffText}>Camera off</Text>
               </View>
+            ) : (
+              <LiveVideoTile
+                key={`red-${redParticipantId || 'host'}`}
+                fallbackUri={redAvatar}
+                camOn={isRedLocal ? camOn : true}
+                style={styles.videoFeedImg}
+                cameraTracks={cameraTracks}
+                participantId={redParticipantId}
+                isLocalSeat={isRedLocal}
+                mirror={isRedLocal}
+              />
             )}
             <LinearGradient
-              colors={['rgba(5,6,10,0.55)', 'transparent', 'rgba(5,6,10,0.88)']}
+              colors={['rgba(5,6,10,0.48)', 'transparent', 'rgba(5,6,10,0.88)']}
               style={StyleSheet.absoluteFillObject}
             />
             <View style={styles.videoTopTags}>
               <View style={styles.redLiveBadge}>
-                <Text style={styles.liveBadgeText}>Red</Text>
+                <Text style={styles.liveBadgeText}>
+                  RED TEAM{isRedLocal ? ' • YOU' : ''}
+                </Text>
               </View>
-              {mySeatNo !== null ? (
+              {isRedLocal ? (
                 <TouchableOpacity
                   onPress={() => setCamOn((c) => !c)}
                   style={styles.camToggleBtn}
@@ -249,34 +438,59 @@ export const PKBar = memo(function PKBar({
             </View>
             <View style={styles.videoBottomMeta}>
               <Text style={styles.videoHostName} numberOfLines={1}>
-                {redScore >= blueScore ? '👑 ' : ''}
-                {hostName}
+                {redScore > blueScore ? '👑 ' : ''}
+                {redDisplayName}
               </Text>
               <Text style={styles.videoScoreRed}>{redScore.toLocaleString()}</Text>
             </View>
           </View>
+        );
 
-          <View style={styles.vsBadge}>
-            <Text style={styles.vsText}>VS</Text>
-          </View>
-
-          <View style={styles.videoTile}>
-            <LiveVideoTile
-              fallbackUri={SEAT_AVATARS[1]}
-              camOn
-              style={styles.videoFeedImg}
-              cameraTracks={cameraTracks}
-              participantId={seats[1]?.userId}
-              fallbackRemote
-            />
+        const renderBlueTile = (tileStyle: any) => (
+          <View style={[styles.videoTile, tileStyle, isBlueLocal && styles.blueTileBorder]}>
+            {isBlueLocal && !camOn ? (
+              <View style={styles.camOffBox}>
+                <VideoOff size={22} color="#64748B" />
+                <Text style={styles.camOffText}>Camera off</Text>
+              </View>
+            ) : (
+              <LiveVideoTile
+                key={`blue-${blueParticipantId || 'opp'}`}
+                fallbackUri={blueAvatar}
+                camOn={isBlueLocal ? camOn : true}
+                style={styles.videoFeedImg}
+                cameraTracks={cameraTracks}
+                participantId={blueParticipantId}
+                isLocalSeat={isBlueLocal}
+                fallbackRemote={!isBlueLocal}
+                mirror={isBlueLocal}
+              />
+            )}
             <LinearGradient
-              colors={['rgba(5,6,10,0.55)', 'transparent', 'rgba(5,6,10,0.88)']}
+              colors={['rgba(5,6,10,0.48)', 'transparent', 'rgba(5,6,10,0.88)']}
               style={StyleSheet.absoluteFillObject}
             />
             <View style={styles.videoTopTags}>
               <View style={styles.blueLiveBadge}>
-                <Text style={styles.liveBadgeText}>Blue</Text>
+                <Text style={styles.liveBadgeText}>
+                  BLUE TEAM{isBlueLocal ? ' • YOU' : ''}
+                </Text>
               </View>
+              {isBlueLocal ? (
+                <TouchableOpacity
+                  onPress={() => setCamOn((c) => !c)}
+                  style={styles.camToggleBtn}
+                  hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                  accessibilityRole="button"
+                  accessibilityLabel={camOn ? 'Turn off camera' : 'Turn on camera'}
+                >
+                  {camOn ? (
+                    <Video size={11} color="#F8FAFC" />
+                  ) : (
+                    <VideoOff size={11} color="#F8FAFC" />
+                  )}
+                </TouchableOpacity>
+              ) : null}
             </View>
             <View style={styles.videoBottomMeta}>
               <Text style={styles.videoHostName} numberOfLines={1}>
@@ -286,8 +500,41 @@ export const PKBar = memo(function PKBar({
               <Text style={styles.videoScoreBlue}>{blueScore.toLocaleString()}</Text>
             </View>
           </View>
-        </View>
-      ) : pkMode === 'fourway' ? (
+        );
+
+        if (isLandscape) {
+          return (
+            <View style={[styles.videoSplitRow, { height: pkVideoTileHeight }]}>
+              {renderRedTile({ flex: 1, height: '100%' })}
+              <View style={styles.vsBadge}>
+                <Text style={styles.vsText}>VS</Text>
+              </View>
+              {renderBlueTile({ flex: 1, height: '100%' })}
+            </View>
+          );
+        }
+
+        return (
+          <View style={styles.videoStackedWrap}>
+            {renderRedTile({ width: '100%', height: pkVideoTileHeight })}
+            <View style={styles.centerDividerWrap}>
+              <View style={styles.centerScoreHeader}>
+                <Text style={styles.centerScoreRed} numberOfLines={1}>
+                  {redScore.toLocaleString()}
+                </Text>
+                <View style={styles.centerVsPill}>
+                  <Text style={styles.vsText}>VS</Text>
+                </View>
+                <Text style={styles.centerScoreBlue} numberOfLines={1}>
+                  {blueScore.toLocaleString()}
+                </Text>
+              </View>
+              {renderAnimatedClashBar()}
+            </View>
+            {renderBlueTile({ width: '100%', height: pkVideoTileHeight })}
+          </View>
+        );
+      })() : pkMode === 'fourway' ? (
         <View style={styles.fourWayGrid}>
           {fourWaySquads.map((sq, idx) => {
             const rank = fourWayRanks.indexOf(sq.id) + 1;
@@ -316,13 +563,8 @@ export const PKBar = memo(function PKBar({
         </View>
       ) : null}
 
-      <View style={styles.clashBarShell}>
-        <View style={[styles.clashRedFill, { width: `${clampedClashPct}%` }]} />
-        <View style={styles.clashBlueFill} />
-        <Text style={styles.clashPctText}>
-          {redPct}% - {100 - redPct}%
-        </Text>
-      </View>
+      {(pkMode !== 'video' || isLandscape) && renderAnimatedClashBar()}
+      {renderSupportersRow()}
     </Animated.View>
   );
 });
@@ -408,13 +650,59 @@ const styles = StyleSheet.create({
     gap: 8,
     height: 140,
   },
-  videoTile: {
+  videoStackedWrap: {
+    gap: 6,
+  },
+  centerDividerWrap: {
+    backgroundColor: 'rgba(14, 11, 22, 0.92)',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderWidth: 1,
+    borderColor: 'rgba(245, 208, 138, 0.22)',
+  },
+  centerScoreHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  centerScoreRed: {
+    color: '#F43F5E',
+    fontSize: 13,
+    fontWeight: '900',
     flex: 1,
-    height: '100%',
-    borderRadius: 12,
+  },
+  centerScoreBlue: {
+    color: '#C084FC',
+    fontSize: 13,
+    fontWeight: '900',
+    flex: 1,
+    textAlign: 'right',
+  },
+  centerVsPill: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: '#F5D08A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  redTileBorder: {
+    borderWidth: 1.5,
+    borderColor: 'rgba(244, 63, 94, 0.7)',
+  },
+  blueTileBorder: {
+    borderWidth: 1.5,
+    borderColor: 'rgba(192, 132, 252, 0.7)',
+  },
+  videoTile: {
+    borderRadius: 14,
     overflow: 'hidden',
     position: 'relative',
     backgroundColor: '#05060A',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
   },
   videoFeedImg: {
     width: '100%',
@@ -591,5 +879,132 @@ const styles = StyleSheet.create({
     color: '#F5D08A',
     fontSize: 10,
     fontWeight: '700',
+  },
+  leadPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(245,208,138,0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(245,208,138,0.35)',
+    borderRadius: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    maxWidth: 120,
+  },
+  leadPillText: {
+    color: COLORS.gold,
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  voiceTeamsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 8,
+    gap: 8,
+  },
+  voiceTeamCol: {
+    flex: 1,
+  },
+  voiceTeamNameRed: {
+    color: '#FDA4AF',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  voiceTeamNameBlue: {
+    color: '#D8B4FE',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  voiceScoreRed: {
+    color: '#F43F5E',
+    fontSize: 15,
+    fontWeight: '900',
+    marginTop: 1,
+  },
+  voiceScoreBlue: {
+    color: '#C084FC',
+    fontSize: 15,
+    fontWeight: '900',
+    marginTop: 1,
+  },
+  clashBarWrap: {
+    position: 'relative',
+    marginTop: 8,
+  },
+  clashDivider: {
+    width: 2,
+    height: '100%',
+    backgroundColor: COLORS.gold,
+  },
+  deltaPop: {
+    position: 'absolute',
+    top: -18,
+    backgroundColor: 'rgba(14,11,22,0.94)',
+    borderWidth: 1,
+    borderColor: COLORS.gold,
+    borderRadius: 8,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    zIndex: 8,
+  },
+  deltaPopText: {
+    color: COLORS.gold,
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  supportersRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 8,
+    gap: 8,
+  },
+  supporterSide: {
+    flex: 1,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 4,
+  },
+  supporterChipRed: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(225,29,72,0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(244,63,94,0.35)',
+    borderRadius: 8,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    maxWidth: 110,
+  },
+  supporterChipBlue: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(147,51,234,0.18)',
+    borderWidth: 1,
+    borderColor: 'rgba(192,132,252,0.35)',
+    borderRadius: 8,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    maxWidth: 110,
+  },
+  supporterRank: {
+    color: COLORS.gold,
+    fontSize: 9,
+    fontWeight: '900',
+  },
+  supporterName: {
+    color: COLORS.textPrimary,
+    fontSize: 9,
+    fontWeight: '600',
+    flexShrink: 1,
+  },
+  supporterPts: {
+    color: COLORS.gold,
+    fontSize: 9,
+    fontWeight: '800',
   },
 });

@@ -266,7 +266,7 @@ function ComboFountainItem({
   );
 }
 
-export default function GiftAnimationOverlay() {
+export default function GiftAnimationOverlay({ isVideoStage = false }: { isVideoStage?: boolean } = {}) {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const isCompact = width < 360;
@@ -580,30 +580,71 @@ export default function GiftAnimationOverlay() {
         <Animated.View
           style={[
             styles.comboToast,
+            comboBanner.pkSide || isVideoStage
+              ? { bottom: Math.max(insets.bottom + 148, 165), top: undefined }
+              : { top: Math.max(insets.top + (vipEntrance ? 136 : 86), 92) },
             {
-              top: Math.max(insets.top + (vipEntrance ? 136 : 86), 92),
               transform: [{ translateX: comboSlide }],
             },
           ]}
         >
           <LinearGradient
-            colors={comboTier.grad}
+            colors={
+              comboBanner.pkSide === 'red'
+                ? ['rgba(127, 29, 29, 0.94)', 'rgba(159, 18, 57, 0.92)']
+                : comboBanner.pkSide === 'blue'
+                  ? ['rgba(59, 7, 100, 0.94)', 'rgba(107, 33, 168, 0.92)']
+                  : comboTier.grad
+            }
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 0 }}
-            style={[styles.comboGrad, { borderColor: comboTier.border }]}
+            style={[
+              styles.comboGrad,
+              {
+                borderColor:
+                  comboBanner.pkSide === 'red'
+                    ? 'rgba(251, 113, 133, 0.8)'
+                    : comboBanner.pkSide === 'blue'
+                      ? 'rgba(192, 132, 252, 0.8)'
+                      : comboTier.border,
+              },
+            ]}
           >
-            <View style={styles.comboAvatar}>
+            <View
+              style={[
+                styles.comboAvatar,
+                comboBanner.pkSide === 'red' && { backgroundColor: '#FDA4AF' },
+                comboBanner.pkSide === 'blue' && { backgroundColor: '#D8B4FE' },
+              ]}
+            >
               <Text style={styles.comboAvatarText}>
                 {comboBanner.senderName.charAt(0).toUpperCase()}
               </Text>
             </View>
             <View style={styles.comboTextCol}>
-              <Text style={styles.comboSender} numberOfLines={1}>
-                {comboBanner.senderName}
-                {comboBanner.recipientName ? ` → ${comboBanner.recipientName}` : ''}
-              </Text>
+              <View style={styles.comboSenderRow}>
+                {comboBanner.pkSide ? (
+                  <View
+                    style={[
+                      styles.pkTeamPill,
+                      comboBanner.pkSide === 'red' ? styles.pkTeamRed : styles.pkTeamBlue,
+                    ]}
+                  >
+                    <Text style={styles.pkTeamPillText}>
+                      {comboBanner.pkSide === 'red' ? 'RED' : 'BLUE'}
+                    </Text>
+                  </View>
+                ) : null}
+                <Text style={styles.comboSender} numberOfLines={1}>
+                  {comboBanner.senderName}
+                  {comboBanner.recipientName ? ` → ${comboBanner.recipientName}` : ''}
+                </Text>
+              </View>
               <Text style={styles.comboGift} numberOfLines={1}>
-                {cleanLabel(comboBanner.giftName)} · +{comboBanner.hostPoints.toLocaleString()} pts
+                {cleanLabel(comboBanner.giftName)} ·{' '}
+                {comboBanner.pkPoints
+                  ? `+${comboBanner.pkPoints.toLocaleString()} PK Pts`
+                  : `+${comboBanner.hostPoints.toLocaleString()} pts`}
               </Text>
               <View style={styles.comboProgressTrack}>
                 <Animated.View
@@ -638,6 +679,7 @@ export default function GiftAnimationOverlay() {
         <Animated.View
           style={[
             styles.stageOverlay,
+            activeFullGift.pkSide && !resolvedFullScreen && { paddingTop: 95 },
             resolvedFullScreen && styles.stageOverlayMega,
             { opacity: overlayOpacity },
           ]}
@@ -676,16 +718,22 @@ export default function GiftAnimationOverlay() {
                   styles.bannerCard,
                   styles.bannerCardMega,
                   styles.bannerCardMegaAbsolute,
+                  activeFullGift.pkSide === 'red' && styles.bannerCardRed,
+                  activeFullGift.pkSide === 'blue' && styles.bannerCardBlue,
                   { bottom: Math.max(insets.bottom + 110, 125) },
                 ]}
               >
                 <Text style={styles.overlayTitle} numberOfLines={1}>
+                  {activeFullGift.pkSide ? `[${activeFullGift.pkSide.toUpperCase()} TEAM] ` : ''}
                   {activeFullGift.senderName} sent {cleanLabel(activeFullGift.name)}
                   {(activeFullGift.comboCount ?? 1) > 1 ? ` x${activeFullGift.comboCount}` : ''}
                   {activeFullGift.recipientName ? ` → ${activeFullGift.recipientName}` : ''}
                 </Text>
                 <Text style={styles.overlaySub}>
-                  +{activeFullGift.hostPoints.toLocaleString()} Host Pts · 🪙 {activeFullGift.coinsSpent.toLocaleString()}
+                  {activeFullGift.pkPoints
+                    ? `+${activeFullGift.pkPoints.toLocaleString()} PK Pts · `
+                    : `+${activeFullGift.hostPoints.toLocaleString()} Host Pts · `}
+                  🪙 {activeFullGift.coinsSpent.toLocaleString()}
                 </Text>
               </View>
             </View>
@@ -836,14 +884,25 @@ export default function GiftAnimationOverlay() {
                 </LinearGradient>
               ) : null}
 
-              <View style={[styles.bannerCard, isMegaGift && styles.bannerCardMega]}>
+              <View
+                style={[
+                  styles.bannerCard,
+                  isMegaGift && styles.bannerCardMega,
+                  activeFullGift.pkSide === 'red' && styles.bannerCardRed,
+                  activeFullGift.pkSide === 'blue' && styles.bannerCardBlue,
+                ]}
+              >
                 <Text style={styles.overlayTitle} numberOfLines={1}>
+                  {activeFullGift.pkSide ? `[${activeFullGift.pkSide.toUpperCase()} TEAM] ` : ''}
                   {activeFullGift.senderName} sent {cleanLabel(activeFullGift.name)}
                   {(activeFullGift.comboCount ?? 1) > 1 ? ` x${activeFullGift.comboCount}` : ''}
                   {activeFullGift.recipientName ? ` → ${activeFullGift.recipientName}` : ''}
                 </Text>
                 <Text style={styles.overlaySub}>
-                  +{activeFullGift.hostPoints.toLocaleString()} Host Pts · 🪙 {activeFullGift.coinsSpent.toLocaleString()}
+                  {activeFullGift.pkPoints
+                    ? `+${activeFullGift.pkPoints.toLocaleString()} PK Pts · `
+                    : `+${activeFullGift.hostPoints.toLocaleString()} Host Pts · `}
+                  🪙 {activeFullGift.coinsSpent.toLocaleString()}
                 </Text>
               </View>
             </>
@@ -911,7 +970,14 @@ const styles = StyleSheet.create({
   },
   comboAvatarText: { color: '#05060A', fontSize: 13, fontWeight: '900' },
   comboTextCol: { maxWidth: 165, gap: 2 },
-  comboSender: { color: '#F8FAFC', fontSize: 11.5, fontWeight: '800' },
+  comboSenderRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  pkTeamPill: { paddingHorizontal: 5, paddingVertical: 1, borderRadius: 4 },
+  pkTeamRed: { backgroundColor: '#E11D48' },
+  pkTeamBlue: { backgroundColor: '#9333EA' },
+  pkTeamPillText: { color: '#FFFFFF', fontSize: 8, fontWeight: '900' },
+  comboSender: { color: '#F8FAFC', fontSize: 11.5, fontWeight: '800', flexShrink: 1 },
+  bannerCardRed: { borderColor: '#E11D48', backgroundColor: 'rgba(69,10,24,0.92)' },
+  bannerCardBlue: { borderColor: '#9333EA', backgroundColor: 'rgba(38,14,66,0.92)' },
   comboGift: { color: '#CBD5E1', fontSize: 10, fontWeight: '600' },
   comboProgressTrack: {
     height: 2.5,

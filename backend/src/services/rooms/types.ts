@@ -24,12 +24,14 @@ export type SeatMutationResult =
       seat: RoomSeat;
       changed: boolean;
       previousUserId?: string;
+      fromSeatNo?: number;
       cacheSynced?: boolean;
     }
   | {
       ok: false;
       code: string;
       message: string;
+      seats?: RoomSeat[];
     };
 
 export interface RoomLockOptions {

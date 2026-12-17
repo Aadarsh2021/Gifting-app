@@ -1,5 +1,6 @@
 import { Platform } from 'react-native';
 import * as Haptics from 'expo-haptics';
+import { useAppStore } from '../store/useAppStore';
 
 type WebAudioContextCtor = typeof AudioContext;
 
@@ -54,6 +55,9 @@ function playWebToneSequence(isMega: boolean) {
 }
 
 export async function triggerGiftFeedback(isMega: boolean): Promise<void> {
+  if (useAppStore.getState().soundEnabled === false) {
+    return;
+  }
   if (Platform.OS === 'web') {
     playWebToneSequence(isMega);
     return;

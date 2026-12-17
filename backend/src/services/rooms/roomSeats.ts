@@ -190,10 +190,13 @@ async function syncSeatCacheAfterDbCommit(
 
 export async function mutateRoomSeatLocked(
   roomId: string,
-  action: 'take' | 'leave' | 'lock' | 'unlock' | 'mute' | 'unmute',
+  action: 'take' | 'switch' | 'leave' | 'lock' | 'unlock' | 'mute' | 'unmute',
   seatNo: number,
   user?: { id?: string; name?: string; avatar?: string },
   opts?: {
+    fromSeatNo?: number;
+    actorUserId?: string;
+    isHost?: boolean;
     viaInvite?: boolean;
     db?: RoomDbClient;
     redisBackend?: RedisBackend;
@@ -219,6 +222,29 @@ export async function mutateRoomSeatLocked(
     async (ctx) => {
       if (dbHasAtomicRpc && db) {
         ctx.assertHeld();
+        if (
+          (action === 'leave' || action === 'mute' || action === 'unmute') &&
+          opts?.actorUserId &&
+          !opts?.isHost
+        ) {
+          const { data: row } = await db
+            .from('room_seats')
+            .select('user_id')
+            .eq('room_id', roomId)
+            .eq('seat_no', seatNo)
+            .maybeSingle();
+          const currentOccupant = row?.user_id ? String(row.user_id) : '';
+          if (currentOccupant && currentOccupant !== opts.actorUserId) {
+            return {
+              ok: false,
+              code: 'FORBIDDEN',
+              message:
+                action === 'leave'
+                  ? 'Not authorized to remove another user from this seat'
+                  : 'Not authorized to mute or unmute this seat',
+            };
+          }
+        }
         const { data, error } = await (db as any).rpc('mutate_room_seat_atomic', {
           p_room_id: roomId,
           p_action: action,
@@ -241,39 +267,46 @@ export async function mutateRoomSeatLocked(
           }
         } else if (data) {
           if (!data.ok) {
-            return {
-              ok: false,
-              code: String(data.code || 'SEAT_MUTATION_FAILED'),
-              message: String(data.message || 'Seat mutation rejected'),
-            };
-          }
-          const nextSeats: RoomSeat[] = Array.isArray(data.seats)
-            ? data.seats.map((s: any) => ({
-                seatNo: Number(s.seatNo),
-                userId: String(s.userId || ''),
-                userName: String(s.userName || (s.userId ? 'Speaker' : 'Open')),
-                avatar: String(s.avatar || ''),
-                locked: Boolean(s.locked),
-                muted: Boolean(s.muted),
-                speaking: Boolean(s.speaking),
-                coinsEarned: Number(s.coinsEarned || 0),
-              }))
-            : [];
-          const seat = nextSeats.find((s) => s.seatNo === seatNo);
-          if (!seat) {
-            return { ok: false, code: 'SEAT_NOT_FOUND', message: 'Seat does not exist' };
-          }
-          const changed = Boolean(data.changed);
-          const previousUserId = data.previous_user_id ? String(data.previous_user_id) : undefined;
+            // Backward compatibility: if DB has pre-v15 mutate_room_seat_atomic without 'switch',
+            // fall through to the Redis-locked seat switch path when Redis is available.
+            if (action === 'switch' && data.code === 'INVALID_ACTION' && redisBackend.isConnected()) {
+              // fall through
+            } else {
+              return {
+                ok: false,
+                code: String(data.code || 'SEAT_MUTATION_FAILED'),
+                message: String(data.message || 'Seat mutation rejected'),
+              };
+            }
+          } else {
+            const nextSeats: RoomSeat[] = Array.isArray(data.seats)
+              ? data.seats.map((s: any) => ({
+                  seatNo: Number(s.seatNo),
+                  userId: String(s.userId || ''),
+                  userName: String(s.userName || (s.userId ? 'Speaker' : 'Open')),
+                  avatar: String(s.avatar || ''),
+                  locked: Boolean(s.locked),
+                  muted: Boolean(s.muted),
+                  speaking: Boolean(s.speaking),
+                  coinsEarned: Number(s.coinsEarned || 0),
+                }))
+              : [];
+            const seat = nextSeats.find((s) => s.seatNo === seatNo);
+            if (!seat) {
+              return { ok: false, code: 'SEAT_NOT_FOUND', message: 'Seat does not exist' };
+            }
+            const changed = Boolean(data.changed);
+            const previousUserId = data.previous_user_id ? String(data.previous_user_id) : undefined;
 
-          if (changed) {
-            ctx.markCommitted();
-            const cacheSynced = await syncSeatCacheAfterDbCommit(roomId, nextSeats, ctx, redisBackend);
-            return { ok: true, seats: nextSeats, seat, changed, previousUserId, cacheSynced };
-          }
+            if (changed) {
+              ctx.markCommitted();
+              const cacheSynced = await syncSeatCacheAfterDbCommit(roomId, nextSeats, ctx, redisBackend);
+              return { ok: true, seats: nextSeats, seat, changed, previousUserId, cacheSynced };
+            }
 
-          roomSeats.set(roomId, nextSeats);
-          return { ok: true, seats: nextSeats, seat, changed: false, previousUserId, cacheSynced: true };
+            roomSeats.set(roomId, nextSeats);
+            return { ok: true, seats: nextSeats, seat, changed: false, previousUserId, cacheSynced: true };
+          }
         }
       }
 
@@ -297,16 +330,22 @@ export async function mutateRoomSeatLocked(
 
       let changed = false;
       let previousUserId: string | undefined;
+      let switchedFromSeat: { seat: RoomSeat; rollbackSnapshot: RoomSeat } | null = null;
 
       if (action === 'take') {
         if (!user?.id) {
           return { ok: false, code: 'UNAUTHORIZED', message: 'Authenticated user required' };
         }
         if (seat.locked && !opts?.viaInvite) {
-          return { ok: false, code: 'SEAT_LOCKED', message: 'Seat is locked; request mic from host' };
+          return {
+            ok: false,
+            code: 'SEAT_LOCKED',
+            message: 'Seat is locked; request mic from host',
+            seats: nextSeats,
+          };
         }
         if (seat.userId && seat.userId !== user.id) {
-          return { ok: false, code: 'SEAT_TAKEN', message: 'Seat already taken' };
+          return { ok: false, code: 'SEAT_TAKEN', message: 'Seat already taken', seats: nextSeats };
         }
         if (seat.userId === user.id) {
           return { ok: true, seats: nextSeats, seat, changed: false, cacheSynced: true };
@@ -319,6 +358,7 @@ export async function mutateRoomSeatLocked(
             ok: false,
             code: 'ALREADY_SEATED',
             message: `Already seated on Seat #${existingSeat.seatNo}; leave it first`,
+            seats: nextSeats,
           };
         }
 
@@ -329,9 +369,83 @@ export async function mutateRoomSeatLocked(
         seat.muted = false;
         seat.speaking = true;
         changed = true;
+      } else if (action === 'switch') {
+        if (!user?.id) {
+          return { ok: false, code: 'UNAUTHORIZED', message: 'Authenticated user required' };
+        }
+        if (seat.locked && !opts?.viaInvite) {
+          return {
+            ok: false,
+            code: 'SEAT_LOCKED',
+            message: 'Destination seat is locked',
+            seats: nextSeats,
+          };
+        }
+        if (seat.userId && seat.userId !== user.id) {
+          return {
+            ok: false,
+            code: 'SEAT_OCCUPIED',
+            message: 'Destination seat is already occupied',
+            seats: nextSeats,
+          };
+        }
+        if (seat.userId === user.id) {
+          return {
+            ok: true,
+            seats: nextSeats,
+            seat,
+            changed: false,
+            fromSeatNo: seatNo,
+            cacheSynced: true,
+          };
+        }
+        const fromSeat = nextSeats.find((other) => other.userId === user.id);
+        if (!fromSeat) {
+          return {
+            ok: false,
+            code: 'NOT_SEATED',
+            message: 'You must occupy a seat before switching',
+            seats: nextSeats,
+          };
+        }
+        if (opts?.fromSeatNo !== undefined && fromSeat.seatNo !== opts.fromSeatNo) {
+          return {
+            ok: false,
+            code: 'SEAT_MISMATCH',
+            message: 'Your current seat changed; please try again',
+            seats: nextSeats,
+          };
+        }
+
+        const rollbackSnapshot: RoomSeat = { ...fromSeat };
+        const preservedMuted = fromSeat.muted;
+
+        fromSeat.userId = '';
+        fromSeat.userName = 'Open';
+        fromSeat.avatar = '';
+        fromSeat.muted = true;
+        fromSeat.speaking = false;
+
+        seat.userId = user.id;
+        seat.userName = user.name || 'Speaker';
+        seat.avatar = user.avatar || '';
+        seat.locked = false;
+        seat.muted = preservedMuted;
+        seat.speaking = !preservedMuted;
+
+        switchedFromSeat = { seat: fromSeat, rollbackSnapshot };
+        changed = true;
       } else if (action === 'leave') {
         if (!seat.userId) {
           return { ok: true, seats: nextSeats, seat, changed: false, cacheSynced: true };
+        }
+        if (opts?.actorUserId && seat.userId !== opts.actorUserId && !opts.isHost) {
+          return {
+            ok: false,
+            code: 'FORBIDDEN',
+            message: 'Not authorized to remove another user from this seat',
+            seats: nextSeats,
+          };
         }
         previousUserId = seat.userId;
         seat.userId = '';
@@ -351,12 +465,28 @@ export async function mutateRoomSeatLocked(
           changed = true;
         }
       } else if (action === 'mute') {
+        if (opts?.actorUserId && seat.userId !== opts.actorUserId && !opts.isHost) {
+          return {
+            ok: false,
+            code: 'FORBIDDEN',
+            message: 'Not authorized to mute or unmute this seat',
+            seats: nextSeats,
+          };
+        }
         if (!seat.muted || seat.speaking) {
           seat.muted = true;
           seat.speaking = false;
           changed = true;
         }
       } else if (action === 'unmute') {
+        if (opts?.actorUserId && seat.userId !== opts.actorUserId && !opts.isHost) {
+          return {
+            ok: false,
+            code: 'FORBIDDEN',
+            message: 'Not authorized to mute or unmute this seat',
+            seats: nextSeats,
+          };
+        }
         const nextSpeaking = Boolean(seat.userId);
         if (seat.muted || seat.speaking !== nextSpeaking) {
           seat.muted = false;
@@ -368,16 +498,234 @@ export async function mutateRoomSeatLocked(
       if (changed) {
         ctx.assertHeld();
         if (db) {
-          await persistSeatToSupabase(roomId, seat, db);
+          if (switchedFromSeat) {
+            await persistSeatToSupabase(roomId, switchedFromSeat.seat, db);
+            try {
+              await persistSeatToSupabase(roomId, seat, db);
+            } catch (err) {
+              await persistSeatToSupabase(roomId, switchedFromSeat.rollbackSnapshot, db).catch(
+                () => undefined,
+              );
+              throw err;
+            }
+          } else {
+            await persistSeatToSupabase(roomId, seat, db);
+          }
           ctx.markCommitted();
           const cacheSynced = await syncSeatCacheAfterDbCommit(roomId, nextSeats, ctx, redisBackend);
-          return { ok: true, seats: nextSeats, seat, changed, previousUserId, cacheSynced };
+          return {
+            ok: true,
+            seats: nextSeats,
+            seat,
+            changed,
+            previousUserId,
+            fromSeatNo: switchedFromSeat?.rollbackSnapshot.seatNo,
+            cacheSynced,
+          };
         }
 
         await setSeatsRedis(roomId, nextSeats, redisBackend);
       }
 
-      return { ok: true, seats: nextSeats, seat, changed, previousUserId, cacheSynced: true };
+      return {
+        ok: true,
+        seats: nextSeats,
+        seat,
+        changed,
+        previousUserId,
+        fromSeatNo: switchedFromSeat?.rollbackSnapshot.seatNo,
+        cacheSynced: true,
+      };
+    },
+    redisBackend,
+    lockOptions,
+  );
+}
+
+/**
+ * Atomically vacates any seats occupied by `userId` in `roomId` under the room lock.
+ * Prevents ghost seats when disconnect/leave races with an in-flight seat:join or seat:switch.
+ */
+export async function leaveAllSeatsForUserLocked(
+  roomId: string,
+  userId: string,
+  opts?: {
+    db?: RoomDbClient;
+    redisBackend?: RedisBackend;
+    lockOpts?: RoomLockOptions;
+  },
+): Promise<{ ok: boolean; changed: boolean; vacatedSeatNos: number[]; seats: RoomSeat[] }> {
+  const db = opts?.db !== undefined ? opts.db : supabase;
+  const redisBackend = opts?.redisBackend ?? defaultRedisBackend;
+  assertDurableDbConfigured(db);
+  if (!roomId || !userId) {
+    return { ok: false, changed: false, vacatedSeatNos: [], seats: [] };
+  }
+
+  const dbHasAtomicRpc = Boolean(db && typeof (db as any).rpc === 'function');
+  const lockOptions: RoomLockOptions = {
+    ...(opts?.lockOpts || {}),
+    allowInProcessOnly: Boolean(opts?.lockOpts?.allowInProcessOnly || dbHasAtomicRpc),
+  };
+
+  return withRoomLock(
+    roomId,
+    async (ctx) => {
+      let seats =
+        !reconciliationPending.has(roomId) && redisBackend.isConnected()
+          ? await getSeatsRedis(roomId, redisBackend)
+          : null;
+      if (!seats) {
+        seats = await hydrateSeatsFromSupabase(roomId, 12, db, redisBackend);
+      }
+
+      const nextSeats = seats.map((s) => ({ ...s }));
+      const vacatedSeatNos: number[] = [];
+
+      for (const seat of nextSeats) {
+        if (seat.userId !== userId) continue;
+        vacatedSeatNos.push(seat.seatNo);
+        seat.userId = '';
+        seat.userName = 'Open';
+        seat.avatar = '';
+        seat.muted = true;
+        seat.speaking = false;
+      }
+
+      if (vacatedSeatNos.length === 0) {
+        return { ok: true, changed: false, vacatedSeatNos: [], seats: nextSeats };
+      }
+
+      ctx.assertHeld();
+      if (db) {
+        if (dbHasAtomicRpc) {
+          for (const seatNo of vacatedSeatNos) {
+            const { data, error } = await (db as any).rpc('mutate_room_seat_atomic', {
+              p_room_id: roomId,
+              p_action: 'leave',
+              p_seat_no: seatNo,
+              p_user_id: null,
+              p_user_name: null,
+              p_avatar_url: null,
+              p_via_invite: false,
+            });
+            if (error && !isRpcMissingError(error)) {
+              throw new Error(error.message || 'Database seat vacate failed');
+            }
+            if (data && !data.ok) {
+              throw new Error(data.message || 'Database seat vacate rejected');
+            }
+            if (!error && data && Array.isArray(data.seats)) {
+              const latest = data.seats.map((s: any) => ({
+                seatNo: Number(s.seatNo),
+                userId: String(s.userId || ''),
+                userName: String(s.userName || (s.userId ? 'Speaker' : 'Open')),
+                avatar: String(s.avatar || ''),
+                locked: Boolean(s.locked),
+                muted: Boolean(s.muted),
+                speaking: Boolean(s.speaking),
+                coinsEarned: Number(s.coinsEarned || 0),
+              }));
+              nextSeats.splice(0, nextSeats.length, ...latest);
+            } else if (error && isRpcMissingError(error)) {
+              const target = nextSeats.find((s) => s.seatNo === seatNo);
+              if (target) await persistSeatToSupabase(roomId, target, db);
+            }
+          }
+        } else {
+          for (const seatNo of vacatedSeatNos) {
+            const target = nextSeats.find((s) => s.seatNo === seatNo);
+            if (target) await persistSeatToSupabase(roomId, target, db);
+          }
+        }
+        ctx.markCommitted();
+        await syncSeatCacheAfterDbCommit(roomId, nextSeats, ctx, redisBackend);
+      } else {
+        await setSeatsRedis(roomId, nextSeats, redisBackend);
+      }
+
+      return { ok: true, changed: true, vacatedSeatNos, seats: nextSeats };
+    },
+    redisBackend,
+    lockOptions,
+  );
+}
+
+/**
+ * Atomically locks or unlocks all empty non-host seats in `roomId` under a single room lock.
+ */
+export async function lockAllSeatsLocked(
+  roomId: string,
+  locked: boolean,
+  opts?: {
+    db?: RoomDbClient;
+    redisBackend?: RedisBackend;
+    lockOpts?: RoomLockOptions;
+  },
+): Promise<{ ok: boolean; changed: boolean; seats: RoomSeat[] }> {
+  const db = opts?.db !== undefined ? opts.db : supabase;
+  const redisBackend = opts?.redisBackend ?? defaultRedisBackend;
+  assertDurableDbConfigured(db);
+
+  const dbHasAtomicRpc = Boolean(db && typeof (db as any).rpc === 'function');
+  const lockOptions: RoomLockOptions = {
+    ...(opts?.lockOpts || {}),
+    allowInProcessOnly: Boolean(opts?.lockOpts?.allowInProcessOnly || dbHasAtomicRpc),
+  };
+
+  return withRoomLock(
+    roomId,
+    async (ctx) => {
+      let seats =
+        !reconciliationPending.has(roomId) && redisBackend.isConnected()
+          ? await getSeatsRedis(roomId, redisBackend)
+          : null;
+      if (!seats) {
+        seats = await hydrateSeatsFromSupabase(roomId, 12, db, redisBackend);
+      }
+
+      const nextSeats = seats.map((s) => ({ ...s }));
+      const changedSeats: RoomSeat[] = [];
+
+      for (const seat of nextSeats) {
+        if (seat.seatNo <= 1 || seat.userId || seat.locked === locked) continue;
+        seat.locked = locked;
+        changedSeats.push(seat);
+      }
+
+      if (changedSeats.length === 0) {
+        return { ok: true, changed: false, seats: nextSeats };
+      }
+
+      ctx.assertHeld();
+      if (db) {
+        for (const seat of changedSeats) {
+          if (dbHasAtomicRpc) {
+            const { error } = await (db as any).rpc('mutate_room_seat_atomic', {
+              p_room_id: roomId,
+              p_action: locked ? 'lock' : 'unlock',
+              p_seat_no: seat.seatNo,
+              p_user_id: null,
+              p_user_name: null,
+              p_avatar_url: null,
+              p_via_invite: false,
+            });
+            if (error && isRpcMissingError(error)) {
+              await persistSeatToSupabase(roomId, seat, db);
+            } else if (error) {
+              throw new Error(error.message || 'Database seat lock update failed');
+            }
+          } else {
+            await persistSeatToSupabase(roomId, seat, db);
+          }
+        }
+        ctx.markCommitted();
+        await syncSeatCacheAfterDbCommit(roomId, nextSeats, ctx, redisBackend);
+      } else {
+        await setSeatsRedis(roomId, nextSeats, redisBackend);
+      }
+
+      return { ok: true, changed: true, seats: nextSeats };
     },
     redisBackend,
     lockOptions,

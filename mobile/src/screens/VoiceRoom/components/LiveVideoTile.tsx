@@ -8,6 +8,10 @@ export interface CameraTrackRef {
     identity: string;
     isLocal: boolean;
   };
+  publication?: {
+    trackSid?: string;
+    isMuted?: boolean;
+  };
 }
 
 interface LiveVideoTileProps {
@@ -41,14 +45,22 @@ export const LiveVideoTile = memo(function LiveVideoTile({
     ) ??
     (fallbackRemote ? cameraTracks.find((t) => !t.participant.isLocal) : undefined);
 
-  const canRenderTrack = Boolean(matchedTrack && (!isLocalSeat || camOn));
+  const isTrackMuted = Boolean(matchedTrack?.publication?.isMuted);
+  const canRenderTrack = Boolean(matchedTrack && !isTrackMuted && (!isLocalSeat || camOn));
+  const trackKey =
+    matchedTrack?.publication?.trackSid ??
+    matchedTrack?.participant.identity ??
+    participantId ??
+    'empty';
 
   if (canRenderTrack && matchedTrack) {
     return (
       <VideoTrack
+        key={trackKey}
         trackRef={matchedTrack as any}
         style={StyleSheet.flatten([style, mirror ? { transform: [{ scaleX: -1 }] } : undefined])}
         objectFit="cover"
+        zOrder={0}
       />
     );
   }

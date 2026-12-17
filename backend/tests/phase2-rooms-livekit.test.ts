@@ -1505,3 +1505,441 @@ test('26. Account deletion fails loudly (500) on partial DB cleanup failure with
     },
   );
 });
+
+test('27. Atomic seat switching transfers host (1->2) and guest (4->7), preserves mute state, and survives reconnect', async () => {
+  resetState();
+  const memRedis = createInMemoryRedis();
+  const db = createFakeDb();
+  const { io, ioEmits, createSocket } = createFakeIo();
+  const host = createSocket(HOST_ID, 'sock-host');
+  const guest = createSocket(USER_A, 'sock-guest');
+  attachRoomHandlers(host.socket, io, HOST_ID, { supabaseClient: db, redisBackend: memRedis.backend });
+  attachRoomHandlers(guest.socket, io, USER_A, { supabaseClient: db, redisBackend: memRedis.backend });
+
+  await host.handlers['room:join']({ roomId: ROOM_ID });
+  await guest.handlers['room:join']({ roomId: ROOM_ID });
+
+  await host.handlers['seat:join']({ roomId: ROOM_ID, seatNo: 1 });
+  await guest.handlers['seat:join']({ roomId: ROOM_ID, seatNo: 4 });
+  await guest.handlers['seat:mute']({ roomId: ROOM_ID, seatNo: 4, muted: true });
+
+  // Host switches Seat 1 -> Seat 2
+  await host.handlers['seat:switch']({ roomId: ROOM_ID, fromSeatNo: 1, toSeatNo: 2 });
+  const afterHostSwitch = roomSeats.get(ROOM_ID)!;
+  assert.equal(afterHostSwitch[0].userId, '');
+  assert.equal(afterHostSwitch[1].userId, HOST_ID);
+  assert.equal(afterHostSwitch[1].muted, false);
+  assert.equal(
+    host.socketEmits.some((e) => e.event === 'seat:switched' && e.payload.toSeatNo === 2),
+    true,
+  );
+  assert.equal(
+    ioEmits.some(
+      (e) =>
+        e.room === ROOM_ID &&
+        e.event === 'seat:update' &&
+        Array.isArray(e.payload) &&
+        e.payload[1]?.userId === HOST_ID &&
+        e.payload[0]?.userId === '',
+    ),
+    true,
+  );
+
+  // Guest switches Seat 4 -> Seat 7 while muted
+  await guest.handlers['seat:switch']({ roomId: ROOM_ID, fromSeatNo: 4, toSeatNo: 7 });
+  const afterGuestSwitch = roomSeats.get(ROOM_ID)!;
+  assert.equal(afterGuestSwitch[3].userId, '');
+  assert.equal(afterGuestSwitch[6].userId, USER_A);
+  assert.equal(afterGuestSwitch[6].muted, true);
+
+  // Reconnect receives authoritative seat state
+  const reconnectGuest = createSocket(USER_A, 'sock-guest-2');
+  attachRoomHandlers(reconnectGuest.socket, io, USER_A, {
+    supabaseClient: db,
+    redisBackend: memRedis.backend,
+  });
+  await reconnectGuest.handlers['room:join']({ roomId: ROOM_ID });
+  const joinedPayload = reconnectGuest.socketEmits.find((e) => e.event === 'room:joined')?.payload;
+  assert.equal(joinedPayload.seats[0].userId, '');
+  assert.equal(joinedPayload.seats[1].userId, HOST_ID);
+  assert.equal(joinedPayload.seats[3].userId, '');
+  assert.equal(joinedPayload.seats[6].userId, USER_A);
+});
+
+test('28. Seat switch rejects occupied, locked, unseated, and stale-source requests while preserving original seat', async () => {
+  resetState();
+  const memRedis = createInMemoryRedis();
+  const db = createFakeDb();
+  const { io, createSocket } = createFakeIo();
+  const host = createSocket(HOST_ID, 'sock-host');
+  const userA = createSocket(USER_A, 'sock-a');
+  const userB = createSocket(USER_B, 'sock-b');
+  attachRoomHandlers(host.socket, io, HOST_ID, { supabaseClient: db, redisBackend: memRedis.backend });
+  attachRoomHandlers(userA.socket, io, USER_A, { supabaseClient: db, redisBackend: memRedis.backend });
+  attachRoomHandlers(userB.socket, io, USER_B, { supabaseClient: db, redisBackend: memRedis.backend });
+
+  await host.handlers['room:join']({ roomId: ROOM_ID });
+  await userA.handlers['room:join']({ roomId: ROOM_ID });
+  await userB.handlers['room:join']({ roomId: ROOM_ID });
+
+  // Unseated user cannot switch
+  await userA.handlers['seat:switch']({ roomId: ROOM_ID, toSeatNo: 2 });
+  assert.equal(userA.socketEmits.at(-1)?.event, 'seat:error');
+  assert.equal(userA.socketEmits.at(-1)?.payload.code, 'NOT_SEATED');
+
+  await userA.handlers['seat:join']({ roomId: ROOM_ID, seatNo: 2 });
+  await userB.handlers['seat:join']({ roomId: ROOM_ID, seatNo: 3 });
+  await host.handlers['seat:lock']({ roomId: ROOM_ID, seatNo: 4, locked: true });
+
+  // Occupied target -> SEAT_OCCUPIED, original seat 2 kept
+  await userA.handlers['seat:switch']({ roomId: ROOM_ID, fromSeatNo: 2, toSeatNo: 3 });
+  assert.equal(userA.socketEmits.at(-1)?.payload.code, 'SEAT_OCCUPIED');
+  assert.equal(roomSeats.get(ROOM_ID)![1].userId, USER_A);
+  assert.equal(roomSeats.get(ROOM_ID)![2].userId, USER_B);
+
+  // Locked target -> SEAT_LOCKED, original seat 2 kept
+  await userA.handlers['seat:switch']({ roomId: ROOM_ID, fromSeatNo: 2, toSeatNo: 4 });
+  assert.equal(userA.socketEmits.at(-1)?.payload.code, 'SEAT_LOCKED');
+  assert.equal(roomSeats.get(ROOM_ID)![1].userId, USER_A);
+
+  // Stale fromSeatNo -> SEAT_MISMATCH, original seat 2 kept
+  await userA.handlers['seat:switch']({ roomId: ROOM_ID, fromSeatNo: 5, toSeatNo: 6 });
+  assert.equal(userA.socketEmits.at(-1)?.payload.code, 'SEAT_MISMATCH');
+  assert.equal(roomSeats.get(ROOM_ID)![1].userId, USER_A);
+  assert.equal(roomSeats.get(ROOM_ID)![5].userId, '');
+
+  // Idempotent duplicate switch to own current seat
+  await userA.handlers['seat:switch']({ roomId: ROOM_ID, fromSeatNo: 2, toSeatNo: 2 });
+  assert.equal(userA.socketEmits.at(-1)?.event, 'seat:switched');
+  assert.equal(roomSeats.get(ROOM_ID)![1].userId, USER_A);
+});
+
+test('29. Ten simultaneous requests for one empty seat grant exactly one occupant', async () => {
+  resetState();
+  const memRedis = createInMemoryRedis();
+  const db = createFakeDb();
+  const { io, createSocket } = createFakeIo();
+
+  const userIds = Array.from({ length: 10 }, (_, idx) => {
+    const n = String(idx + 1).padStart(2, '0');
+    return `10000000-0000-4000-8000-0000000000${n}`;
+  });
+  const sockets = userIds.map((uid, idx) => {
+    const s = createSocket(uid, `sock-race-${idx}`);
+    attachRoomHandlers(s.socket, io, uid, { supabaseClient: db, redisBackend: memRedis.backend });
+    return { uid, ...s };
+  });
+
+  await Promise.all(sockets.map((s) => s.handlers['room:join']({ roomId: ROOM_ID })));
+  await Promise.all(sockets.map((s) => s.handlers['seat:join']({ roomId: ROOM_ID, seatNo: 5 })));
+
+  const seats = roomSeats.get(ROOM_ID)!;
+  const seat5Owner = seats[4].userId;
+  assert.equal(userIds.includes(seat5Owner), true);
+  assert.equal(seats.filter((s) => s.userId === seat5Owner).length, 1);
+
+  const errorSockets = sockets.filter((s) =>
+    s.socketEmits.some((e) => e.event === 'seat:error' && e.payload.code === 'SEAT_TAKEN'),
+  );
+  assert.equal(errorSockets.length, 9);
+});
+
+test('30. Concurrent seat:switch to same empty seat grants exactly one transfer and preserves loser original seat', async () => {
+  resetState();
+  const memRedis = createInMemoryRedis();
+  const db = createFakeDb();
+  const { io, createSocket } = createFakeIo();
+  const userA = createSocket(USER_A, 'sock-a');
+  const userB = createSocket(USER_B, 'sock-b');
+  attachRoomHandlers(userA.socket, io, USER_A, { supabaseClient: db, redisBackend: memRedis.backend });
+  attachRoomHandlers(userB.socket, io, USER_B, { supabaseClient: db, redisBackend: memRedis.backend });
+
+  await userA.handlers['room:join']({ roomId: ROOM_ID });
+  await userB.handlers['room:join']({ roomId: ROOM_ID });
+  await userA.handlers['seat:join']({ roomId: ROOM_ID, seatNo: 2 });
+  await userB.handlers['seat:join']({ roomId: ROOM_ID, seatNo: 3 });
+
+  await Promise.all([
+    userA.handlers['seat:switch']({ roomId: ROOM_ID, fromSeatNo: 2, toSeatNo: 6 }),
+    userB.handlers['seat:switch']({ roomId: ROOM_ID, fromSeatNo: 3, toSeatNo: 6 }),
+  ]);
+
+  const seats = roomSeats.get(ROOM_ID)!;
+  const seat6Owner = seats[5].userId;
+  assert.ok(seat6Owner === USER_A || seat6Owner === USER_B);
+
+  const loser = seat6Owner === USER_A ? userB : userA;
+  const loserId = seat6Owner === USER_A ? USER_B : USER_A;
+  const loserOriginalIdx = loserId === USER_A ? 1 : 2;
+  const winnerOriginalIdx = seat6Owner === USER_A ? 1 : 2;
+
+  assert.equal(seats[winnerOriginalIdx].userId, '');
+  assert.equal(seats[loserOriginalIdx].userId, loserId);
+  assert.equal(seats.filter((s) => s.userId === USER_A).length, 1);
+  assert.equal(seats.filter((s) => s.userId === USER_B).length, 1);
+  assert.equal(
+    loser.socketEmits.some((e) => e.event === 'seat:error' && e.payload.code === 'SEAT_OCCUPIED'),
+    true,
+  );
+});
+
+test('31. Seat switch rolls back original seat in DB if destination seat write fails', async () => {
+  resetState();
+  const memRedis = createInMemoryRedis();
+  const db = createFakeDb({
+    rooms: [{ id: ROOM_ID, host_id: HOST_ID, is_live: true, max_seats: 12 }],
+    seats: [{ room_id: ROOM_ID, seat_no: 2, user_id: USER_A, user_name: 'Alice', is_muted: false }],
+  });
+
+  // Intercept room_seats upsert so clearing seat 2 succeeds, but writing seat 5 fails
+  const origFrom = db.from.bind(db);
+  db.from = (table: string) => {
+    const query = origFrom(table);
+    if (table === 'room_seats') {
+      const origUpsert = query.upsert.bind(query);
+      query.upsert = async (row: any) => {
+        if (row?.seat_no === 5 && row?.user_id === USER_A) {
+          return { error: { message: 'Simulated destination seat DB failure' } };
+        }
+        return origUpsert(row);
+      };
+    }
+    return query;
+  };
+
+  await assert.rejects(
+    mutateRoomSeatLocked(
+      ROOM_ID,
+      'switch',
+      5,
+      { id: USER_A, name: 'Alice', avatar: '' },
+      { fromSeatNo: 2, db, redisBackend: memRedis.backend },
+    ),
+    /Simulated destination seat DB failure/,
+  );
+
+  // Original seat 2 must still belong to USER_A in DB
+  const seat2Db = db.dbSeats.find((s: any) => s.room_id === ROOM_ID && s.seat_no === 2);
+  const seat5Db = db.dbSeats.find((s: any) => s.room_id === ROOM_ID && s.seat_no === 5);
+  assert.equal(seat2Db?.user_id, USER_A);
+  assert.equal(seat5Db?.user_id ?? null, null);
+});
+
+function assertSeatInvariants(seats: Array<{ seatNo: number; userId: string }>) {
+  const seenUsers = new Set<string>();
+  const seenSeats = new Set<number>();
+  for (const s of seats) {
+    assert.equal(seenSeats.has(s.seatNo), false, `Duplicate seatNo ${s.seatNo}`);
+    seenSeats.add(s.seatNo);
+    if (s.userId) {
+      assert.equal(seenUsers.has(s.userId), false, `User ${s.userId} occupies multiple seats`);
+      seenUsers.add(s.userId);
+    }
+  }
+}
+
+test('32. Competing switch vs join, opposite-direction switches, and lock vs join preserve seat invariants', async () => {
+  resetState();
+  const memRedis = createInMemoryRedis();
+  const db = createFakeDb({
+    rooms: [{ id: ROOM_ID, host_id: HOST_ID, is_live: true, max_seats: 12 }],
+    seats: [
+      { room_id: ROOM_ID, seat_no: 2, user_id: USER_A, user_name: 'Alice', is_muted: false },
+      { room_id: ROOM_ID, seat_no: 3, user_id: USER_B, user_name: 'Bob', is_muted: false },
+    ],
+  });
+  const { io, createSocket } = createFakeIo();
+  const userA = createSocket(USER_A, 'sock-a');
+  const userB = createSocket(USER_B, 'sock-b');
+  const host = createSocket(HOST_ID, 'sock-h');
+  attachRoomHandlers(userA.socket, io, USER_A, { supabaseClient: db, redisBackend: memRedis.backend });
+  attachRoomHandlers(userB.socket, io, USER_B, { supabaseClient: db, redisBackend: memRedis.backend });
+  attachRoomHandlers(host.socket, io, HOST_ID, { supabaseClient: db, redisBackend: memRedis.backend });
+
+  await userA.handlers['room:join']({ roomId: ROOM_ID });
+  await userB.handlers['room:join']({ roomId: ROOM_ID });
+  await host.handlers['room:join']({ roomId: ROOM_ID });
+
+  // Opposite-direction switches to each other's occupied seats: both must fail safely
+  await Promise.all([
+    userA.handlers['seat:switch']({ roomId: ROOM_ID, fromSeatNo: 2, toSeatNo: 3 }),
+    userB.handlers['seat:switch']({ roomId: ROOM_ID, fromSeatNo: 3, toSeatNo: 2 }),
+  ]);
+
+  let seats = roomSeats.get(ROOM_ID) || [];
+  assertSeatInvariants(seats);
+  assert.equal(seats[1].userId, USER_A);
+  assert.equal(seats[2].userId, USER_B);
+
+  // Switch (Alice 2->5) vs Join (Host ->5) simultaneously
+  await Promise.all([
+    userA.handlers['seat:switch']({ roomId: ROOM_ID, fromSeatNo: 2, toSeatNo: 5 }),
+    host.handlers['seat:join']({ roomId: ROOM_ID, seatNo: 5 }),
+  ]);
+  seats = roomSeats.get(ROOM_ID) || [];
+  assertSeatInvariants(seats);
+  assert.equal(seats.filter((s) => s.seatNo === 5 && Boolean(s.userId)).length, 1);
+
+  // Lock vs Join race on Seat 6
+  await Promise.all([
+    host.handlers['seat:lock']({ roomId: ROOM_ID, seatNo: 6, locked: true }),
+    host.handlers['seat:join']({ roomId: ROOM_ID, seatNo: 6 }),
+  ]);
+  seats = roomSeats.get(ROOM_ID) || [];
+  assertSeatInvariants(seats);
+  if (seats[5].locked && !seats[5].userId) {
+    assert.equal(
+      host.socketEmits.some((e) => e.event === 'seat:error' && e.payload.code === 'SEAT_LOCKED'),
+      true,
+    );
+  }
+});
+
+test('33. leaveRoomAndCleanup atomically clears switched seat without leaving ghost occupants', async () => {
+  resetState();
+  const memRedis = createInMemoryRedis();
+  const db = createFakeDb({
+    rooms: [{ id: ROOM_ID, host_id: HOST_ID, is_live: true, max_seats: 12 }],
+    seats: [{ room_id: ROOM_ID, seat_no: 2, user_id: USER_A, user_name: 'Alice', is_muted: false }],
+  });
+  const { io, createSocket } = createFakeIo();
+  const userA = createSocket(USER_A, 'sock-a');
+  attachRoomHandlers(userA.socket, io, USER_A, { supabaseClient: db, redisBackend: memRedis.backend });
+  await userA.handlers['room:join']({ roomId: ROOM_ID });
+
+  await Promise.all([
+    userA.handlers['seat:switch']({ roomId: ROOM_ID, fromSeatNo: 2, toSeatNo: 6 }),
+    userA.handlers['room:leave']({ roomId: ROOM_ID }),
+  ]);
+
+  const seats = roomSeats.get(ROOM_ID) || [];
+  assertSeatInvariants(seats);
+  await leaveRoomAndCleanup(userA.socket as any, io as any, USER_A, ROOM_ID, {
+    supabaseClient: db,
+    redisBackend: memRedis.backend,
+  });
+  const finalSeats = roomSeats.get(ROOM_ID) || [];
+  assertSeatInvariants(finalSeats);
+  assert.equal(finalSeats.some((s) => s.userId === USER_A), false);
+});
+
+test('34. seat:leave/mute verify ownership under lock and seat:lock_all atomically locks empty seats only', async () => {
+  resetState();
+  const memRedis = createInMemoryRedis();
+  const db = createFakeDb({
+    rooms: [{ id: ROOM_ID, host_id: HOST_ID, is_live: true, max_seats: 12 }],
+    seats: [{ room_id: ROOM_ID, seat_no: 2, user_id: USER_B, user_name: 'Bob', is_muted: false }],
+  });
+  const { io, createSocket } = createFakeIo();
+  const host = createSocket(HOST_ID, 'sock-h');
+  const userA = createSocket(USER_A, 'sock-a');
+  attachRoomHandlers(host.socket, io, HOST_ID, { supabaseClient: db, redisBackend: memRedis.backend });
+  attachRoomHandlers(userA.socket, io, USER_A, { supabaseClient: db, redisBackend: memRedis.backend });
+  await host.handlers['room:join']({ roomId: ROOM_ID });
+  await userA.handlers['room:join']({ roomId: ROOM_ID });
+
+  await userA.handlers['seat:leave']({ roomId: ROOM_ID, seatNo: 2 });
+  await userA.handlers['seat:mute']({ roomId: ROOM_ID, seatNo: 2, muted: true });
+
+  let seats = roomSeats.get(ROOM_ID) || [];
+  assert.equal(seats[1].userId, USER_B);
+  assert.equal(seats[1].muted, false);
+  assert.equal(
+    userA.socketEmits.filter((e) => e.event === 'seat:error' && e.payload.code === 'FORBIDDEN').length,
+    2,
+  );
+
+  await host.handlers['seat:lock_all']({ roomId: ROOM_ID, locked: true });
+  seats = roomSeats.get(ROOM_ID) || [];
+  assert.equal(seats[0].locked, false);
+  assert.equal(seats[1].userId, USER_B);
+  assert.equal(seats[1].locked, false);
+  assert.equal(seats[2].locked, true);
+  assert.equal(seats[10].locked, true);
+});
+
+test('35. Boundary seat switches (1<->11), invalid seat numbers, and seat:error reconciliation payload', async () => {
+  resetState();
+  const memRedis = createInMemoryRedis();
+  const db = createFakeDb({
+    rooms: [{ id: ROOM_ID, host_id: HOST_ID, is_live: true, max_seats: 12 }],
+    seats: [{ room_id: ROOM_ID, seat_no: 3, user_id: USER_B, user_name: 'Bob', is_muted: false }],
+  });
+  const { io, createSocket } = createFakeIo();
+  const host = createSocket(HOST_ID, 'sock-h');
+  attachRoomHandlers(host.socket, io, HOST_ID, { supabaseClient: db, redisBackend: memRedis.backend });
+  await host.handlers['room:join']({ roomId: ROOM_ID });
+  await host.handlers['seat:join']({ roomId: ROOM_ID, seatNo: 1 });
+
+  await host.handlers['seat:switch']({ roomId: ROOM_ID, fromSeatNo: 1, toSeatNo: 11 });
+  let seats = roomSeats.get(ROOM_ID) || [];
+  assert.equal(seats[10].userId, HOST_ID);
+  assert.equal(seats[0].userId, '');
+
+  await host.handlers['seat:switch']({ roomId: ROOM_ID, fromSeatNo: 11, toSeatNo: 1 });
+  seats = roomSeats.get(ROOM_ID) || [];
+  assert.equal(seats[0].userId, HOST_ID);
+  assert.equal(seats[10].userId, '');
+
+  await host.handlers['seat:switch']({ roomId: ROOM_ID, fromSeatNo: 1, toSeatNo: 0 });
+  await host.handlers['seat:switch']({ roomId: ROOM_ID, fromSeatNo: 1, toSeatNo: 99 });
+  assert.equal(
+    host.socketEmits.some((e) => e.event === 'seat:error' && e.payload.code === 'INVALID_SEAT'),
+    true,
+  );
+
+  await host.handlers['seat:switch']({ roomId: ROOM_ID, fromSeatNo: 1, toSeatNo: 3 });
+  const occupiedErr = host.socketEmits.find(
+    (e) => e.event === 'seat:error' && e.payload.code === 'SEAT_OCCUPIED',
+  );
+  assert.ok(occupiedErr);
+  assert.equal(Array.isArray(occupiedErr.payload.seats), true);
+  assert.equal(occupiedErr.payload.seats[2].userId, USER_B);
+});
+
+test('36. PK fighter identities remain user-ID based when fighters switch seats', async () => {
+  resetState();
+  const memRedis = createInMemoryRedis();
+  const db = createFakeDb({
+    rooms: [{ id: ROOM_ID, host_id: HOST_ID, is_live: true, max_seats: 12 }],
+    seats: [
+      { room_id: ROOM_ID, seat_no: 1, user_id: HOST_ID, user_name: 'Host', is_muted: false },
+      { room_id: ROOM_ID, seat_no: 2, user_id: USER_A, user_name: 'Alice', is_muted: false },
+    ],
+  });
+  const { io, createSocket } = createFakeIo();
+  const host = createSocket(HOST_ID, 'sock-h');
+  const userA = createSocket(USER_A, 'sock-a');
+  attachRoomHandlers(host.socket, io, HOST_ID, { supabaseClient: db, redisBackend: memRedis.backend });
+  attachRoomHandlers(userA.socket, io, USER_A, { supabaseClient: db, redisBackend: memRedis.backend });
+  await host.handlers['room:join']({ roomId: ROOM_ID });
+  await userA.handlers['room:join']({ roomId: ROOM_ID });
+
+  pkSessions.set(ROOM_ID, {
+    roomId: ROOM_ID,
+    status: 'running',
+    mode: 'voice',
+    challengerId: HOST_ID,
+    challengerName: 'Host',
+    opponentId: USER_A,
+    opponentName: 'Alice',
+    opponentAvatar: '',
+    redScore: 100,
+    blueScore: 80,
+    supporters: { red: [], blue: [] },
+    countdownEndsAt: Date.now() - 1000,
+    endsAt: Date.now() + 300_000,
+  });
+
+  await host.handlers['seat:switch']({ roomId: ROOM_ID, fromSeatNo: 1, toSeatNo: 4 });
+  await userA.handlers['seat:switch']({ roomId: ROOM_ID, fromSeatNo: 2, toSeatNo: 7 });
+
+  const seats = roomSeats.get(ROOM_ID) || [];
+  assertSeatInvariants(seats);
+  assert.equal(seats[3].userId, HOST_ID);
+  assert.equal(seats[6].userId, USER_A);
+
+  const pk = pkSessions.get(ROOM_ID);
+  assert.equal(pk?.challengerId, HOST_ID);
+  assert.equal(pk?.opponentId, USER_A);
+});

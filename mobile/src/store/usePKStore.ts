@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { FourWaySquad, PKBattleState, PKMode } from '../types';
+import { FourWaySquad, PKBattleState, PKOpponentSummary, PKRequestState } from '../types';
 
 const DEFAULT_FOUR_WAY: FourWaySquad[] = [
   { id: 'sq-0', name: 'Seat 1', avatar: '', score: 0 },
@@ -9,8 +9,10 @@ const DEFAULT_FOUR_WAY: FourWaySquad[] = [
 ];
 
 interface PKStore extends PKBattleState {
-  startLocalPK: (mode?: PKMode, opponentName?: string, hostName?: string) => void;
   setFourWayTarget: (idx: number) => void;
+  setPendingRequest: (req: PKRequestState | null) => void;
+  setLastOpponent: (opponent: PKOpponentSummary | null) => void;
+  setResultDismissed: (dismissed: boolean) => void;
   syncPK: (next: Partial<PKBattleState>) => void;
   resetPK: () => void;
 }
@@ -18,45 +20,53 @@ interface PKStore extends PKBattleState {
 export const usePKStore = create<PKStore>((set) => ({
   status: 'idle',
   mode: 'video',
+  challengerId: undefined,
+  challengerName: undefined,
+  opponentId: undefined,
   opponentName: 'Opponent',
+  opponentAvatar: undefined,
   redScore: 0,
   blueScore: 0,
   fourWaySquads: DEFAULT_FOUR_WAY,
   fourWayTargetIdx: 0,
-  secondsLeft: 180,
+  supporters: { red: [], blue: [] },
+  lastScoreEvent: null,
+  countdownSeconds: 0,
+  secondsLeft: 300,
   is2xBuff: false,
   winner: null,
-  startLocalPK: (mode = 'video', opponentName, hostName) =>
-    set({
-      status: 'running',
-      mode,
-      opponentName: opponentName || 'Opponent',
-      redScore: 0,
-      blueScore: 0,
-      fourWaySquads: DEFAULT_FOUR_WAY.map((sq, idx) =>
-        idx === 0 && hostName ? { ...sq, name: hostName, score: 0 } : { ...sq, score: 0 },
-      ),
-      fourWayTargetIdx: 0,
-      secondsLeft: 180,
-      is2xBuff: false,
-      winner: null,
-    }),
+  pendingRequest: null,
+  lastOpponent: null,
+  resultDismissed: true,
   setFourWayTarget: (idx) => {
     const safeIdx = Number.isFinite(idx) ? Math.max(0, Math.min(3, Math.floor(idx))) : 0;
     set({ fourWayTargetIdx: safeIdx });
   },
+  setPendingRequest: (pendingRequest) => set({ pendingRequest }),
+  setLastOpponent: (lastOpponent) => set({ lastOpponent }),
+  setResultDismissed: (resultDismissed) => set({ resultDismissed }),
   syncPK: (next) => set((s) => ({ ...s, ...next })),
   resetPK: () =>
     set({
       status: 'idle',
       mode: 'video',
+      challengerId: undefined,
+      challengerName: undefined,
+      opponentId: undefined,
       opponentName: 'Opponent',
+      opponentAvatar: undefined,
       redScore: 0,
       blueScore: 0,
       fourWaySquads: DEFAULT_FOUR_WAY.map((sq) => ({ ...sq, score: 0 })),
       fourWayTargetIdx: 0,
-      secondsLeft: 180,
+      supporters: { red: [], blue: [] },
+      lastScoreEvent: null,
+      countdownSeconds: 0,
+      secondsLeft: 300,
       is2xBuff: false,
       winner: null,
+      pendingRequest: null,
+      lastOpponent: null,
+      resultDismissed: true,
     }),
 }));

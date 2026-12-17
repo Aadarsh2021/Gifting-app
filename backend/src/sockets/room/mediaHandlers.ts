@@ -1,4 +1,4 @@
-import { roomSeats } from '../../lib/state';
+import { pkSessions, roomSeats } from '../../lib/state';
 import { getSeatsRedis, setThemeRedis } from '../../services/redis';
 import { verifyRoomHost } from '../../services/rooms';
 import { RoomSocketContext } from './context';
@@ -29,13 +29,28 @@ export function attachMediaHandlers(ctx: RoomSocketContext): void {
       const text = typeof payload?.text === 'string' ? payload.text.trim().slice(0, 500) : '';
       if (!text) return;
 
-      const profile = await resolveUserProfile(authedUserId, roomId);
+      const [profile, isHost] = await Promise.all([
+        resolveUserProfile(authedUserId, roomId),
+        verifyRoomHost(roomId, authedUserId, db, redisBackend),
+      ]);
+      const activePk = pkSessions.get(roomId);
+      let pkTeam: 'red' | 'blue' | undefined;
+      if (
+        activePk &&
+        (activePk.status === 'running' || activePk.status === 'countdown') &&
+        activePk.mode !== 'fourway'
+      ) {
+        if (authedUserId === activePk.challengerId) pkTeam = 'red';
+        else if (authedUserId === activePk.opponentId) pkTeam = 'blue';
+      }
       io.to(roomId).emit('chat:message', {
         clientMsgId: payload?.clientMsgId,
         roomId,
         user: profile.name,
         userId: authedUserId,
         text,
+        ...(isHost ? { isHost: true } : {}),
+        ...(pkTeam ? { pkTeam } : {}),
       });
     },
   );

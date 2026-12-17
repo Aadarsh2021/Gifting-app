@@ -13,7 +13,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import Constants from 'expo-constants';
-import { CommonActions, useNavigation } from '@react-navigation/native';
+import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -96,12 +96,6 @@ export default function SettingsScreen() {
       // Ignore cleanup errors on logout
     }
     logout();
-    navigation.dispatch(
-      CommonActions.reset({
-        index: 0,
-        routes: [{ name: 'Auth' }],
-      }),
-    );
   };
 
   const confirmLogout = () => {
@@ -134,12 +128,6 @@ export default function SettingsScreen() {
           await endMyLiveRooms().catch(() => {});
           await deleteAccountApi();
           logout();
-          navigation.dispatch(
-            CommonActions.reset({
-              index: 0,
-              routes: [{ name: 'Auth' }],
-            }),
-          );
         } catch (err) {
           setDialog({
             title: 'Deletion Failed',

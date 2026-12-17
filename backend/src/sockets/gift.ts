@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import { Server, Socket } from 'socket.io';
 import { GIFT_CATALOG } from '../lib/constants';
-import { pkSessions, roomHostIds, roomSeats } from '../lib/state';
+import { pkSessions, roomHostIds, roomListeners, roomSeats } from '../lib/state';
+import { logger } from '../lib/logger';
 import { isUuid, supabase } from '../lib/supabase';
 import { ensureGiftsCatalogSeeded } from '../services/gifts';
 import { applyGiftPkScore } from '../services/pk';
@@ -83,10 +84,12 @@ export function deriveServerPkTarget(
     return {};
   }
 
-  if ((hostId && receiverId === hostId) || seats[0]?.userId === receiverId) {
+  const redId = session.challengerId || hostId || seats[0]?.userId;
+  if (redId && receiverId === redId) {
     return { pkSide: 'red' };
   }
-  if (receiverSeat) {
+  const blueId = session.opponentId || seats[1]?.userId;
+  if (blueId && receiverId === blueId && blueId !== redId) {
     return { pkSide: 'blue' };
   }
   return {};
@@ -199,7 +202,30 @@ export function attachGiftHandlers(
     }
 
     const memSeats = roomSeats.get(roomId) || [];
-    let isInRoom = receiverUuid === roomHostId || memSeats.some((s) => s.userId === receiverUuid);
+    const memListeners = roomListeners.get(roomId) || [];
+    const activePkSession = pkSessions.get(roomId);
+    if (
+      activePkSession &&
+      (activePkSession.status === 'running' || activePkSession.status === 'countdown') &&
+      activePkSession.mode !== 'fourway' &&
+      (effectiveSenderId === activePkSession.challengerId ||
+        effectiveSenderId === activePkSession.opponentId)
+    ) {
+      socket.emit('gift:error', {
+        message: 'Active PK fighters cannot send gifts during a battle',
+      });
+      return;
+    }
+    const isPkFighter = Boolean(
+      activePkSession &&
+        (activePkSession.status === 'running' || activePkSession.status === 'countdown') &&
+        (activePkSession.challengerId === receiverUuid || activePkSession.opponentId === receiverUuid),
+    );
+    let isInRoom =
+      receiverUuid === roomHostId ||
+      memSeats.some((s) => s.userId === receiverUuid) ||
+      memListeners.some((l) => l.userId === receiverUuid) ||
+      isPkFighter;
     if (!isInRoom) {
       const { data: seatRow } = await db
         .from('room_seats')
@@ -209,6 +235,15 @@ export function attachGiftHandlers(
         .maybeSingle();
       isInRoom = Boolean(seatRow?.user_id);
     }
+    logger.info('gift', 'receiver_validation', {
+      roomId,
+      senderId: effectiveSenderId,
+      receiverId: receiverUuid,
+      isInRoom,
+      isPkFighter,
+      pkChallengerId: activePkSession?.challengerId,
+      pkOpponentId: activePkSession?.opponentId,
+    });
     if (!isInRoom) {
       socket.emit('gift:error', { message: 'Recipient is not active in this room' });
       return;
@@ -304,6 +339,13 @@ export function attachGiftHandlers(
     });
 
     const { pkSide, pkSquadIdx } = deriveServerPkTarget(roomId, receiverUuid);
-    applyPk(roomId, authoritativeCoins, pkSide, pkSquadIdx, io);
+    const senderDisplayName =
+      typeof payload.senderName === 'string' && payload.senderName.trim()
+        ? payload.senderName.trim()
+        : 'Guest';
+    applyPk(roomId, authoritativeCoins, pkSide, pkSquadIdx, io, {
+      userId: effectiveSenderId,
+      userName: senderDisplayName,
+    });
   });
 }

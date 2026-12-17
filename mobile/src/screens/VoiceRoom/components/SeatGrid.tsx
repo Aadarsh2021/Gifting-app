@@ -1,6 +1,14 @@
 import React, { memo } from 'react';
-import { View, Text, TouchableOpacity, ScrollView, Animated, StyleSheet } from 'react-native';
-import { Mic, MicOff, Lock, Coins } from 'lucide-react-native';
+import {
+  View,
+  Text,
+  TouchableOpacity,
+  ScrollView,
+  Animated,
+  StyleSheet,
+  ActivityIndicator,
+} from 'react-native';
+import { Mic, MicOff, Lock, Coins, Users, ChevronRight } from 'lucide-react-native';
 import SeatAvatar from './SeatAvatar';
 import { SEAT_AVATARS } from '../constants';
 import { SeatInfo } from '../types';
@@ -25,6 +33,15 @@ interface SeatGridProps {
   equippedMicWave?: string;
   speakPulse: any;
   seatReactions: Record<number, string>;
+  seatGridMaxHeight?: number;
+  colsOverride?: number;
+  seatGapOverride?: number;
+  seatCircleSizeOverride?: number;
+  hostAvatarSizeOverride?: number;
+  listenersCount?: number;
+  listenersPreview?: Array<{ userId: string; userName: string; avatar: string }>;
+  switchingSeatNo?: number | null;
+  onOpenListeners?: () => void;
   onSeatPress: (seat: SeatInfo) => void;
   onSeatLongPress: (seatNo: number) => void;
 }
@@ -40,17 +57,27 @@ export const SeatGrid = memo(function SeatGrid({
   equippedMicWave,
   speakPulse,
   seatReactions,
+  seatGridMaxHeight,
+  colsOverride,
+  seatGapOverride,
+  seatCircleSizeOverride,
+  hostAvatarSizeOverride,
+  listenersCount = 0,
+  listenersPreview = [],
+  switchingSeatNo = null,
+  onOpenListeners,
   onSeatPress,
   onSeatLongPress,
 }: SeatGridProps) {
   const hostSeat = seats.find((s) => s.seatNo === 1) ?? seats[0];
   const guestSeats = seats.filter((s) => s.seatNo !== hostSeat?.seatNo);
 
-  const cols = totalSeats > 15 ? (isTablet ? 6 : 5) : isTablet ? 6 : 4;
-  const seatGap = totalSeats > 15 ? 6 : 8;
+  const cols = colsOverride ?? (totalSeats > 15 ? (isTablet ? 6 : 5) : isTablet ? 6 : 4);
+  const seatGap = seatGapOverride ?? (totalSeats > 15 ? 6 : 8);
   const seatItemWidth = Math.floor((containerWidth - seatGap * (cols - 1)) / cols);
-  const seatCircleSize = totalSeats > 15 ? (isCompact ? 42 : 46) : isCompact ? 46 : 52;
-  const hostAvatarSize = isShort ? 54 : isCompact ? 60 : 66;
+  const seatCircleSize =
+    seatCircleSizeOverride ?? (totalSeats > 15 ? (isCompact ? 42 : 46) : isCompact ? 46 : 52);
+  const hostAvatarSize = hostAvatarSizeOverride ?? (isShort ? 54 : isCompact ? 60 : 66);
 
   return (
     <View style={styles.stageWrap}>
@@ -63,17 +90,28 @@ export const SeatGrid = memo(function SeatGrid({
           onLongPress={() => onSeatLongPress(hostSeat.seatNo)}
         >
           <View style={styles.heroFrameBox}>
+            {hostSeat.speaking && hostSeat.userId ? (
+              <Animated.View
+                style={[
+                  styles.heroSpeakHalo,
+                  {
+                    width: hostAvatarSize + 14,
+                    height: hostAvatarSize + 14,
+                    borderRadius: (hostAvatarSize + 14) / 2,
+                    opacity: speakPulse,
+                  },
+                ]}
+              />
+            ) : null}
             <RoyalAvatarFrame size={hostAvatarSize} variant="gold" showCrown showLaurels>
               {hostSeat.userId ? (
                 <SeatAvatar
-                  uri={
-                    hostSeat.seatNo !== mySeatNo
-                      ? hostSeat.avatar || SEAT_AVATARS[0]
-                      : undefined
-                  }
+                  uri={hostSeat.avatar || SEAT_AVATARS[0]}
                   label={hostSeat.userName}
                   isSpeaking={hostSeat.speaking}
                 />
+              ) : switchingSeatNo === hostSeat.seatNo ? (
+                <ActivityIndicator size="small" color={COLORS.goldSoft} />
               ) : (
                 <Mic size={20} color={COLORS.goldSoft} />
               )}
@@ -111,9 +149,11 @@ export const SeatGrid = memo(function SeatGrid({
       <ScrollView
         showsVerticalScrollIndicator={false}
         style={
-          totalSeats > 15
-            ? { maxHeight: isShort ? 156 : 192, flexGrow: 0 }
-            : { maxHeight: isShort ? 154 : 186, flexGrow: 0 }
+          seatGridMaxHeight
+            ? { maxHeight: seatGridMaxHeight, flexGrow: 0 }
+            : totalSeats > 15
+              ? { maxHeight: isShort ? 156 : 192, flexGrow: 0 }
+              : { maxHeight: isShort ? 154 : 186, flexGrow: 0 }
         }
         contentContainerStyle={[styles.seatGrid, { gap: seatGap }]}
       >
@@ -178,10 +218,12 @@ export const SeatGrid = memo(function SeatGrid({
                 >
                   {seat.userId ? (
                     <SeatAvatar
-                      uri={!isMe ? seat.avatar || SEAT_AVATARS[(idx + 1) % SEAT_AVATARS.length] : undefined}
+                      uri={seat.avatar || SEAT_AVATARS[(idx + 1) % SEAT_AVATARS.length]}
                       label={seat.userName}
                       isSpeaking={seat.speaking}
                     />
+                  ) : switchingSeatNo === seat.seatNo ? (
+                    <ActivityIndicator size="small" color={COLORS.goldSoft} />
                   ) : seat.locked ? (
                     <Lock size={14} color={COLORS.goldSoft} />
                   ) : (
@@ -226,6 +268,31 @@ export const SeatGrid = memo(function SeatGrid({
           );
         })}
       </ScrollView>
+
+      {onOpenListeners ? (
+        <TouchableOpacity
+          style={styles.audienceStrip}
+          onPress={onOpenListeners}
+          activeOpacity={0.85}
+          accessibilityRole="button"
+          accessibilityLabel="Open audience and listeners list"
+        >
+          <View style={styles.audienceLeft}>
+            <Users size={12} color={COLORS.goldSoft} />
+            <Text style={styles.audienceLabel}>Audience ({listenersCount})</Text>
+            {listenersPreview.length > 0 ? (
+              <View style={styles.audienceAvatars}>
+                {listenersPreview.slice(0, 4).map((l, i) => (
+                  <View key={l.userId || i} style={[styles.audienceAvatarRing, { marginLeft: i === 0 ? 0 : -6 }]}>
+                    <SeatAvatar uri={l.avatar || SEAT_AVATARS[i % SEAT_AVATARS.length]} label={l.userName} />
+                  </View>
+                ))}
+              </View>
+            ) : null}
+          </View>
+          <ChevronRight size={13} color={COLORS.textSecondary} />
+        </TouchableOpacity>
+      ) : null}
     </View>
   );
 });
@@ -351,5 +418,46 @@ const styles = StyleSheet.create({
     color: COLORS.goldSoft,
     fontSize: 8.5,
     fontWeight: '700',
+  },
+  heroSpeakHalo: {
+    position: 'absolute',
+    borderWidth: 2,
+    borderColor: COLORS.goldSoft,
+  },
+  audienceStrip: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: 'rgba(14, 11, 22, 0.78)',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 208, 138, 0.18)',
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    marginTop: 2,
+  },
+  audienceLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  audienceLabel: {
+    color: COLORS.textPrimary,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  audienceAvatars: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginLeft: 4,
+  },
+  audienceAvatarRing: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: COLORS.goldSoft,
   },
 });

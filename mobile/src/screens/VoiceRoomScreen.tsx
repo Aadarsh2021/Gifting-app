@@ -44,7 +44,7 @@ import { RootStackParamList } from '../navigation/RootNavigator';
 import { useAppStore } from '../store/useAppStore';
 import { usePKStore } from '../store/usePKStore';
 import { useGiftStore } from '../store/useGiftStore';
-import { GiftRecipientOption } from '../components/GiftTrayModal';
+import { GiftRecipientOption, PKGiftContext } from '../components/GiftTrayModal';
 import PenaltyWheelModal, { PKWinner } from '../components/PenaltyWheelModal';
 import UserProfileModal, { PublicProfileData } from '../components/UserProfileModal';
 import ReportModal, { ReportTarget } from '../components/ReportModal';
@@ -69,10 +69,18 @@ import { SeatGrid } from './VoiceRoom/components/SeatGrid';
 import { ChatDock } from './VoiceRoom/components/ChatDock';
 import { BottomDock } from './VoiceRoom/components/BottomDock';
 import { PalaceBackdrop } from './VoiceRoom/components/PalaceBackdrop';
+import { PKModals } from './VoiceRoom/components/PKModals';
 import { PKBar } from './VoiceRoom/components/PKBar';
 import { VideoStage } from './VoiceRoom/components/VideoStage';
 import { GiftOverlays } from './VoiceRoom/components/GiftOverlays';
 import { RoomModals, RoomListenerItem } from './VoiceRoom/components/RoomModals';
+import { RoomConnectionBanner } from './VoiceRoom/components/RoomConnectionBanner';
+import { buildPkGiftState, resolvePkRole } from './VoiceRoom/utils/pkGiftContext';
+import {
+  computePkStageLayout,
+  computeVideoRoomLayout,
+  computeVoiceRoomLayout,
+} from './VoiceRoom/utils/roomLayout';
 
 function LiveKitMediaSync({
   muted,
@@ -83,6 +91,7 @@ function LiveKitMediaSync({
   facingMode,
   onConnectionStateChange,
   onActiveSpeakersChange,
+  onParticipantsChange,
 }: {
   muted: boolean;
   speakerOn: boolean;
@@ -92,6 +101,7 @@ function LiveKitMediaSync({
   facingMode: 'user' | 'environment';
   onConnectionStateChange?: (status: LiveKitConnectionStatus, errorMsg?: string) => void;
   onActiveSpeakersChange?: (speakerIds: Set<string>) => void;
+  onParticipantsChange?: (participantIds: Set<string>) => void;
 }) {
   const { localParticipant } = useLocalParticipant();
   const room = useRoomContext();
@@ -140,30 +150,48 @@ function LiveKitMediaSync({
   }, [room, onActiveSpeakersChange]);
 
   useEffect(() => {
-    void AudioSession.configureAudio({
-      android: {
-        preferredOutputList: ['speaker', 'earpiece'],
-        audioTypeOptions: AndroidAudioTypePresets.communication,
-      },
-      ios: {
-        defaultOutput: 'speaker',
-      },
-    }).catch(() => undefined);
-    void AudioSession.startAudioSession().catch(() => undefined);
-    return () => {
-      void AudioSession.stopAudioSession().catch(() => undefined);
+    if (!room || !onParticipantsChange) return;
+    const syncParticipants = () => {
+      const next = new Set<string>();
+      if (room.localParticipant?.identity) {
+        next.add(room.localParticipant.identity);
+      }
+      room.remoteParticipants?.forEach((p) => {
+        if (p?.identity) next.add(p.identity);
+      });
+      onParticipantsChange(next);
     };
-  }, []);
+    syncParticipants();
+    room.on(RoomEvent.ParticipantConnected, syncParticipants);
+    room.on(RoomEvent.ParticipantDisconnected, syncParticipants);
+    room.on(RoomEvent.ConnectionStateChanged, syncParticipants);
+    return () => {
+      room.off(RoomEvent.ParticipantConnected, syncParticipants);
+      room.off(RoomEvent.ParticipantDisconnected, syncParticipants);
+      room.off(RoomEvent.ConnectionStateChanged, syncParticipants);
+      onParticipantsChange(new Set());
+    };
+  }, [room, onParticipantsChange]);
 
   useEffect(() => {
-    const outDevice = speakerOn
-      ? Platform.OS === 'ios'
-        ? 'force_speaker'
-        : 'speaker'
-      : Platform.OS === 'ios'
-        ? 'default'
-        : 'earpiece';
-    void AudioSession.selectAudioOutput(outDevice).catch(() => undefined);
+    let active = true;
+    const syncAudioRoute = async () => {
+      if (Platform.OS === 'ios') {
+        const outDevice = speakerOn ? 'force_speaker' : 'default';
+        await AudioSession.selectAudioOutput(outDevice).catch(() => undefined);
+        return;
+      }
+      const outputs = await AudioSession.getAudioOutputs().catch(() => [] as string[]);
+      if (!active) return;
+      if (outputs.includes('bluetooth')) {
+        await AudioSession.selectAudioOutput('bluetooth').catch(() => undefined);
+      } else if (outputs.includes('headset')) {
+        await AudioSession.selectAudioOutput('headset').catch(() => undefined);
+      } else {
+        await AudioSession.selectAudioOutput(speakerOn ? 'speaker' : 'earpiece').catch(() => undefined);
+      }
+    };
+    void syncAudioRoute();
     void AudioSession.setDefaultRemoteAudioTrackVolume(speakerOn ? 1 : 0).catch(() => undefined);
 
     const applyRemoteVolume = () => {
@@ -181,9 +209,14 @@ function LiveKitMediaSync({
     };
 
     applyRemoteVolume();
-    if (!room) return;
+    if (!room) {
+      return () => {
+        active = false;
+      };
+    }
     room.on(RoomEvent.TrackSubscribed, applyRemoteVolume);
     return () => {
+      active = false;
       room.off(RoomEvent.TrackSubscribed, applyRemoteVolume);
     };
   }, [room, speakerOn]);
@@ -217,7 +250,9 @@ function LiveKitMediaSync({
         });
       }
     } else {
-      void localParticipant.setMicrophoneEnabled(true, captureOpts).catch(() => undefined);
+      void localParticipant.setMicrophoneEnabled(true, captureOpts).catch((err) => {
+        console.warn('[LiveKit] setMicrophoneEnabled failed:', err);
+      });
       if (micPub?.track) {
         void micPub.track.unmute();
       }
@@ -382,6 +417,7 @@ export default function VoiceRoomScreen() {
   const [programs, setPrograms] = useState<ProgramItem[]>(INITIAL_PROGRAMS);
   const [votedProgramId, setVotedProgramId] = useState<string | null>(null);
   const [micMuted, setMicMuted] = useState(false);
+  const [livekitParticipantIds, setLivekitParticipantIds] = useState<Set<string>>(() => new Set());
 
   const chatScrollRef = useRef<ScrollView>(null);
   const allowExitRef = useRef(false);
@@ -396,6 +432,7 @@ export default function VoiceRoomScreen() {
     setMessages,
     sendChat,
     mySeatNo,
+    seatSettledSeq,
     roomJoined,
     roomError,
     resolvedHostId,
@@ -459,6 +496,37 @@ export default function VoiceRoomScreen() {
     });
     return unsubscribe;
   }, [confirmEndLiveRoom, isRoomHost, navigation]);
+
+  const [audioSessionReady, setAudioSessionReady] = useState(false);
+
+  // Manage AudioSession at screen level so sub->pub LiveKitRoom remounts do not race start/stop
+  useEffect(() => {
+    let mounted = true;
+    const initAudioSession = async () => {
+      try {
+        await AudioSession.configureAudio({
+          android: {
+            preferredOutputList: ['bluetooth', 'headset', 'speaker', 'earpiece'],
+            audioTypeOptions: AndroidAudioTypePresets.communication,
+          },
+          ios: {
+            defaultOutput: 'speaker',
+          },
+        });
+        await AudioSession.startAudioSession();
+      } catch {
+        // Keep LiveKit connection resilient if native AudioSession throws a non-fatal warning
+      } finally {
+        if (mounted) setAudioSessionReady(true);
+      }
+    };
+    void initAudioSession();
+    return () => {
+      mounted = false;
+      setAudioSessionReady(false);
+      void AudioSession.stopAudioSession().catch(() => undefined);
+    };
+  }, []);
 
   // 2. LiveKit Room Hook
   const {
@@ -537,6 +605,7 @@ export default function VoiceRoomScreen() {
   // 3. Room Seats Interaction Hook
   const {
     handleSeatPress,
+    switchingSeatNo,
     toggleSeatLock,
     toggleSeatMute,
     removeFromSeat,
@@ -547,6 +616,7 @@ export default function VoiceRoomScreen() {
   } = useRoomSeats({
     roomId: route.params.roomId,
     mySeatNo,
+    seatSettledSeq,
     participantId,
     user,
     seats,
@@ -560,15 +630,34 @@ export default function VoiceRoomScreen() {
   const {
     pkStatus,
     pkMode,
+    challengerId,
+    challengerName,
+    opponentId,
     opponentName,
+    opponentAvatar,
     redScore,
     blueScore,
     fourWaySquads,
     fourWayTargetIdx,
+    supporters,
+    lastScoreEvent,
+    countdownSeconds,
     secondsLeft,
     is2xBuff,
+    winner,
+    pendingRequest,
+    lastOpponent,
+    resultDismissed,
+    pkPickerVisible,
+    setPkPickerVisible,
     setFourWayTarget,
     togglePK,
+    sendPKRequest,
+    cancelPKRequest,
+    acceptPKRequest,
+    rejectPKRequest,
+    rematchPK,
+    closeResultModal,
   } = useRoomPK({
     roomId: route.params.roomId,
     roomTitle: route.params.title,
@@ -695,21 +784,30 @@ export default function VoiceRoomScreen() {
 
   const isVideoActive = isVideoRoom || (pkStatus === 'running' && pkMode === 'video');
 
+  const [permissionDenied, setPermissionDenied] = useState(false);
+
   useEffect(() => {
-    if (mySeatNo === null) return;
+    if (mySeatNo === null) {
+      setPermissionDenied(false);
+      return;
+    }
     let active = true;
     void (async () => {
       const hasAudio = await requestAndroidPermission('audio');
       if (!active) return;
+      let denied = false;
       if (!hasAudio) {
         setMicMuted(true);
+        denied = true;
       }
       if (isVideoActive && camOn) {
         const hasCam = await requestAndroidPermission('camera');
         if (active && !hasCam) {
           setCamOn(false);
+          denied = true;
         }
       }
+      if (active) setPermissionDenied(denied);
     })();
     return () => {
       active = false;
@@ -728,46 +826,133 @@ export default function VoiceRoomScreen() {
   const fourWayRanks = [...fourWaySquads].sort((a, b) => b.score - a.score).map((s) => s.id);
   const wallpaper = ROOM_WALLPAPERS[wallpaperIdx] ?? ROOM_WALLPAPERS[0];
 
-  const seatRecipientOptions = seats
-    .filter((s) => s.userId && s.userId !== user?.id && s.userId !== participantId)
-    .map((s) => ({
-      id: s.userId,
-      name: s.userName,
-      badge: s.seatNo === 1 ? 'HOST' : `SEAT #${s.seatNo}`,
-      accentColor: s.seatNo === 1 ? '#F5D08A' : '#CBD5E1',
-      pkSide:
-        pkStatus === 'running' && (pkMode === 'voice' || pkMode === 'video')
-          ? s.seatNo === 1
-            ? ('red' as const)
-            : ('blue' as const)
-          : undefined,
-      fourWayIdx:
-        pkStatus === 'running' && pkMode === 'fourway' && s.seatNo >= 1 && s.seatNo <= 4
-          ? s.seatNo - 1
-          : undefined,
-    }));
+  const isPk1v1Active =
+    (pkStatus === 'running' || pkStatus === 'countdown') &&
+    (pkMode === 'voice' || pkMode === 'video');
+  const pkRoleInfo = useMemo(
+    () =>
+      resolvePkRole({
+        userId: user?.id || participantId,
+        hostUserId,
+        isPk1v1Active,
+        challengerId,
+        opponentId,
+        mySeatNo,
+      }),
+    [user?.id, participantId, hostUserId, isPk1v1Active, challengerId, opponentId, mySeatNo],
+  );
+  const pkLayout = useMemo(
+    () =>
+      computePkStageLayout({
+        width,
+        height,
+        topInset: insets.top,
+        bottomInset: insets.bottom,
+        hasNotice: Boolean(roomNotice),
+        hasSupporters: Boolean(supporters?.red?.length || supporters?.blue?.length),
+      }),
+    [width, height, insets.top, insets.bottom, roomNotice, supporters],
+  );
+  const occupiedVideoCount = useMemo(
+    () => Math.max(1, effectiveSeats.filter((s) => Boolean(s.userId)).length),
+    [effectiveSeats],
+  );
+  const voiceLayoutResult = useMemo(
+    () =>
+      computeVoiceRoomLayout({
+        width,
+        height,
+        topInset: insets.top,
+        bottomInset: insets.bottom,
+        totalSeats,
+        hasNotice: Boolean(roomNotice),
+        hasAudienceStrip: true,
+      }),
+    [width, height, insets.top, insets.bottom, totalSeats, roomNotice],
+  );
+  const videoLayoutResult = useMemo(
+    () =>
+      computeVideoRoomLayout({
+        width,
+        height,
+        topInset: insets.top,
+        bottomInset: insets.bottom,
+        activeParticipantCount: occupiedVideoCount,
+        hasNotice: Boolean(roomNotice),
+      }),
+    [width, height, insets.top, insets.bottom, occupiedVideoCount, roomNotice],
+  );
+  const { pkContext, recipientOptions } = useMemo(() => {
+    const cameraTrackParticipantIds = new Set<string>();
+    for (const t of cameraTracks) {
+      const identity = t?.participant?.identity;
+      if (identity) cameraTrackParticipantIds.add(identity);
+    }
+    return buildPkGiftState({
+      isPk1v1Active,
+      pkMode,
+      pkStatus,
+      challengerId,
+      challengerName,
+      opponentId,
+      opponentName,
+      opponentAvatar,
+      hostUserId,
+      hostName,
+      hostAvatar: currentRoom?.hostAvatar,
+      seats: effectiveSeats,
+      listenersList,
+      livekitParticipantIds,
+      cameraTrackParticipantIds,
+      currentUserId: user?.id,
+      participantId,
+    });
+  }, [
+    isPk1v1Active,
+    pkMode,
+    pkStatus,
+    challengerId,
+    challengerName,
+    opponentId,
+    opponentName,
+    opponentAvatar,
+    hostUserId,
+    hostName,
+    currentRoom?.hostAvatar,
+    effectiveSeats,
+    listenersList,
+    livekitParticipantIds,
+    cameraTracks,
+    user?.id,
+    participantId,
+  ]);
 
-  const recipientOptions =
-    hostUserId &&
-      hostUserId !== user?.id &&
-      hostUserId !== participantId &&
-      !seatRecipientOptions.some((o) => o.id === hostUserId)
-      ? [
-        {
-          id: hostUserId,
-          name: hostName,
-          badge: 'HOST',
-          accentColor: '#F5D08A',
-          pkSide:
-            pkStatus === 'running' && (pkMode === 'voice' || pkMode === 'video')
-              ? ('red' as const)
-              : undefined,
-          fourWayIdx:
-            pkStatus === 'running' && pkMode === 'fourway' ? 0 : undefined,
-        },
-        ...seatRecipientOptions,
-      ]
-      : seatRecipientOptions;
+  useEffect(() => {
+    if (!__DEV__ || !giftModalVisible || !isPk1v1Active) return;
+    console.info('[PK-GIFT] state', {
+      challengerId,
+      opponentId,
+      pkContext,
+      recipientOptions: recipientOptions.map((o) => ({
+        id: o.id,
+        pkSide: o.pkSide,
+        available: o.available,
+      })),
+      seatUserIds: effectiveSeats.filter((s) => s.userId).map((s) => ({ seatNo: s.seatNo, userId: s.userId })),
+      listenerUserIds: listenersList.map((l) => l.userId),
+      livekitParticipantIds: Array.from(livekitParticipantIds),
+    });
+  }, [
+    giftModalVisible,
+    isPk1v1Active,
+    challengerId,
+    opponentId,
+    pkContext,
+    recipientOptions,
+    effectiveSeats,
+    listenersList,
+    livekitParticipantIds,
+  ]);
 
   return (
     <KeyboardAvoidingView
@@ -796,7 +981,7 @@ export default function VoiceRoomScreen() {
               key={`${route.params.roomId}:${lkCanPublish ? 'pub' : 'sub'}`}
               serverUrl={ENV.LIVEKIT_URL}
               token={lkToken}
-              connect
+              connect={audioSessionReady}
               audioVolume={speakerOn ? 1 : 0}
               options={LIVEKIT_ROOM_OPTIONS}
               audio={
@@ -827,6 +1012,7 @@ export default function VoiceRoomScreen() {
                 facingMode={facingMode}
                 onConnectionStateChange={handleRoomStateChange}
                 onActiveSpeakersChange={setActiveSpeakerIds}
+                onParticipantsChange={setLivekitParticipantIds}
               />
               <LiveKitTrackBridge onTracksChange={setCameraTracks} />
             </LiveKitRoom>
@@ -842,6 +1028,9 @@ export default function VoiceRoomScreen() {
             hostSpeaking={Boolean(effectiveSeats[0]?.speaking)}
             isRoomHost={isRoomHost}
             isGameRoom={isGameRoom}
+            category={route.params.category || currentRoom?.category}
+            language={currentRoom?.lang}
+            isFamilyOnly={Boolean(currentRoom?.isFamilyOnly)}
             activeBgm={activeBgm}
             following={following}
             liveListeners={liveListeners}
@@ -885,41 +1074,19 @@ export default function VoiceRoomScreen() {
             </View>
           ) : null}
 
-          {roomError ? (
-            <View style={styles.connectingOverlay}>
-              <Text style={[styles.connectingText, { color: '#F87171' }]} numberOfLines={2}>
-                {roomError}
-              </Text>
-              <TouchableOpacity
-                onPress={() => {
-                  if (navigation.canGoBack()) navigation.goBack();
-                  else navigation.navigate('Explore' as never);
-                }}
-                style={styles.retryPill}
-              >
-                <Text style={styles.retryPillText}>Exit</Text>
-              </TouchableOpacity>
-            </View>
-          ) : lkStatus === 'error' ? (
-            <View style={styles.connectingOverlay}>
-              <Text style={[styles.connectingText, { color: '#F87171' }]} numberOfLines={2}>
-                {lkError || 'Audio connection failed'}
-              </Text>
-              <TouchableOpacity onPress={retryLiveKit} style={styles.retryPill}>
-                <Text style={styles.retryPillText}>Retry</Text>
-              </TouchableOpacity>
-            </View>
-          ) : lkStatus === 'reconnecting' ? (
-            <View style={styles.connectingOverlay}>
-              <ActivityIndicator color="#F5D08A" size="small" />
-              <Text style={styles.connectingText}>Reconnecting audio...</Text>
-            </View>
-          ) : !lkToken || lkStatus === 'connecting' || !roomJoined ? (
-            <View style={styles.connectingOverlay}>
-              <ActivityIndicator color="#F5D08A" size="small" />
-              <Text style={styles.connectingText}>Connecting to room...</Text>
-            </View>
-          ) : null}
+          <RoomConnectionBanner
+            roomError={roomError}
+            roomJoined={roomJoined}
+            lkToken={lkToken}
+            lkStatus={lkStatus}
+            lkError={lkError}
+            permissionDenied={permissionDenied}
+            onRetry={retryLiveKit}
+            onExit={() => {
+              if (navigation.canGoBack()) navigation.goBack();
+              else navigation.navigate('Explore' as never);
+            }}
+          />
 
           {/* PK Battle Bar */}
           <PKBar
@@ -930,12 +1097,22 @@ export default function VoiceRoomScreen() {
             fourWaySquads={fourWaySquads}
             fourWayTargetIdx={fourWayTargetIdx}
             fourWayRanks={fourWayRanks}
+            supporters={supporters}
+            lastScoreEvent={lastScoreEvent}
             secondsLeft={secondsLeft}
             is2xBuff={is2xBuff}
             buffPulse={buffPulse}
+            challengerId={challengerId}
+            challengerName={challengerName}
+            opponentId={opponentId}
             opponentName={opponentName}
+            opponentAvatar={opponentAvatar}
             hostName={hostName}
             isRoomHost={isRoomHost}
+            isRedFighter={pkRoleInfo.isRedFighter}
+            isBlueFighter={pkRoleInfo.isBlueFighter}
+            isLandscape={pkLayout.isLandscape}
+            pkVideoTileHeight={pkLayout.pkVideoTileHeight}
             camOn={camOn}
             setCamOn={setCamOn}
             cameraTracks={cameraTracks}
@@ -950,7 +1127,7 @@ export default function VoiceRoomScreen() {
             isShort={isShort}
           />
 
-          {/* Video Live Stage (Solo / 4-Cam Grid / Panel) */}
+          {/* Video Live Stage (Adaptive 1 / Split / 2x2 / Paginated) */}
           {isVideoRoom && pkStatus !== 'running' ? (
             <VideoStage
               videoLayout={videoLayout}
@@ -960,11 +1137,13 @@ export default function VoiceRoomScreen() {
               participantId={participantId}
               camOn={camOn}
               facingMode={facingMode}
-              onToggleCam={() => void handleToggleCam()}
-              onFlipCam={toggleCameraFacing}
               cameraTracks={cameraTracks}
               onSeatPress={handleSeatPress}
-              isShort={isShort}
+              stageHeight={videoLayoutResult.stageHeight}
+              tileHeight={videoLayoutResult.tileHeight}
+              gridModeOverride={videoLayoutResult.gridMode}
+              isLandscape={videoLayoutResult.isLandscape}
+              lkStatus={lkStatus}
             />
           ) : null}
 
@@ -981,6 +1160,15 @@ export default function VoiceRoomScreen() {
               equippedMicWave={equippedMicWave}
               speakPulse={speakPulse}
               seatReactions={seatReactions}
+              seatGridMaxHeight={voiceLayoutResult.seatGridMaxHeight}
+              colsOverride={voiceLayoutResult.cols}
+              seatGapOverride={voiceLayoutResult.seatGap}
+              seatCircleSizeOverride={voiceLayoutResult.seatCircleSize}
+              hostAvatarSizeOverride={voiceLayoutResult.hostAvatarSize}
+              listenersCount={liveListeners}
+              listenersPreview={listenersList}
+              switchingSeatNo={switchingSeatNo}
+              onOpenListeners={() => setListenersVisible(true)}
               onSeatPress={handleSeatPress}
               onSeatLongPress={toggleSeatLock}
             />
@@ -999,6 +1187,13 @@ export default function VoiceRoomScreen() {
             blockedUserIds={blockedUserIds}
             user={user}
             equippedChatBubble={equippedChatBubble}
+            chatAreaHeight={
+              pkStatus === 'running' && pkMode === 'video'
+                ? pkLayout.chatAreaHeight
+                : isVideoRoom
+                  ? videoLayoutResult.chatAreaHeight
+                  : voiceLayoutResult.chatAreaHeight
+            }
           />
 
           {/* Bottom Dock */}
@@ -1007,6 +1202,14 @@ export default function VoiceRoomScreen() {
             isOnSeat={mySeatNo !== null}
             speakerOn={speakerOn}
             isRoomHost={isRoomHost}
+            canSendGifts={pkRoleInfo.canSendGifts}
+            pkRoleLabel={
+              pkRoleInfo.isRedFighter
+                ? 'RED TEAM'
+                : pkRoleInfo.isBlueFighter
+                  ? 'BLUE TEAM'
+                  : undefined
+            }
             isVideoRoom={isVideoRoom}
             camOn={camOn}
             pkStatus={pkStatus}
@@ -1018,6 +1221,7 @@ export default function VoiceRoomScreen() {
             onMicQueue={() => setMicQueueVisible(true)}
             onTogglePK={togglePK}
             onOpenGiftTray={() => {
+              if (!pkRoleInfo.canSendGifts) return;
               setGiftRecipient(recipientOptions[0]?.id || recipientOptions[0]?.name || hostName);
               setGiftModalVisible(true);
             }}
@@ -1043,9 +1247,38 @@ export default function VoiceRoomScreen() {
         roomId={route.params.roomId}
         giftRecipient={giftRecipient}
         recipientOptions={recipientOptions}
+        pkContext={pkContext}
+        isVideoStage={isVideoRoom || (pkStatus === 'running' && pkMode === 'video')}
         vipEntryBanner={vipEntryBanner}
         onCloseGiftModal={() => setGiftModalVisible(false)}
         onGiftSent={handleGiftSent}
+      />
+
+      {/* PK Request, Countdown & Result Modals */}
+      <PKModals
+        pickerVisible={pkPickerVisible}
+        onClosePicker={() => setPkPickerVisible(false)}
+        seats={effectiveSeats}
+        listenersList={listenersList}
+        participantId={participantId}
+        isVideoRoom={isVideoRoom}
+        onSendRequest={sendPKRequest}
+        pendingRequest={pendingRequest}
+        onCancelRequest={cancelPKRequest}
+        onAcceptRequest={acceptPKRequest}
+        onRejectRequest={rejectPKRequest}
+        pkStatus={pkStatus}
+        countdownSeconds={countdownSeconds}
+        hostName={hostName}
+        opponentName={opponentName}
+        redScore={redScore}
+        blueScore={blueScore}
+        winner={winner}
+        resultDismissed={resultDismissed}
+        isRoomHost={isRoomHost}
+        lastOpponent={lastOpponent}
+        onRematch={rematchPK}
+        onCloseResult={closeResultModal}
       />
 
       {/* Seat Options Modal */}
@@ -1085,7 +1318,9 @@ export default function VoiceRoomScreen() {
 
             {selectedSeat?.userId ? (
               <View style={styles.sheetActionsGroup}>
-                {selectedSeat.userId !== user?.id && selectedSeat.userId !== participantId ? (
+                {pkRoleInfo.canSendGifts &&
+                selectedSeat.userId !== user?.id &&
+                selectedSeat.userId !== participantId ? (
                   <TouchableOpacity
                     style={styles.sheetActionItem}
                     onPress={() => {

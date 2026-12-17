@@ -1,11 +1,14 @@
-import React, { memo } from 'react';
+import React, { memo, useEffect, useMemo, useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
-import { Video, VideoOff, Coins, MicOff, SwitchCamera } from 'lucide-react-native';
+import { Video, VideoOff, Coins, MicOff, ChevronLeft, ChevronRight } from 'lucide-react-native';
 import { LinearGradient } from '../../../components/LinearGradient';
 import LiveVideoTile, { CameraTrackRef } from './LiveVideoTile';
 import { SEAT_AVATARS } from '../constants';
 import { SeatInfo } from '../types';
 import { VideoLayoutMode } from '../../../types';
+import { VideoGridMode } from '../utils/roomLayout';
+import { LiveKitConnectionStatus } from '../hooks/useLiveKitRoom';
+import { COLORS } from '../../../theme/tokens';
 
 function formatSeatCoins(coins?: number): string {
   if (!coins || coins <= 0) return '0';
@@ -21,260 +24,210 @@ interface VideoStageProps {
   participantId: string;
   camOn: boolean;
   facingMode?: 'user' | 'environment';
-  onToggleCam: () => void;
-  onFlipCam?: () => void;
   cameraTracks: CameraTrackRef[];
   onSeatPress: (seat: SeatInfo) => void;
-  isShort?: boolean;
+  stageHeight?: number;
+  tileHeight?: number;
+  gridModeOverride?: VideoGridMode;
+  isLandscape?: boolean;
+  lkStatus?: LiveKitConnectionStatus;
 }
 
+const PAGE_SIZE = 4;
+
 export const VideoStage = memo(function VideoStage({
-  videoLayout,
   seats,
   mySeatNo,
   hostName,
   participantId,
   camOn,
   facingMode = 'user',
-  onToggleCam,
-  onFlipCam,
   cameraTracks,
   onSeatPress,
-  isShort = false,
+  stageHeight,
+  tileHeight = 160,
+  gridModeOverride,
+  isLandscape = false,
+  lkStatus,
 }: VideoStageProps) {
+  const occupiedSeats = useMemo(() => {
+    const active = seats.filter((s) => Boolean(s.userId));
+    if (active.length > 0) return active;
+    return seats[0] ? [seats[0]] : [];
+  }, [seats]);
+
+  const totalPages = Math.max(1, Math.ceil(occupiedSeats.length / PAGE_SIZE));
+  const [page, setPage] = useState(0);
+
+  useEffect(() => {
+    if (page >= totalPages) {
+      setPage(Math.max(0, totalPages - 1));
+    }
+  }, [page, totalPages]);
+
+  const gridMode: VideoGridMode =
+    gridModeOverride ??
+    (occupiedSeats.length <= 1
+      ? 'single'
+      : occupiedSeats.length === 2
+        ? 'split'
+        : occupiedSeats.length <= 4
+          ? 'grid2x2'
+          : 'paginated');
+
+  const visibleSeats = useMemo(() => {
+    if (gridMode === 'paginated') {
+      const start = page * PAGE_SIZE;
+      return occupiedSeats.slice(start, start + PAGE_SIZE);
+    }
+    return occupiedSeats.slice(0, PAGE_SIZE);
+  }, [gridMode, occupiedSeats, page]);
+
+  const hasActiveTrack = (seat: SeatInfo, isMe: boolean): boolean => {
+    if (isMe && !camOn) return false;
+    const track = cameraTracks.find((t) =>
+      isMe
+        ? t.participant.isLocal
+        : seat.userId
+          ? t.participant.identity === seat.userId
+          : false,
+    );
+    return Boolean(track && !track.publication?.isMuted);
+  };
+
+  const renderTile = (seat: SeatInfo, idx: number, singleFull: boolean) => {
+    const isHost = seat.seatNo === 1;
+    const isMe = seat.seatNo === mySeatNo || (Boolean(seat.userId) && seat.userId === participantId);
+    const activeCam = hasActiveTrack(seat, isMe);
+    const displayName = isHost ? hostName : isMe ? 'You' : seat.userName;
+    const fallbackUri = seat.avatar || SEAT_AVATARS[idx % SEAT_AVATARS.length];
+
+    return (
+      <TouchableOpacity
+        key={seat.userId ? `user:${seat.userId}` : `seat:${seat.seatNo}`}
+        activeOpacity={0.88}
+        onPress={() => onSeatPress(seat)}
+        style={[
+          singleFull ? styles.singleTile : gridMode === 'split' && !isLandscape ? styles.splitPortraitTile : styles.gridTile,
+          { height: tileHeight },
+          isHost && styles.hostBorder,
+          seat.speaking && styles.speakingBorder,
+        ]}
+      >
+        {seat.userId ? (
+          <>
+            <LiveVideoTile
+              fallbackUri={fallbackUri}
+              camOn={isMe ? camOn : true}
+              style={styles.videoFeedImg}
+              cameraTracks={cameraTracks}
+              participantId={seat.userId}
+              isLocalSeat={isMe}
+              mirror={isMe && facingMode === 'user'}
+            />
+            {!activeCam ? (
+              <View style={styles.camOffOverlay}>
+                <View style={styles.camOffBadge}>
+                  <VideoOff size={12} color="#E2E8F0" />
+                  <Text style={styles.camOffBadgeText}>Camera Off</Text>
+                </View>
+              </View>
+            ) : null}
+            <LinearGradient
+              colors={['rgba(5,5,10,0.35)', 'transparent', 'rgba(5,5,10,0.88)']}
+              style={StyleSheet.absoluteFillObject}
+            />
+            <View style={styles.tileMetaRow}>
+              <View style={styles.tileNameRow}>
+                {isHost ? <Text style={styles.hostCrown}>👑</Text> : null}
+                <Text style={styles.tileName} numberOfLines={1}>
+                  {displayName}
+                </Text>
+                {seat.muted ? <MicOff size={11} color="#F87171" /> : null}
+              </View>
+              <View style={styles.coinsPill}>
+                <Coins size={9} color={COLORS.goldSoft} />
+                <Text style={styles.coinsText}>{formatSeatCoins(seat.coinsEarned)}</Text>
+              </View>
+            </View>
+          </>
+        ) : (
+          <View style={styles.emptyTileBox}>
+            <Video size={18} color={COLORS.goldSoft} />
+            <Text style={styles.emptyTileText}>Tap to Join Video</Text>
+          </View>
+        )}
+      </TouchableOpacity>
+    );
+  };
+
   return (
-    <View style={styles.videoStageCard}>
+    <View style={[styles.videoStageCard, stageHeight ? { maxHeight: stageHeight } : undefined]}>
       <View style={styles.videoStageBar}>
-        <View style={styles.videoLivePill}>
-          <View style={styles.videoLiveDot} />
-          <Text style={styles.videoLiveLabel}>VIDEO LIVE</Text>
+        <View style={styles.stageLeft}>
+          <View style={styles.videoLivePill}>
+            <View style={styles.videoLiveDot} />
+            <Text style={styles.videoLiveLabel}>VIDEO LIVE</Text>
+          </View>
+          <Text style={styles.participantCountText}>
+            {occupiedSeats.length} {occupiedSeats.length === 1 ? 'Host' : 'On Stage'}
+          </Text>
+          {lkStatus === 'reconnecting' ? (
+            <Text style={styles.reconnectingText}>Reconnecting...</Text>
+          ) : null}
         </View>
 
-        {mySeatNo !== null ? (
-          <View style={styles.camControlsRow}>
-            {onFlipCam && camOn ? (
-              <TouchableOpacity
-                onPress={onFlipCam}
-                style={styles.camToggleBtn}
-                accessibilityRole="button"
-                accessibilityLabel="Switch camera"
-              >
-                <SwitchCamera size={12} color="#F8FAFC" />
-              </TouchableOpacity>
-            ) : null}
+        {totalPages > 1 ? (
+          <View style={styles.paginationRow}>
             <TouchableOpacity
-              onPress={onToggleCam}
-              style={styles.camToggleBtn}
+              onPress={() => setPage((p) => Math.max(0, p - 1))}
+              disabled={page === 0}
+              style={[styles.pageBtn, page === 0 && { opacity: 0.4 }]}
               accessibilityRole="button"
-              accessibilityLabel={camOn ? 'Turn off camera' : 'Turn on camera'}
+              accessibilityLabel="Previous video page"
             >
-              {camOn ? <Video size={12} color="#F8FAFC" /> : <VideoOff size={12} color="#F87171" />}
+              <ChevronLeft size={13} color={COLORS.goldSoft} />
+            </TouchableOpacity>
+            <Text style={styles.pageText}>
+              {page + 1}/{totalPages}
+            </Text>
+            <TouchableOpacity
+              onPress={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+              disabled={page >= totalPages - 1}
+              style={[styles.pageBtn, page >= totalPages - 1 && { opacity: 0.4 }]}
+              accessibilityRole="button"
+              accessibilityLabel="Next video page"
+            >
+              <ChevronRight size={13} color={COLORS.goldSoft} />
             </TouchableOpacity>
           </View>
         ) : null}
       </View>
 
-      {videoLayout === 'solo' ? (
-        <TouchableOpacity
-          activeOpacity={0.9}
-          onPress={() => seats[0] && onSeatPress(seats[0])}
-          style={[
-            styles.soloCamFrame,
-            isShort && { height: 150 },
-            seats[0]?.speaking && styles.tileSpeakingBorder,
-          ]}
-        >
-          {mySeatNo === 1 && !camOn ? (
-            <View style={styles.camOffBox}>
-              <VideoOff size={26} color="#64748B" />
-              <Text style={styles.camOffText}>Host camera paused</Text>
-            </View>
-          ) : (
-            <LiveVideoTile
-              fallbackUri={seats[0]?.avatar || SEAT_AVATARS[0]}
-              camOn={mySeatNo === 1 ? camOn : true}
-              style={styles.videoFeedImg}
-              cameraTracks={cameraTracks}
-              participantId={seats[0]?.userId}
-              isLocalSeat={mySeatNo === 1 || seats[0]?.userId === participantId}
-              mirror={facingMode === 'user' && (mySeatNo === 1 || seats[0]?.userId === participantId)}
-            />
-          )}
-          <LinearGradient
-            colors={['rgba(5,6,10,0.45)', 'transparent', 'rgba(5,6,10,0.9)']}
-            style={StyleSheet.absoluteFillObject}
-          />
-          <View style={styles.videoBottomMeta}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 1 }}>
-              <Text style={styles.videoHostName} numberOfLines={1}>👑 {hostName}</Text>
-              {seats[0]?.muted ? <MicOff size={11} color="#F87171" /> : null}
-            </View>
-            <View style={styles.seatCoinsPill}>
-              <Coins size={9} color="#F5D08A" />
-              <Text style={styles.seatCoinsText}>{formatSeatCoins(seats[0]?.coinsEarned)}</Text>
-            </View>
-          </View>
-        </TouchableOpacity>
-      ) : videoLayout === 'panel' ? (
-        <View style={styles.panelWrap}>
-          <TouchableOpacity
-            activeOpacity={0.9}
-            onPress={() => seats[0] && onSeatPress(seats[0])}
-            style={[
-              styles.panelMainCam,
-              isShort && { height: 112 },
-              seats[0]?.speaking && styles.tileSpeakingBorder,
-            ]}
-          >
-            {mySeatNo === 1 && !camOn ? (
-              <View style={styles.camOffBox}>
-                <VideoOff size={22} color="#64748B" />
-                <Text style={styles.camOffText}>Camera off</Text>
-              </View>
-            ) : (
-              <LiveVideoTile
-                fallbackUri={seats[0]?.avatar || SEAT_AVATARS[0]}
-                camOn={mySeatNo === 1 ? camOn : true}
-                style={styles.videoFeedImg}
-                cameraTracks={cameraTracks}
-                participantId={seats[0]?.userId}
-                isLocalSeat={mySeatNo === 1 || seats[0]?.userId === participantId}
-                mirror={facingMode === 'user' && (mySeatNo === 1 || seats[0]?.userId === participantId)}
-              />
-            )}
-            <LinearGradient
-              colors={['transparent', 'rgba(5,6,10,0.88)']}
-              style={StyleSheet.absoluteFillObject}
-            />
-            <View style={styles.videoBottomMeta}>
-              <Text style={styles.videoHostName}>👑 {hostName}</Text>
-              <Text style={styles.seatCoinsText}>{formatSeatCoins(seats[0]?.coinsEarned)}</Text>
-            </View>
-          </TouchableOpacity>
-          <View style={styles.panelGuestRow}>
-            {seats.slice(1, 4).map((seat, idx) => {
-              const isMe = seat.seatNo === mySeatNo;
-              return (
-                <TouchableOpacity
-                  key={seat.seatNo}
-                  activeOpacity={0.85}
-                  onPress={() => onSeatPress(seat)}
-                  style={[
-                    styles.panelGuestTile,
-                    seat.speaking && styles.tileSpeakingBorder,
-                  ]}
-                >
-                  {seat.userId ? (
-                    <>
-                      {isMe && !camOn ? (
-                        <View style={styles.camOffBox}>
-                          <VideoOff size={16} color="#64748B" />
-                        </View>
-                      ) : (
-                        <LiveVideoTile
-                          fallbackUri={seat.avatar || SEAT_AVATARS[(idx + 1) % SEAT_AVATARS.length]}
-                          camOn={isMe ? camOn : true}
-                          style={styles.videoFeedImg}
-                          cameraTracks={cameraTracks}
-                          participantId={seat.userId}
-                          isLocalSeat={isMe}
-                          mirror={isMe && facingMode === 'user'}
-                        />
-                      )}
-                      <LinearGradient
-                        colors={['transparent', 'rgba(5,6,10,0.88)']}
-                        style={StyleSheet.absoluteFillObject}
-                      />
-                      <View style={styles.videoBottomMeta}>
-                        <Text style={styles.videoGuestName} numberOfLines={1}>
-                          {isMe ? 'You' : seat.userName}
-                        </Text>
-                        {seat.muted ? <MicOff size={10} color="#F87171" /> : null}
-                      </View>
-                    </>
-                  ) : (
-                    <View style={styles.joinCamBox}>
-                      <Video size={14} color="#F5D08A" />
-                      <Text style={styles.joinCamText}>+ Join</Text>
-                    </View>
-                  )}
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </View>
-      ) : (
-        <View style={styles.fourWayGrid}>
-          {seats.slice(0, 4).map((seat, idx) => {
-            const isHost = seat.seatNo === 1;
-            const isMe = seat.seatNo === mySeatNo;
-            return (
-              <TouchableOpacity
-                key={seat.seatNo}
-                activeOpacity={0.86}
-                onPress={() => onSeatPress(seat)}
-                style={[
-                  styles.fourWayTile,
-                  isHost && styles.fourWayTileActive,
-                  seat.speaking && styles.tileSpeakingBorder,
-                ]}
-              >
-                {seat.userId ? (
-                  <>
-                    {isMe && !camOn ? (
-                      <View style={styles.camOffBox}>
-                        <VideoOff size={18} color="#64748B" />
-                        <Text style={styles.camOffText}>Cam off</Text>
-                      </View>
-                    ) : (
-                      <LiveVideoTile
-                        fallbackUri={seat.avatar || SEAT_AVATARS[idx % SEAT_AVATARS.length]}
-                        camOn={isMe ? camOn : true}
-                        style={styles.videoFeedImg}
-                        cameraTracks={cameraTracks}
-                        participantId={seat.userId}
-                        isLocalSeat={isMe}
-                        mirror={isMe && facingMode === 'user'}
-                      />
-                    )}
-                    <LinearGradient
-                      colors={['rgba(5,6,10,0.45)', 'transparent', 'rgba(5,6,10,0.88)']}
-                      style={StyleSheet.absoluteFillObject}
-                    />
-                    <View style={styles.videoBottomMeta}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1 }}>
-                        <Text style={styles.videoHostName} numberOfLines={1}>
-                          {isHost ? `👑 ${hostName}` : isMe ? 'You' : seat.userName}
-                        </Text>
-                        {seat.muted ? <MicOff size={10} color="#F87171" /> : null}
-                      </View>
-                      <Text style={styles.fourWayScore}>{formatSeatCoins(seat.coinsEarned)}</Text>
-                    </View>
-                  </>
-                ) : (
-                  <View style={styles.joinCamBox}>
-                    <Video size={16} color="#F5D08A" />
-                    <Text style={styles.joinCamText}>+ Join Cam</Text>
-                  </View>
-                )}
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-      )}
+      <View
+        style={[
+          styles.gridWrap,
+          gridMode === 'split' && !isLandscape ? styles.splitPortraitWrap : undefined,
+        ]}
+      >
+        {visibleSeats.map((seat, idx) =>
+          renderTile(seat, idx, gridMode === 'single'),
+        )}
+      </View>
     </View>
   );
 });
 
 const styles = StyleSheet.create({
   videoStageCard: {
-    backgroundColor: 'rgba(13, 15, 24, 0.88)',
+    backgroundColor: 'rgba(14, 11, 22, 0.9)',
     borderRadius: 18,
     borderWidth: 1,
-    borderColor: 'rgba(245, 208, 138, 0.2)',
-    padding: 10,
+    borderColor: 'rgba(245, 208, 138, 0.22)',
+    padding: 8,
     gap: 8,
-    marginBottom: 8,
+    marginBottom: 6,
+    overflow: 'hidden',
   },
   videoStageBar: {
     flexDirection: 'row',
@@ -282,117 +235,169 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 6,
   },
+  stageLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   videoLivePill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: 'rgba(225, 29, 116, 0.2)',
+    backgroundColor: 'rgba(225, 29, 116, 0.22)',
     paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingVertical: 3,
     borderRadius: 999,
   },
   videoLiveDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#FB7185' },
   videoLiveLabel: { color: '#FDA4AF', fontSize: 10, fontWeight: '800', letterSpacing: 0.4 },
-  camControlsRow: {
+  participantCountText: {
+    color: COLORS.textSecondary,
+    fontSize: 10.5,
+    fontWeight: '700',
+  },
+  reconnectingText: {
+    color: COLORS.goldSoft,
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  paginationRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
   },
-  tileSpeakingBorder: {
-    borderColor: '#34D399',
-    borderWidth: 2,
-  },
-  camToggleBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: 'rgba(255,255,255,0.1)',
+  pageBtn: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255,255,255,0.08)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  soloCamFrame: {
-    height: 184,
+  pageText: {
+    color: COLORS.textPrimary,
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  gridWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  splitPortraitWrap: {
+    flexDirection: 'column',
+  },
+  singleTile: {
+    width: '100%',
     borderRadius: 14,
     overflow: 'hidden',
-    backgroundColor: '#0E0B16',
+    backgroundColor: '#05050A',
     borderWidth: 1,
     borderColor: 'rgba(245, 208, 138, 0.24)',
     justifyContent: 'flex-end',
   },
-  panelWrap: { gap: 6 },
-  panelMainCam: {
-    height: 132,
+  splitPortraitTile: {
+    width: '100%',
     borderRadius: 12,
     overflow: 'hidden',
-    backgroundColor: '#0E0B16',
+    backgroundColor: '#05050A',
     borderWidth: 1,
     borderColor: 'rgba(245, 208, 138, 0.22)',
     justifyContent: 'flex-end',
   },
-  panelGuestRow: { flexDirection: 'row', gap: 6 },
-  panelGuestTile: {
-    flex: 1,
-    height: 68,
-    borderRadius: 10,
-    overflow: 'hidden',
-    backgroundColor: '#161124',
-    justifyContent: 'flex-end',
-    borderWidth: 1,
-    borderColor: 'rgba(245, 208, 138, 0.2)',
-  },
-  fourWayGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  fourWayTile: {
+  gridTile: {
     width: '48.8%',
-    height: 92,
     borderRadius: 12,
     overflow: 'hidden',
-    justifyContent: 'flex-end',
+    backgroundColor: '#05050A',
     borderWidth: 1,
     borderColor: 'rgba(245, 208, 138, 0.22)',
-    backgroundColor: '#0E0B16',
+    justifyContent: 'flex-end',
   },
-  fourWayTileActive: { borderColor: '#F5D08A', borderWidth: 2 },
+  hostBorder: {
+    borderColor: COLORS.goldSoft,
+    borderWidth: 1.5,
+  },
+  speakingBorder: {
+    borderColor: '#34D399',
+    borderWidth: 2,
+  },
   videoFeedImg: {
     ...StyleSheet.absoluteFillObject,
     width: '100%',
     height: '100%',
   },
-  camOffBox: {
+  camOffOverlay: {
     ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(5, 5, 10, 0.56)',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#0D0F18',
-    gap: 4,
   },
-  camOffText: { color: '#94A3B8', fontSize: 10.5, fontWeight: '700' },
-  videoBottomMeta: {
+  camOffBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(14, 11, 22, 0.88)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  camOffBadgeText: {
+    color: '#E2E8F0',
+    fontSize: 10.5,
+    fontWeight: '700',
+  },
+  tileMetaRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 8,
     paddingVertical: 6,
+    gap: 6,
   },
-  videoHostName: { color: '#F8FAFC', fontSize: 11.5, fontWeight: '800', flexShrink: 1 },
-  videoGuestName: { color: '#F8FAFC', fontSize: 10.5, fontWeight: '700' },
-  seatCoinsPill: {
+  tileNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    flexShrink: 1,
+  },
+  hostCrown: {
+    fontSize: 11,
+  },
+  tileName: {
+    color: COLORS.textPrimary,
+    fontSize: 11.5,
+    fontWeight: '800',
+    flexShrink: 1,
+  },
+  coinsPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 3,
-    backgroundColor: 'rgba(5,6,10,0.7)',
+    backgroundColor: 'rgba(5, 5, 10, 0.75)',
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 999,
   },
-  seatCoinsText: { color: '#F5D08A', fontSize: 10, fontWeight: '800' },
-  fourWayScore: { color: '#F5D08A', fontSize: 11.5, fontWeight: '900' },
-  joinCamBox: {
+  coinsText: {
+    color: COLORS.goldSoft,
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  emptyTileBox: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 4,
-    backgroundColor: 'rgba(23, 26, 38, 0.9)',
+    backgroundColor: 'rgba(14, 11, 22, 0.92)',
   },
-  joinCamText: { color: '#F5D08A', fontSize: 11, fontWeight: '700' },
+  emptyTileText: {
+    color: COLORS.goldSoft,
+    fontSize: 11,
+    fontWeight: '700',
+  },
 });
 
 export default VideoStage;

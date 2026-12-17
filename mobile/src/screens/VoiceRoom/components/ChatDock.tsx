@@ -1,4 +1,4 @@
-import React, { memo } from 'react';
+import React, { memo, useEffect, useRef, useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet } from 'react-native';
 import { ListChecks, Send } from 'lucide-react-native';
 import { ChatMessage } from '../../../types';
@@ -17,6 +17,7 @@ interface ChatDockProps {
   blockedUserIds: string[];
   user: any;
   equippedChatBubble?: string;
+  chatAreaHeight?: number;
 }
 
 export const ChatDock = memo(function ChatDock({
@@ -31,15 +32,44 @@ export const ChatDock = memo(function ChatDock({
   blockedUserIds,
   user,
   equippedChatBubble,
+  chatAreaHeight,
 }: ChatDockProps) {
+  const isAtBottomRef = useRef(true);
+  const prevCountRef = useRef(messages.length);
+  const [hasNewMessages, setHasNewMessages] = useState(false);
+
+  useEffect(() => {
+    if (messages.length > prevCountRef.current) {
+      if (isAtBottomRef.current) {
+        chatScrollRef.current?.scrollToEnd({ animated: true });
+      } else {
+        setHasNewMessages(true);
+      }
+    }
+    prevCountRef.current = messages.length;
+  }, [messages.length, chatScrollRef]);
+
   return (
     <>
-      <View style={styles.chatAreaWrap}>
+      <View style={[styles.chatAreaWrap, chatAreaHeight ? { height: chatAreaHeight } : undefined]}>
         <ScrollView
           ref={chatScrollRef}
           style={styles.chatBox}
           contentContainerStyle={styles.chatContent}
-          onContentSizeChange={() => chatScrollRef.current?.scrollToEnd({ animated: true })}
+          onScroll={(e) => {
+            const { layoutMeasurement, contentOffset, contentSize } = e.nativeEvent;
+            const atBottom = layoutMeasurement.height + contentOffset.y >= contentSize.height - 24;
+            isAtBottomRef.current = atBottom;
+            if (atBottom && hasNewMessages) {
+              setHasNewMessages(false);
+            }
+          }}
+          scrollEventThrottle={100}
+          onContentSizeChange={() => {
+            if (isAtBottomRef.current) {
+              chatScrollRef.current?.scrollToEnd({ animated: true });
+            }
+          }}
           showsVerticalScrollIndicator={false}
         >
           {messages
@@ -72,6 +102,14 @@ export const ChatDock = memo(function ChatDock({
                   ]}
                 >
                   <Text style={styles.chatLine}>
+                    {m.kind === 'chat' && m.pkTeam === 'red' ? (
+                      <Text style={[styles.vipChatTag, { color: '#FB7185' }]}>[RED] </Text>
+                    ) : m.kind === 'chat' && m.pkTeam === 'blue' ? (
+                      <Text style={[styles.vipChatTag, { color: '#C084FC' }]}>[BLUE] </Text>
+                    ) : null}
+                    {m.kind === 'chat' && m.isHost ? (
+                      <Text style={[styles.vipChatTag, { color: '#F5D08A' }]}>[HOST] </Text>
+                    ) : null}
                     {m.vipBadge ? <Text style={styles.vipChatTag}>[{m.vipBadge}] </Text> : null}
                     <Text
                       style={[
@@ -88,6 +126,19 @@ export const ChatDock = memo(function ChatDock({
               );
             })}
         </ScrollView>
+        {hasNewMessages ? (
+          <TouchableOpacity
+            style={styles.newMsgPill}
+            onPress={() => {
+              isAtBottomRef.current = true;
+              setHasNewMessages(false);
+              chatScrollRef.current?.scrollToEnd({ animated: true });
+            }}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.newMsgText}>↓ New messages</Text>
+          </TouchableOpacity>
+        ) : null}
       </View>
 
       {/* Quick Reaction & Chat Strip */}
@@ -150,6 +201,23 @@ const styles = StyleSheet.create({
   chatAreaWrap: {
     height: 120,
     marginTop: 6,
+    position: 'relative',
+  },
+  newMsgPill: {
+    position: 'absolute',
+    right: 6,
+    bottom: 4,
+    backgroundColor: 'rgba(14, 11, 22, 0.92)',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 208, 138, 0.5)',
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+  },
+  newMsgText: {
+    color: '#F5D08A',
+    fontSize: 10.5,
+    fontWeight: '800',
   },
   chatBox: {
     flex: 1,

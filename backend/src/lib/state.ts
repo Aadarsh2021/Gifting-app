@@ -1,12 +1,51 @@
+export interface PKSupporter {
+  userId: string;
+  userName: string;
+  points: number;
+}
+
+export interface PKScoreEvent {
+  team: 'red' | 'blue';
+  points: number;
+  multiplier: number;
+  senderName: string;
+  at: number;
+}
+
 export interface PKSession {
   roomId: string;
   mode?: 'voice' | 'video' | 'fourway';
+  challengerId?: string;
+  challengerName?: string;
+  opponentId?: string;
   opponentName?: string;
+  opponentAvatar?: string;
   redScore: number;
   blueScore: number;
   fourWayScores: [number, number, number, number];
+  supporters?: {
+    red: PKSupporter[];
+    blue: PKSupporter[];
+  };
+  lastScoreEvent?: PKScoreEvent;
+  countdownEndsAt?: number;
   endsAt: number;
-  status: 'running' | 'finished';
+  status: 'countdown' | 'running' | 'finished';
+}
+
+export interface PKRequest {
+  requestId: string;
+  roomId: string;
+  mode: 'voice' | 'video' | 'fourway';
+  challengerId: string;
+  challengerName: string;
+  challengerAvatar: string;
+  targetUserId: string;
+  targetName: string;
+  targetAvatar: string;
+  status: 'requested' | 'accepted' | 'rejected' | 'cancelled' | 'expired';
+  createdAt: number;
+  expiresAt: number;
 }
 
 export interface AuthUserRecord {
@@ -70,6 +109,8 @@ export interface MicRequestItem {
 }
 
 export const pkSessions = new Map<string, PKSession>();
+export const pkRequests = new Map<string, PKRequest>();
+export const pkRequestTimers = new Map<string, NodeJS.Timeout>();
 export const usersByIdentifier = new Map<string, AuthUserRecord>();
 export const roomSeats = new Map<string, RoomSeat[]>();
 export const roomHostIds = new Map<string, string>();

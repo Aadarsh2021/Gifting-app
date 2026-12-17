@@ -4,10 +4,12 @@ import {
   MicRequestItem,
   deletingUserIds,
   micRequestsByRoom,
+  pkRequests,
   pkSessions,
   roomListeners,
   roomSeats,
 } from '../../lib/state';
+import { endPkSession, resolvePendingPkRequest } from '../../services/pk';
 import { revokeLiveKitParticipantPublish } from '../../services/livekit';
 import {
   defaultRedisBackend,
@@ -22,7 +24,7 @@ import {
   endRoomAuthoritative,
   hydrateSeatsFromSupabase,
   isValidRoomId,
-  mutateRoomSeatLocked,
+  leaveAllSeatsForUserLocked,
   removeRoomListener,
   verifyLiveRoomAccess,
   verifyRoomHost,
@@ -71,21 +73,34 @@ export async function leaveRoomAndCleanup(
     }
 
     try {
-      const currentSeats = (await getSeatsRedis(roomId, redisBackend)) ?? roomSeats.get(roomId) ?? [];
-      for (const seat of currentSeats) {
-        if (seat.userId === authedUserId) {
-          const res = await mutateRoomSeatLocked(roomId, 'leave', seat.seatNo, undefined, {
-            db,
-            redisBackend,
-          });
-          if (res.ok && res.changed) {
-            io.to(roomId).emit('seat:update', res.seats);
-            await revokeLiveKitParticipantPublish(roomId, authedUserId, livekitService);
-          }
-        }
+      const res = await leaveAllSeatsForUserLocked(roomId, authedUserId, {
+        db,
+        redisBackend,
+      });
+      if (res.ok && res.changed) {
+        io.to(roomId).emit('seat:update', res.seats);
+        await revokeLiveKitParticipantPublish(roomId, authedUserId, livekitService);
       }
     } catch {
       // Best-effort cleanup on disconnect
+    }
+
+    const pendingReq = pkRequests.get(roomId);
+    if (
+      pendingReq &&
+      pendingReq.status === 'requested' &&
+      (pendingReq.challengerId === authedUserId || pendingReq.targetUserId === authedUserId)
+    ) {
+      resolvePendingPkRequest(roomId, 'cancelled', io, 'Participant left the room');
+    }
+
+    const activePk = pkSessions.get(roomId);
+    if (
+      activePk &&
+      (activePk.status === 'running' || activePk.status === 'countdown') &&
+      activePk.opponentId === authedUserId
+    ) {
+      endPkSession(roomId, io);
     }
 
     try {
@@ -191,6 +206,14 @@ export function attachLifecycleHandlers(ctx: RoomSocketContext): void {
       }
 
       const activePk = pkSessions.get(roomId);
+      const pendingReq = pkRequests.get(roomId);
+      const visiblePendingReq =
+        pendingReq &&
+        pendingReq.status === 'requested' &&
+        pendingReq.expiresAt > Date.now() &&
+        (pendingReq.challengerId === authedUserId || pendingReq.targetUserId === authedUserId)
+          ? pendingReq
+          : null;
       socket.emit('room:joined', {
         roomId,
         hostId: access.room.host_id,
@@ -200,12 +223,17 @@ export function attachLifecycleHandlers(ctx: RoomSocketContext): void {
         themeId,
         micQueue,
         roomGame: null,
+        pendingPkRequest: visiblePendingReq,
         pk:
-          activePk && activePk.status === 'running'
+          activePk && (activePk.status === 'running' || activePk.status === 'countdown')
             ? {
                 ...activePk,
+                countdownSeconds:
+                  activePk.status === 'countdown'
+                    ? Math.max(0, Math.ceil(((activePk.countdownEndsAt ?? Date.now()) - Date.now()) / 1000))
+                    : 0,
                 secondsLeft: Math.max(0, Math.ceil((activePk.endsAt - Date.now()) / 1000)),
-                is2xBuff: Math.ceil((activePk.endsAt - Date.now()) / 1000) <= 30,
+                is2xBuff: activePk.status === 'running' && Math.ceil((activePk.endsAt - Date.now()) / 1000) <= 30,
               }
             : null,
       });

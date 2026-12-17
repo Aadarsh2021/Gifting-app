@@ -1,12 +1,15 @@
-import { useRef, useCallback } from 'react';
+import { useRef, useCallback, useState, useEffect } from 'react';
 import * as Haptics from 'expo-haptics';
 import { getSocket } from '../../../services/socket';
 import { SeatInfo } from '../types';
 import { AppDialogConfig } from '../../../components/AppDialog';
 
+const SEAT_SWITCH_TIMEOUT_MS = 5000;
+
 export function useRoomSeats({
   roomId,
   mySeatNo,
+  seatSettledSeq = 0,
   participantId,
   user,
   seats,
@@ -17,6 +20,7 @@ export function useRoomSeats({
 }: {
   roomId: string;
   mySeatNo: number | null;
+  seatSettledSeq?: number;
   participantId: string;
   user: any;
   seats: SeatInfo[];
@@ -26,10 +30,36 @@ export function useRoomSeats({
   setMessages: any;
 }) {
   const seatActionPendingRef = useRef(false);
+  const switchingRef = useRef(false);
+  const switchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [switchingSeatNo, setSwitchingSeatNo] = useState<number | null>(null);
+
+  const clearSwitchingState = useCallback(() => {
+    switchingRef.current = false;
+    setSwitchingSeatNo(null);
+    if (switchTimeoutRef.current) {
+      clearTimeout(switchTimeoutRef.current);
+      switchTimeoutRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    clearSwitchingState();
+  }, [mySeatNo, seatSettledSeq, clearSwitchingState]);
+
+  useEffect(() => {
+    return () => {
+      if (switchTimeoutRef.current) {
+        clearTimeout(switchTimeoutRef.current);
+        switchTimeoutRef.current = null;
+      }
+    };
+  }, []);
 
   const handleSeatPress = useCallback(
     (seat: SeatInfo) => {
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      if (switchingRef.current) return;
       if (seatActionPendingRef.current) return;
       seatActionPendingRef.current = true;
       setTimeout(() => {
@@ -41,23 +71,60 @@ export function useRoomSeats({
         return;
       }
 
-      if (mySeatNo !== null) {
+      const socket = getSocket();
+      if (!socket.connected) {
         setDialog({
-          title: 'Already on a Seat',
-          message: `Leave Seat #${mySeatNo} before taking another seat.`,
+          title: 'Connection Lost',
+          message: 'Reconnecting to room. Please try again in a moment.',
           tone: 'info',
           confirmLabel: 'OK',
         });
         return;
       }
 
-      getSocket().emit('seat:join', {
+      if (mySeatNo !== null) {
+        switchingRef.current = true;
+        setSwitchingSeatNo(seat.seatNo);
+        switchTimeoutRef.current = setTimeout(() => {
+          if (!switchingRef.current) return;
+          clearSwitchingState();
+          setDialog({
+            title: 'Seat Switch Timed Out',
+            message: 'Could not confirm seat switch. Your original seat has been kept.',
+            tone: 'info',
+            confirmLabel: 'OK',
+          });
+        }, SEAT_SWITCH_TIMEOUT_MS);
+
+        socket.emit('seat:switch', {
+          roomId,
+          fromSeatNo: mySeatNo,
+          toSeatNo: seat.seatNo,
+          user: { id: participantId, name: user?.name ?? 'You', avatar: user?.avatar ?? '' },
+        });
+        return;
+      }
+
+      switchingRef.current = true;
+      setSwitchingSeatNo(seat.seatNo);
+      switchTimeoutRef.current = setTimeout(() => {
+        if (!switchingRef.current) return;
+        clearSwitchingState();
+        setDialog({
+          title: 'Seat Request Timed Out',
+          message: 'Could not confirm seat assignment. Please try again.',
+          tone: 'info',
+          confirmLabel: 'OK',
+        });
+      }, SEAT_SWITCH_TIMEOUT_MS);
+
+      socket.emit('seat:join', {
         roomId,
         seatNo: seat.seatNo,
         user: { id: participantId, name: user?.name ?? 'You', avatar: user?.avatar ?? '' },
       });
     },
-    [roomId, mySeatNo, participantId, user, setSelectedSeatNo, setDialog],
+    [roomId, mySeatNo, participantId, user, setSelectedSeatNo, setDialog, clearSwitchingState],
   );
 
   const toggleSeatLock = useCallback(
@@ -146,6 +213,7 @@ export function useRoomSeats({
 
   return {
     handleSeatPress,
+    switchingSeatNo,
     toggleSeatLock,
     toggleSeatMute,
     removeFromSeat,

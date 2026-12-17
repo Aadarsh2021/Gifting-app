@@ -323,7 +323,6 @@ export default function AuthScreen({ passwordRecovery = false, onPasswordRecover
       void hydrateFromSupabase();
       void registerAndSavePushToken(profile.id);
     }
-    navigation.replace('MainTabs');
   };
 
   const handleRequestOtp = async () => {

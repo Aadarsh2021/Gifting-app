@@ -15,7 +15,7 @@ import * as Haptics from 'expo-haptics';
 import CachedImage from '../components/CachedImage';
 import SkeletonBox from '../components/SkeletonBox';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { CommonActions, useFocusEffect, useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { LinearGradient } from '../components/LinearGradient';
 import AppBackground from '../components/AppBackground';
@@ -381,12 +381,6 @@ export default function WalletScreen() {
       // Ignore signout error when offline
     }
     setUser(null);
-    navigation.dispatch(
-      CommonActions.reset({
-        index: 0,
-        routes: [{ name: 'Auth' }],
-      }),
-    );
   };
 
   const handleWithdraw = async () => {
@@ -618,7 +612,7 @@ export default function WalletScreen() {
         showsVerticalScrollIndicator={false}
       >
         {/* Premium Profile Header */}
-        <View style={[styles.topHeader, { paddingHorizontal: horizontalPad, paddingTop: Math.max(insets.top + 8, 16), justifyContent: 'flex-end', zIndex: 10, height: 60 }]}>
+        <View style={[styles.topHeader, { paddingHorizontal: horizontalPad, paddingTop: Math.max(insets.top + 8, 16), paddingBottom: 8, justifyContent: 'flex-end', zIndex: 10, minHeight: 44 }]}>
           <TouchableOpacity
             style={styles.iconBtn}
             onPress={openSettings}
