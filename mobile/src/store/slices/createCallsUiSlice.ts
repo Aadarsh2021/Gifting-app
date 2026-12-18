@@ -1,0 +1,26 @@
+import { AppSliceCreator, CallsUiSlice } from './types';
+
+export const createCallsUiSlice: AppSliceCreator<CallsUiSlice> = (set) => ({
+  activeLanguage: 'All',
+  appTheme: 'midnight',
+  soundEnabled: true,
+  hapticsEnabled: true,
+  notificationsEnabled: true,
+  dmNotificationsEnabled: true,
+  unreadDmCount: 0,
+  dmBanner: null,
+  incomingCall: null,
+  activeCallSession: null,
+  callStatusEvent: null,
+  setAppTheme: (theme) => set({ appTheme: theme }),
+  setActiveLanguage: (lang) => set({ activeLanguage: lang }),
+  setSoundEnabled: (soundEnabled) => set({ soundEnabled }),
+  setHapticsEnabled: (hapticsEnabled) => set({ hapticsEnabled }),
+  setNotificationsEnabled: (notificationsEnabled) => set({ notificationsEnabled }),
+  setDmNotificationsEnabled: (dmNotificationsEnabled) => set({ dmNotificationsEnabled }),
+  setUnreadDmCount: (unreadDmCount) => set({ unreadDmCount }),
+  setDmBanner: (dmBanner) => set({ dmBanner }),
+  setIncomingCall: (incomingCall) => set({ incomingCall }),
+  setActiveCallSession: (activeCallSession) => set({ activeCallSession }),
+  setCallStatusEvent: (callStatusEvent) => set({ callStatusEvent }),
+});

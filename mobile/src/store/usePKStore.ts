@@ -1,19 +1,18 @@
 import { create } from 'zustand';
-import { FourWaySquad, PKBattleState, PKMode } from '../types';
-
-const OPPONENTS = ['Kabir [VIP 5]', 'Simran [Queen]', 'Vikram [Pro]', 'Meera [Star]'];
+import { FourWaySquad, PKBattleState, PKOpponentSummary, PKRequestState } from '../types';
 
 const DEFAULT_FOUR_WAY: FourWaySquad[] = [
-  { id: 'sq-0', name: 'DJ Sir', avatar: 'https://i.pravatar.cc/150?u=indigo-you', score: 220 },
-  { id: 'sq-1', name: 'Kabir', avatar: 'https://i.pravatar.cc/150?u=indigo-kabir', score: 185 },
-  { id: 'sq-2', name: 'Simran', avatar: 'https://i.pravatar.cc/150?u=indigo-simran', score: 160 },
-  { id: 'sq-3', name: 'Riya', avatar: 'https://i.pravatar.cc/150?u=indigo-riya', score: 140 },
+  { id: 'sq-0', name: 'Seat 1', avatar: '', score: 0 },
+  { id: 'sq-1', name: 'Seat 2', avatar: '', score: 0 },
+  { id: 'sq-2', name: 'Seat 3', avatar: '', score: 0 },
+  { id: 'sq-3', name: 'Seat 4', avatar: '', score: 0 },
 ];
 
 interface PKStore extends PKBattleState {
-  startLocalPK: (mode?: PKMode, opponentName?: string, hostName?: string) => void;
   setFourWayTarget: (idx: number) => void;
-  boostFourWaySquad: (idx: number, delta: number) => void;
+  setPendingRequest: (req: PKRequestState | null) => void;
+  setLastOpponent: (opponent: PKOpponentSummary | null) => void;
+  setResultDismissed: (dismissed: boolean) => void;
   syncPK: (next: Partial<PKBattleState>) => void;
   resetPK: () => void;
 }
@@ -21,48 +20,53 @@ interface PKStore extends PKBattleState {
 export const usePKStore = create<PKStore>((set) => ({
   status: 'idle',
   mode: 'video',
-  opponentName: 'Kabir [VIP 5]',
+  challengerId: undefined,
+  challengerName: undefined,
+  opponentId: undefined,
+  opponentName: 'Opponent',
+  opponentAvatar: undefined,
   redScore: 0,
   blueScore: 0,
   fourWaySquads: DEFAULT_FOUR_WAY,
   fourWayTargetIdx: 0,
-  secondsLeft: 180,
+  supporters: { red: [], blue: [] },
+  lastScoreEvent: null,
+  countdownSeconds: 0,
+  secondsLeft: 300,
   is2xBuff: false,
   winner: null,
-  startLocalPK: (mode = 'video', opponentName, hostName) =>
-    set({
-      status: 'running',
-      mode,
-      opponentName: opponentName || OPPONENTS[Math.floor(Math.random() * OPPONENTS.length)],
-      redScore: 150,
-      blueScore: 120,
-      fourWaySquads: DEFAULT_FOUR_WAY.map((sq, idx) =>
-        idx === 0 ? { ...sq, name: hostName || sq.name } : { ...sq },
-      ),
-      fourWayTargetIdx: 0,
-      secondsLeft: 180,
-      is2xBuff: false,
-      winner: null,
-    }),
-  setFourWayTarget: (idx) => set({ fourWayTargetIdx: idx }),
-  boostFourWaySquad: (idx, delta) =>
-    set((s) => ({
-      fourWaySquads: s.fourWaySquads.map((sq, i) =>
-        i === idx ? { ...sq, score: sq.score + delta } : sq,
-      ),
-    })),
+  pendingRequest: null,
+  lastOpponent: null,
+  resultDismissed: true,
+  setFourWayTarget: (idx) => {
+    const safeIdx = Number.isFinite(idx) ? Math.max(0, Math.min(3, Math.floor(idx))) : 0;
+    set({ fourWayTargetIdx: safeIdx });
+  },
+  setPendingRequest: (pendingRequest) => set({ pendingRequest }),
+  setLastOpponent: (lastOpponent) => set({ lastOpponent }),
+  setResultDismissed: (resultDismissed) => set({ resultDismissed }),
   syncPK: (next) => set((s) => ({ ...s, ...next })),
   resetPK: () =>
     set({
       status: 'idle',
       mode: 'video',
-      opponentName: 'Kabir [VIP 5]',
+      challengerId: undefined,
+      challengerName: undefined,
+      opponentId: undefined,
+      opponentName: 'Opponent',
+      opponentAvatar: undefined,
       redScore: 0,
       blueScore: 0,
-      fourWaySquads: DEFAULT_FOUR_WAY,
+      fourWaySquads: DEFAULT_FOUR_WAY.map((sq) => ({ ...sq, score: 0 })),
       fourWayTargetIdx: 0,
-      secondsLeft: 180,
+      supporters: { red: [], blue: [] },
+      lastScoreEvent: null,
+      countdownSeconds: 0,
+      secondsLeft: 300,
       is2xBuff: false,
       winner: null,
+      pendingRequest: null,
+      lastOpponent: null,
+      resultDismissed: true,
     }),
 }));
