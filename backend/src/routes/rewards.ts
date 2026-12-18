@@ -44,49 +44,29 @@ router.post('/checkin', async (req, res) => {
   const authUser = await requireAuth(req, res);
   if (!authUser || !supabase) return;
 
-  const { data: userRow, error } = await supabase
-    .from('users')
-    .select('coins, check_in_streak, last_check_in')
-    .eq('id', authUser.id)
-    .maybeSingle();
+  const { data, error } = await supabase.rpc('claim_daily_checkin_atomic', {
+    p_user_id: authUser.id,
+  });
 
-  if (error || !userRow) {
-    res.status(404).json({ error: error?.message || 'User not found' });
+  if (error) {
+    const msg = error.message || 'Check-in failed';
+    const status = /already checked in/i.test(msg) ? 400 : 500;
+    res.status(status).json({ error: msg });
     return;
   }
 
-  const today = todayIsoDate();
-  const lastCheckIn = userRow.last_check_in ? String(userRow.last_check_in).slice(0, 10) : null;
-  if (lastCheckIn === today) {
-    res.status(400).json({ error: 'Already checked in today' });
-    return;
-  }
-
-  const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
-  const prevStreak = lastCheckIn === yesterday ? Number(userRow.check_in_streak ?? 0) : 0;
-  const nextStreak = prevStreak >= 7 ? 1 : prevStreak + 1;
-  const reward = nextStreak === 7 ? 500 : 50 * nextStreak;
-  const newCoins = Number(userRow.coins ?? 0) + reward;
-
-  const { error: updateError } = await supabase
-    .from('users')
-    .update({
-      coins: newCoins,
-      check_in_streak: nextStreak,
-      last_check_in: today,
-    })
-    .eq('id', authUser.id);
-
-  if (updateError) {
-    res.status(500).json({ error: updateError.message });
-    return;
-  }
+  const row = (Array.isArray(data) ? data[0] : data) as {
+    reward?: number;
+    checkInStreak?: number;
+    checkedInToday?: boolean;
+    coins?: number;
+  } | null;
 
   res.json({
-    reward,
-    checkInStreak: nextStreak,
-    checkedInToday: true,
-    coins: newCoins,
+    reward: Number(row?.reward ?? 0),
+    checkInStreak: Number(row?.checkInStreak ?? 1),
+    checkedInToday: Boolean(row?.checkedInToday ?? true),
+    coins: Number(row?.coins ?? 0),
   });
 });
 
@@ -101,44 +81,29 @@ router.post('/task', async (req, res) => {
     return;
   }
 
-  const { data: userRow, error } = await supabase
-    .from('users')
-    .select('coins, daily_tasks_state')
-    .eq('id', authUser.id)
-    .maybeSingle();
+  const { data, error } = await supabase.rpc('claim_daily_task_atomic', {
+    p_user_id: authUser.id,
+    p_task_id: task.id,
+    p_reward: task.reward,
+  });
 
-  if (error || !userRow) {
-    res.status(404).json({ error: error?.message || 'User not found' });
+  if (error) {
+    const msg = error.message || 'Task claim failed';
+    const status = /already claimed|complete the task first|invalid/i.test(msg) ? 400 : 500;
+    res.status(status).json({ error: msg });
     return;
   }
 
-  const today = todayIsoDate();
-  const state = { ...((userRow.daily_tasks_state || {}) as Record<string, string>) };
-  if (state[task.id] === today) {
-    res.status(400).json({ error: 'Task reward already claimed today' });
-    return;
-  }
-
-  state[task.id] = today;
-  const newCoins = Number(userRow.coins ?? 0) + task.reward;
-
-  const { error: updateError } = await supabase
-    .from('users')
-    .update({
-      coins: newCoins,
-      daily_tasks_state: state,
-    })
-    .eq('id', authUser.id);
-
-  if (updateError) {
-    res.status(500).json({ error: updateError.message });
-    return;
-  }
+  const row = (Array.isArray(data) ? data[0] : data) as {
+    taskId?: string;
+    reward?: number;
+    coins?: number;
+  } | null;
 
   res.json({
-    taskId: task.id,
-    reward: task.reward,
-    coins: newCoins,
+    taskId: String(row?.taskId || task.id),
+    reward: Number(row?.reward ?? task.reward),
+    coins: Number(row?.coins ?? 0),
   });
 });
 

@@ -1,5 +1,7 @@
 import { Router } from 'express';
 import crypto from 'node:crypto';
+import { config } from '../config/env';
+import { isStrictDeploymentEnv } from '../lib/env';
 import { logger } from '../lib/logger';
 import { requireAuth } from '../middleware/auth';
 import { supabase } from '../lib/supabase';
@@ -11,6 +13,70 @@ import {
 } from '../services/redis';
 
 const router = Router();
+const CHECKOUT_TOKEN_TTL_MS = 15 * 60 * 1000;
+
+export function signCheckoutToken(
+  orderId: string,
+  userId: string,
+  expiresAtMs = Date.now() + CHECKOUT_TOKEN_TTL_MS,
+  secret = config.checkoutTokenSecret,
+): string {
+  const effectiveSecret = secret || 'dev-checkout-secret';
+  const payload = Buffer.from(JSON.stringify({ o: orderId, u: userId, exp: expiresAtMs }), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', effectiveSecret).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+export function verifyCheckoutToken(
+  token: string,
+  expectedOrderId: string,
+  secret = config.checkoutTokenSecret,
+): { orderId: string; userId: string } | null {
+  if (!token || !expectedOrderId) return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payloadB64, sigB64] = parts;
+  if (!payloadB64 || !sigB64) return null;
+
+  const effectiveSecret = secret || (isStrictDeploymentEnv() ? '' : 'dev-checkout-secret');
+  if (!effectiveSecret) return null;
+
+  const expectedSig = crypto.createHmac('sha256', effectiveSecret).update(payloadB64).digest('base64url');
+  const sigBuf = Buffer.from(sigB64);
+  const expBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
+      o?: string;
+      u?: string;
+      exp?: number;
+    };
+    if (!parsed || parsed.o !== expectedOrderId || !parsed.u || !parsed.exp || Date.now() > parsed.exp) {
+      return null;
+    }
+    return { orderId: parsed.o, userId: parsed.u };
+  } catch {
+    return null;
+  }
+}
+
+function buildCanonicalCheckoutUrl(
+  reqHost: string | undefined,
+  reqProto: string | undefined,
+  orderId: string,
+  token: string,
+): string {
+  const query = `orderId=${encodeURIComponent(orderId)}&token=${encodeURIComponent(token)}`;
+  if (config.publicBaseUrl) {
+    return `${config.publicBaseUrl}/api/payments/checkout?${query}`;
+  }
+  const safeHost = reqHost && /^[a-zA-Z0-9.-]+(:\d+)?$/.test(reqHost) ? reqHost : `localhost:${config.port}`;
+  const safeProto = reqProto === 'https' ? 'https' : 'http';
+  return `${safeProto}://${safeHost}/api/payments/checkout?${query}`;
+}
 
 export function verifyRazorpaySignature(
   orderId: string,
@@ -326,9 +392,13 @@ router.post('/create-order', async (req, res) => {
       );
     }
 
-    const host = req.get('host') || `localhost:${process.env.PORT || 4000}`;
-    const proto = req.get('x-forwarded-proto') || req.protocol || 'http';
-    const checkoutUrl = `${proto}://${host}/api/payments/checkout?orderId=${encodeURIComponent(orderData.id)}`;
+    const checkoutToken = signCheckoutToken(orderData.id, authUser.id);
+    const checkoutUrl = buildCanonicalCheckoutUrl(
+      req.get('host'),
+      req.get('x-forwarded-proto') || req.protocol,
+      orderData.id,
+      checkoutToken,
+    );
 
     res.json({
       orderId: orderData.id,
@@ -348,8 +418,20 @@ router.post('/create-order', async (req, res) => {
 });
 
 router.get('/checkout', async (req, res) => {
-  const orderId = String(req.query.orderId || '');
+  const orderId = String(req.query.orderId || '').trim();
+  const token = String(req.query.token || '').trim();
+  const verifiedToken = verifyCheckoutToken(token, orderId);
+  if (!verifiedToken) {
+    res.status(403).send('Invalid or expired checkout link.');
+    return;
+  }
+
   let meta = await getCheckoutOrderRedis(orderId).catch(() => null);
+  if (meta && meta.userId !== verifiedToken.userId) {
+    res.status(403).send('Checkout session does not match order owner.');
+    return;
+  }
+
   if (!meta) {
     if (!supabase) {
       res.status(404).send('Order expired or not found.');
@@ -357,8 +439,9 @@ router.get('/checkout', async (req, res) => {
     }
     const { data: dbOrder } = await supabase
       .from('coin_orders')
-      .select('*')
+      .select('gateway_order_id, user_id, inr_amount, coins, status')
       .eq('gateway_order_id', orderId)
+      .eq('user_id', verifiedToken.userId)
       .eq('status', 'created')
       .maybeSingle();
 
@@ -366,12 +449,6 @@ router.get('/checkout', async (req, res) => {
       res.status(404).send('Order expired or not found.');
       return;
     }
-
-    const { data: userRow } = await supabase
-      .from('users')
-      .select('name')
-      .eq('id', dbOrder.user_id)
-      .maybeSingle();
 
     const keyId = process.env.RAZORPAY_KEY_ID || '';
     if (!keyId) {
@@ -386,13 +463,14 @@ router.get('/checkout', async (req, res) => {
       inrAmount: Number(dbOrder.inr_amount),
       coins: Number(dbOrder.coins),
       keyId,
-      userName: String(userRow?.name || 'Indigo User'),
+      userName: 'Indigo User',
       userEmail: '',
       userPhone: '',
     };
     await setCheckoutOrderRedis(orderId, meta).catch(() => undefined);
   }
 
+  // Never prefill or leak user PII (email/phone/real name) in unauthenticated webview HTML.
   const safeConfig = JSON.stringify({
     key: meta.keyId,
     amount: meta.amountPaise,
@@ -401,13 +479,12 @@ router.get('/checkout', async (req, res) => {
     description: `${meta.coins.toLocaleString()} Indigo Coins`,
     order_id: meta.orderId,
     prefill: {
-      name: meta.userName,
-      email: meta.userEmail || '',
-      contact: meta.userPhone || '',
+      name: 'Indigo User',
     },
     theme: { color: '#F5D08A' },
   }).replace(/</g, '\\u003c');
 
+  res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.send(`<!DOCTYPE html>
 <html>
@@ -527,7 +604,50 @@ router.post('/webhook', async (req, res) => {
     return;
   }
 
+  const payloadObj =
+    req.body && typeof req.body === 'object' ? (req.body as Record<string, any>) : {};
+  const entityObj =
+    payloadObj?.payload?.payment?.entity ||
+    payloadObj?.payload?.order?.entity ||
+    payloadObj?.payload?.payout?.entity;
+  const eventId =
+    payloadObj?.event && entityObj?.id ? `${String(payloadObj.event)}_${String(entityObj.id)}` : '';
+
+  if (eventId) {
+    const { data: existingEvent } = await supabase
+      .from('webhook_events')
+      .select('id, status')
+      .eq('event_id', eventId)
+      .maybeSingle();
+
+    if (existingEvent?.status === 'completed') {
+      res.json({ ok: true, action: 'duplicate' });
+      return;
+    }
+    if (!existingEvent) {
+      await supabase
+        .from('webhook_events')
+        .insert({
+          provider: 'razorpay',
+          event_id: eventId,
+          status: 'processing',
+          payload: payloadObj,
+        })
+        .then(undefined, () => undefined);
+    }
+  }
+
   const result = await processRazorpayWebhook(req.body);
+  if (eventId) {
+    await supabase
+      .from('webhook_events')
+      .update({
+        status: result.ok ? 'completed' : 'failed',
+        updated_at: new Date().toISOString(),
+      })
+      .eq('event_id', eventId)
+      .then(undefined, () => undefined);
+  }
   if (!result.ok) {
     res.status(result.status).json({ error: result.error });
     return;

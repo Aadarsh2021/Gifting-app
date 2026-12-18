@@ -1,7 +1,24 @@
 import { Server, Socket } from 'socket.io';
 import { isUuid, supabase } from '../lib/supabase';
 import { getPushTokensForUserIds, sendExpoPush } from '../services/push';
-import { isPairBlocked, isValidRoomId, RoomDbClient } from '../services/rooms';
+import { isPairBlocked, RoomDbClient } from '../services/rooms';
+
+export const CALL_ROOM_REGEX =
+  /^call-([0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})-([0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})-(\d+)$/i;
+
+export function isValidCallRoomForPair(
+  callRoomId: string,
+  userA: string,
+  userB: string,
+): boolean {
+  const match = CALL_ROOM_REGEX.exec(callRoomId);
+  if (!match) return false;
+  const p1 = match[1].toLowerCase();
+  const p2 = match[2].toLowerCase();
+  const a = userA.toLowerCase();
+  const b = userB.toLowerCase();
+  return (p1 === a && p2 === b) || (p1 === b && p2 === a);
+}
 
 export type CallMode = 'voice' | 'video';
 export type CallState = 'ringing' | 'accepted';
@@ -93,7 +110,9 @@ export function attachCallHandlers(
       const callRoomId = typeof payload?.callRoomId === 'string' ? payload.callRoomId.trim() : '';
       const targetUserId = typeof payload?.targetUserId === 'string' ? payload.targetUserId.trim() : '';
 
-      if (!isValidRoomId(callRoomId) || !isUuid(targetUserId) || !isUuid(authedUserId)) return;
+      if (!isUuid(targetUserId) || !isUuid(authedUserId) || !isValidCallRoomForPair(callRoomId, authedUserId, targetUserId)) {
+        return;
+      }
       if (targetUserId === authedUserId) {
         socket.emit('call:rejected', { callRoomId, reason: 'self_call' });
         return;
@@ -119,8 +138,19 @@ export function attachCallHandlers(
       }
 
       const mode: CallMode = payload?.mode === 'video' ? 'video' : 'voice';
-      const callerName = String(payload?.callerName || 'Indigo User').slice(0, 60);
-      const callerAvatar = typeof payload?.callerAvatar === 'string' ? payload.callerAvatar : '';
+      let callerName = 'Indigo User';
+      let callerAvatar = '';
+      if (db) {
+        const { data: callerRow } = await db
+          .from('users')
+          .select('name, avatar_url')
+          .eq('id', authedUserId)
+          .maybeSingle();
+        if (callerRow?.name) callerName = String(callerRow.name).slice(0, 60);
+        if (typeof (callerRow as { avatar_url?: string } | null)?.avatar_url === 'string') {
+          callerAvatar = String((callerRow as { avatar_url?: string }).avatar_url);
+        }
+      }
 
       const session: CallSession = {
         callRoomId,
@@ -241,18 +271,28 @@ export function attachCallHandlers(
     });
   });
 
-  socket.on('call:video-request', (payload: { callRoomId?: string; requesterName?: string }) => {
+  socket.on('call:video-request', async (payload: { callRoomId?: string; requesterName?: string }) => {
     const callRoomId = typeof payload?.callRoomId === 'string' ? payload.callRoomId.trim() : '';
     if (!callRoomId) return;
     const session = activeCalls.get(callRoomId);
     if (!session || session.state !== 'accepted') return;
     if (session.callerUserId !== authedUserId && session.calleeUserId !== authedUserId) return;
 
+    let requesterName = 'Partner';
+    if (db && isUuid(authedUserId)) {
+      const { data: reqRow } = await db
+        .from('users')
+        .select('name')
+        .eq('id', authedUserId)
+        .maybeSingle();
+      if (reqRow?.name) requesterName = String(reqRow.name).slice(0, 60);
+    }
+
     const peerId = session.callerUserId === authedUserId ? session.calleeUserId : session.callerUserId;
     const out = {
       callRoomId,
       requesterUserId: authedUserId,
-      requesterName: String(payload?.requesterName || 'Partner').slice(0, 60),
+      requesterName,
     };
     io.to(`user:${peerId}`).emit('call:video-request', out);
   });

@@ -1,11 +1,16 @@
 import { Router } from 'express';
+import { isStrictDeploymentEnv } from '../lib/env';
 import { supabase } from '../lib/supabase';
 import { usersByIdentifier, AuthUserRecord } from '../lib/state';
 
 const router = Router();
 
+function isLegacyAuthDisabled(): boolean {
+  return isStrictDeploymentEnv() || (Boolean(supabase) && process.env.ALLOW_LEGACY_AUTH !== 'true');
+}
+
 router.post('/continue', (req, res) => {
-  if (supabase && process.env.ALLOW_LEGACY_AUTH !== 'true') {
+  if (isLegacyAuthDisabled()) {
     res.status(410).json({ error: 'Legacy auth disabled; use Supabase Phone OTP or Google Sign-In' });
     return;
   }
@@ -44,7 +49,7 @@ router.post('/continue', (req, res) => {
 });
 
 router.post('/name', (req, res) => {
-  if (supabase && process.env.ALLOW_LEGACY_AUTH !== 'true') {
+  if (isLegacyAuthDisabled()) {
     res.status(410).json({ error: 'Legacy auth disabled; use Supabase profile update' });
     return;
   }

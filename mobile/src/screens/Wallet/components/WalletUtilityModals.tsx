@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   KeyboardAvoidingView,
   Modal,
@@ -13,6 +13,7 @@ import { Camera, ShieldCheck, UserCheck, X } from 'lucide-react-native';
 import { AppDialogCard, AppDialogConfig } from '../../../components/AppDialog';
 import { PublicProfileData } from '../../../components/UserProfileModal';
 import { verifySelfieKycApi } from '../../../services/api';
+import { pickAndUploadImage } from '../../../services/mediaUpload';
 import { isUuid } from '../../../services/supabase';
 import { COLORS } from '../../../theme/tokens';
 import { Room } from '../../../types';
@@ -358,6 +359,42 @@ export function SelfieKycModal({
   sheetDialog: AppDialogConfig | null;
   setSheetDialog: (d: AppDialogConfig | null) => void;
 }) {
+  const [selfieUrl, setSelfieUrl] = useState<string>('');
+  const [idDocUrl, setIdDocUrl] = useState<string>('');
+  const [uploadingField, setUploadingField] = useState<'selfie' | 'id' | null>(null);
+  const [submittingKyc, setSubmittingKyc] = useState(false);
+
+  const handlePickKycAsset = async (kind: 'selfie' | 'id') => {
+    if (!userId || !isUuid(userId)) {
+      setSheetDialog({
+        title: 'Sign In Required',
+        message: 'Please sign in with your account to upload KYC documents.',
+        tone: 'info',
+        confirmLabel: 'OK',
+      });
+      return;
+    }
+    setUploadingField(kind);
+    try {
+      const uploaded = await pickAndUploadImage(userId, 'kyc');
+      if (uploaded.error) {
+        setSheetDialog({
+          title: 'Upload Failed',
+          message: uploaded.error,
+          tone: 'danger',
+          confirmLabel: 'OK',
+        });
+        return;
+      }
+      if (uploaded.url) {
+        if (kind === 'selfie') setSelfieUrl(uploaded.url);
+        else setIdDocUrl(uploaded.url);
+      }
+    } finally {
+      setUploadingField(null);
+    }
+  };
+
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <KeyboardAvoidingView
@@ -397,51 +434,114 @@ export function SelfieKycModal({
               <Camera size={18} color="#34D399" />
               <View style={{ flex: 1 }}>
                 <Text style={styles.txTitle}>
-                  Selfie verification · {kycStatus === 'verified' ? 'Verified' : 'Pending'}
+                  Selfie &amp; ID KYC ·{' '}
+                  {kycStatus === 'verified'
+                    ? 'Verified'
+                    : kycStatus === 'pending_review'
+                      ? 'Under Review'
+                      : 'Pending'}
                 </Text>
                 <Text style={styles.txTime}>Required for UPI payouts</Text>
               </View>
-              {kycStatus !== 'verified' ? (
+            </View>
+
+            {kycStatus !== 'verified' ? (
+              <View style={{ gap: 8 }}>
+                <View style={styles.txRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.txTitle}>1. Live Selfie</Text>
+                    <Text style={styles.txTime}>{selfieUrl ? 'Selfie uploaded ✓' : 'Required'}</Text>
+                  </View>
+                  <TouchableOpacity
+                    style={styles.unfollowBtn}
+                    disabled={Boolean(uploadingField)}
+                    onPress={() => void handlePickKycAsset('selfie')}
+                  >
+                    <Text style={styles.joinLink}>
+                      {uploadingField === 'selfie' ? 'Uploading...' : selfieUrl ? 'Replace' : 'Upload'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+
+                <View style={styles.txRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.txTitle}>2. PAN / Aadhaar ID Photo</Text>
+                    <Text style={styles.txTime}>{idDocUrl ? 'ID document uploaded ✓' : 'Optional / recommended'}</Text>
+                  </View>
+                  <TouchableOpacity
+                    style={styles.unfollowBtn}
+                    disabled={Boolean(uploadingField)}
+                    onPress={() => void handlePickKycAsset('id')}
+                  >
+                    <Text style={styles.joinLink}>
+                      {uploadingField === 'id' ? 'Uploading...' : idDocUrl ? 'Replace' : 'Upload'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+
                 <TouchableOpacity
-                  style={styles.unfollowBtn}
+                  style={[styles.saveBtn, (submittingKyc || !selfieUrl) && { opacity: 0.55 }]}
+                  disabled={submittingKyc}
                   onPress={async () => {
-                    if (userId && isUuid(userId)) {
-                      try {
-                        const res = await verifySelfieKycApi();
-                        onUpdateKycStatus(res.kycStatus);
-                        setSheetDialog({
-                          title: res.kycStatus === 'verified' ? 'Verified' : 'Submitted',
-                          message:
-                            res.kycStatus === 'verified'
-                              ? 'Selfie verification complete.'
-                              : 'Selfie KYC submitted for review.',
-                          tone: res.kycStatus === 'verified' ? 'success' : 'info',
-                          confirmLabel: 'Done',
-                        });
-                        return;
-                      } catch (err) {
-                        setSheetDialog({
-                          title: 'Verification Failed',
-                          message: err instanceof Error ? err.message : 'Could not verify KYC right now.',
-                          tone: 'danger',
-                          confirmLabel: 'OK',
-                        });
-                        return;
-                      }
+                    if (!userId || !isUuid(userId)) {
+                      setSheetDialog({
+                        title: 'Sign In Required',
+                        message: 'Sign in with a verified account to submit KYC.',
+                        tone: 'info',
+                        confirmLabel: 'OK',
+                      });
+                      return;
                     }
-                    onSubmitSelfieKyc();
-                    setSheetDialog({
-                      title: 'Verified',
-                      message: 'Selfie verification complete.',
-                      tone: 'success',
-                      confirmLabel: 'Done',
-                    });
+                    if (!selfieUrl) {
+                      setSheetDialog({
+                        title: 'Selfie Required',
+                        message: 'Please upload your selfie photo before submitting KYC.',
+                        tone: 'info',
+                        confirmLabel: 'OK',
+                      });
+                      return;
+                    }
+                    setSubmittingKyc(true);
+                    try {
+                      const res = await verifySelfieKycApi({
+                        selfieUrl,
+                        ...(idDocUrl ? { idDocUrl } : {}),
+                      });
+                      onUpdateKycStatus(res.kycStatus);
+                      if (res.kycStatus !== 'verified') {
+                        onSubmitSelfieKyc();
+                      }
+                      setSheetDialog({
+                        title: res.kycStatus === 'verified' ? 'Verified' : 'Submitted',
+                        message:
+                          res.kycStatus === 'verified'
+                            ? 'Selfie verification complete.'
+                            : 'Selfie & ID documents submitted for review.',
+                        tone: res.kycStatus === 'verified' ? 'success' : 'info',
+                        confirmLabel: 'Done',
+                      });
+                    } catch (err) {
+                      setSheetDialog({
+                        title: 'Submission Failed',
+                        message: err instanceof Error ? err.message : 'Could not submit KYC right now.',
+                        tone: 'danger',
+                        confirmLabel: 'OK',
+                      });
+                    } finally {
+                      setSubmittingKyc(false);
+                    }
                   }}
                 >
-                  <Text style={styles.joinLink}>Verify</Text>
+                  <Text style={styles.saveBtnText}>
+                    {submittingKyc
+                      ? 'Submitting KYC...'
+                      : kycStatus === 'pending_review'
+                        ? 'Resubmit KYC Documents'
+                        : 'Submit KYC for Review'}
+                  </Text>
                 </TouchableOpacity>
-              ) : null}
-            </View>
+              </View>
+            ) : null}
 
             <View style={styles.txRow}>
               <ShieldCheck size={18} color="#F5D08A" />

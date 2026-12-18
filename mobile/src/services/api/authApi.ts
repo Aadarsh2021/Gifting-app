@@ -25,10 +25,15 @@ export function updateDisplayName(params: {
   });
 }
 
-export function verifySelfieKycApi(): Promise<{ kycStatus: string }> {
+export function verifySelfieKycApi(params?: {
+  selfieUrl?: string;
+  idDocUrl?: string;
+  notes?: string;
+}): Promise<{ kycStatus: string }> {
   return apiJson('/api/kyc/verify', {
     method: 'POST',
     retryOn401: false,
+    body: params || {},
     fallbackError: 'KYC verification failed',
   });
 }

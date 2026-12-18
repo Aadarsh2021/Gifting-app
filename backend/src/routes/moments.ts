@@ -239,8 +239,23 @@ export function createMomentsRouter(deps: MomentsRouterDeps = {}) {
         return;
       }
 
-      const nextCount = Number((momentRow as { comments_count?: number }).comments_count ?? 0) + 1;
-      await db.from('moments').update({ comments_count: nextCount }).eq('id', momentId);
+      let nextCount = Number((momentRow as { comments_count?: number }).comments_count ?? 0) + 1;
+      try {
+        const { data: rpcCount, error: rpcCountErr } = await (db as any).rpc(
+          'increment_moment_counter_atomic',
+          {
+            p_moment_id: momentId,
+            p_field: 'comments_count',
+          },
+        );
+        if (!rpcCountErr && typeof rpcCount === 'number' && rpcCount > 0) {
+          nextCount = rpcCount;
+        } else {
+          await db.from('moments').update({ comments_count: nextCount }).eq('id', momentId);
+        }
+      } catch {
+        await db.from('moments').update({ comments_count: nextCount }).eq('id', momentId);
+      }
 
       res.json({ ok: true, comment, commentsCount: nextCount });
     } catch (err) {
@@ -289,15 +304,13 @@ export function createMomentsRouter(deps: MomentsRouterDeps = {}) {
           : `moment-gift-${momentId}-${authUser.id}-${Date.now()}`;
 
       const { data: rpcData, error: rpcErr } = await (db as any).rpc('send_gift_atomic', {
+        p_idempotency_key: idempotencyKey,
         p_sender_id: authUser.id,
         p_receiver_id: receiverId,
         p_room_id: `moment:${momentId}`,
-        p_gift_id: 'moment_rose',
-        p_gift_name: 'Moment Rose',
+        p_gift_id: 9,
         p_coins: MOMENT_GIFT_COINS,
-        p_reward_points: Math.round(MOMENT_GIFT_COINS * 0.7),
         p_lucky_bonus: 0,
-        p_idempotency_key: idempotencyKey,
       });
 
       if (rpcErr) {
@@ -306,10 +319,28 @@ export function createMomentsRouter(deps: MomentsRouterDeps = {}) {
         return;
       }
 
-      const nextGifts = Number((momentRow as { gifts_count?: number }).gifts_count ?? 0) + 1;
-      await db.from('moments').update({ gifts_count: nextGifts }).eq('id', momentId);
-
       const rpcRow = Array.isArray(rpcData) ? rpcData[0] : rpcData;
+      let nextGifts = Number((momentRow as { gifts_count?: number }).gifts_count ?? 0);
+      if (rpcRow?.status !== 'duplicate') {
+        nextGifts += 1;
+        try {
+          const { data: rpcCount, error: rpcCountErr } = await (db as any).rpc(
+            'increment_moment_counter_atomic',
+            {
+              p_moment_id: momentId,
+              p_field: 'gifts_count',
+            },
+          );
+          if (!rpcCountErr && typeof rpcCount === 'number' && rpcCount > 0) {
+            nextGifts = rpcCount;
+          } else {
+            await db.from('moments').update({ gifts_count: nextGifts }).eq('id', momentId);
+          }
+        } catch {
+          await db.from('moments').update({ gifts_count: nextGifts }).eq('id', momentId);
+        }
+      }
+
       res.json({
         ok: true,
         giftsCount: nextGifts,

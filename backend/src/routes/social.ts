@@ -6,7 +6,22 @@ import { supabase, isUuid } from '../lib/supabase';
 import { sanitizeText } from '../middleware/moderation';
 import { isPairBlocked, RoomDbClient } from '../services/rooms';
 
-const VALID_REASONS = ['Harassment', 'Spam', 'Fake Profile', 'Underage', 'Other'] as const;
+const VALID_REASONS = [
+  'Harassment or bullying',
+  'Spam or scam',
+  'Inappropriate audio or media',
+  'Hate speech',
+  'Underage or safety concern',
+  'Harassment',
+  'Spam',
+  'Fake Profile',
+  'Underage',
+  'Other',
+] as const;
+
+const VALID_REASON_LOOKUP = new Map<string, string>(
+  VALID_REASONS.map((r) => [r.toLowerCase(), r]),
+);
 
 export interface SocialRouterDeps {
   requireAuthFn?: typeof requireAuth;
@@ -45,11 +60,15 @@ async function resolveTargetUser(
       .from('users')
       .select('id, name')
       .ilike('name', cleanName)
-      .maybeSingle();
-    if (error || !data) {
+      .limit(2);
+    if (error || !data || data.length === 0) {
       return { error: 'User not found', status: 404 };
     }
-    return { id: String(data.id), name: String(data.name || cleanName) };
+    if (data.length > 1) {
+      return { error: 'Multiple users share that display name; targetUserId is required', status: 409 };
+    }
+    const row = data[0];
+    return { id: String(row.id), name: String(row.name || cleanName) };
   }
 
   return { error: 'targetUserId or targetName required', status: 400 };
@@ -226,13 +245,14 @@ router.post('/report', perUserLimiter(10), async (req: Request, res: Response) =
     details?: string;
   };
 
-  const cleanReason = (reason || '').trim();
-  if (!cleanReason || !VALID_REASONS.includes(cleanReason as any)) {
+  const normalizedReason = VALID_REASON_LOOKUP.get((reason || '').trim().toLowerCase());
+  if (!normalizedReason) {
     res.status(400).json({
-      error: `Invalid report reason. Must be one of: ${VALID_REASONS.join(', ')}`,
+      error: `Invalid report reason. Must be one of: ${VALID_REASONS.slice(0, 5).join(', ')}`,
     });
     return;
   }
+  const cleanReason = normalizedReason;
 
   if (targetUserId) {
     if (!isUuid(targetUserId)) {

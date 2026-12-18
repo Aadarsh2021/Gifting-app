@@ -4,7 +4,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import { Server } from 'socket.io';
 
-import { config } from './config/env';
+import { config, validateSecurityStartupConfig } from './config/env';
 import { getDeploymentEnv, validateSingleInstanceDeployment } from './lib/env';
 import { logger } from './lib/logger';
 import { supabase } from './lib/supabase';
@@ -20,8 +20,10 @@ import { loadPkSessionsFromDb } from './services/pk';
 import { getRedisConnectionStatus, isRedisConnected } from './services/redis';
 
 // Startup Environment & Deployment Guards:
-// 1. LiveKit must fail closed in staging/production when real credentials or URL are missing.
-// 2. Socket.IO runs WITHOUT @socket.io/redis-adapter; staging/production MUST run exactly 1 backend replica.
+// 1. Disallow dev-only auth/KYC bypasses in staging/production.
+// 2. LiveKit must fail closed in staging/production when real credentials or URL are missing.
+// 3. Socket.IO runs WITHOUT @socket.io/redis-adapter; staging/production MUST run exactly 1 backend replica.
+validateSecurityStartupConfig();
 const deploymentGuard = validateSingleInstanceDeployment();
 if (!deploymentGuard.ok && deploymentGuard.reason) {
   logger.warn('startup', 'single_instance_guard', { reason: deploymentGuard.reason });
@@ -29,6 +31,7 @@ if (!deploymentGuard.ok && deploymentGuard.reason) {
 validateLiveKitStartupConfig();
 
 const app = express();
+app.set('trust proxy', config.trustProxyHops);
 app.use(helmet({ contentSecurityPolicy: false }));
 app.use(cors({ origin: config.corsOrigins }));
 app.use(
@@ -72,6 +75,10 @@ process.on('unhandledRejection', (reason) => {
 
 process.on('uncaughtException', (err) => {
   logger.error('process', 'uncaught_exception', { error: err });
+  server.close(() => {
+    process.exit(1);
+  });
+  setTimeout(() => process.exit(1), 5_000).unref();
 });
 
 // Socket Handlers & PK Loop

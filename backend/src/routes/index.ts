@@ -26,8 +26,8 @@ interface RouteMount {
 }
 
 const API_ROUTES: RouteMount[] = [
-  { path: '/auth', router: authRouter },
-  { path: '/livekit', router: livekitRouter },
+  { path: '/auth', router: authRouter, strict: true },
+  { path: '/livekit', router: livekitRouter, strict: true },
   { path: '/payments', router: paymentsRouter, strict: true },
   { path: '/social', router: socialRouter, strict: true },
   { path: '/chat', router: chatRouter, strict: true },

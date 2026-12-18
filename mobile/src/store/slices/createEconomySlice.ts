@@ -159,7 +159,7 @@ export const createEconomySlice: AppSliceCreator<EconomySlice> = (set, get) => {
     },
     submitSelfieKyc: () =>
       set((state) =>
-        state.user ? { user: { ...state.user, kycStatus: 'verified' } } : state,
+        state.user ? { user: { ...state.user, kycStatus: 'pending_review' } } : state,
       ),
     submitAppeal: (reason) => {
       const { addTransaction } = get();

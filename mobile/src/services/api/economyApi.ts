@@ -204,6 +204,18 @@ export interface ServerGiftItem {
   isLucky: boolean;
   maxMultiplier: number;
   category: 'Luxury' | 'Effects' | 'Festival';
+  ownedQuantity?: number;
+}
+
+export interface GiftBackpackItem {
+  giftId: number;
+  name: string;
+  coinCost: number;
+  isLucky: boolean;
+  maxMultiplier: number;
+  category: 'Luxury' | 'Effects' | 'Festival';
+  quantity: number;
+  updatedAt: string | null;
 }
 
 export function fetchCoinPacksApi(): Promise<{
@@ -243,9 +255,19 @@ export function fetchGiftsCatalogApi(): Promise<{
   gifts: ServerGiftItem[];
   categories: string[];
   coins: number;
+  backpack?: Record<number, number>;
 }> {
   return apiJson('/api/economy/gifts', {
     fallbackError: 'Failed to load gifts catalog',
+  });
+}
+
+export function fetchGiftBackpackApi(): Promise<{
+  coins: number;
+  items: GiftBackpackItem[];
+}> {
+  return apiJson('/api/economy/gifts/bag', {
+    fallbackError: 'Failed to load gift backpack',
   });
 }
 
@@ -260,6 +282,7 @@ export function purchaseStoreGiftApi(params: {
   giftName: string;
   quantity: number;
   totalCost: number;
+  inventoryQuantity?: number;
 }> {
   return apiJson('/api/economy/gifts/purchase', {
     method: 'POST',

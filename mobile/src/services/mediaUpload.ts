@@ -161,7 +161,7 @@ export async function stopAndUploadVoiceRecording(
   }
 }
 
-export type MediaFolder = 'avatars' | 'moments' | 'covers' | 'audio';
+export type MediaFolder = 'avatars' | 'moments' | 'covers' | 'audio' | 'kyc';
 
 export const MAX_PHOTO_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB Photo Limit
 export const MAX_AUDIO_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB Audio Limit

@@ -14,11 +14,34 @@ import {
 
 const router = Router();
 
+export function isValidVanityUidSelection(vanityUidNum: number): boolean {
+  if (!Number.isFinite(vanityUidNum) || !Number.isInteger(vanityUidNum)) return false;
+  const isCurated = Object.prototype.hasOwnProperty.call(VANITY_ID_PRICES, vanityUidNum);
+  const isStandard = vanityUidNum >= 100000 && vanityUidNum <= 999_999_999;
+  return isCurated || isStandard;
+}
+
+export function resolveWardrobeEquipCost(
+  isOwned: boolean,
+  catalogCost: number,
+  isUnlock: boolean | undefined,
+): { ok: true; cost: number } | { ok: false; error: string } {
+  if (isOwned) return { ok: true, cost: 0 };
+  if (catalogCost > 0 && isUnlock !== true) {
+    return { ok: false, error: 'Item must be unlocked before equipping' };
+  }
+  return { ok: true, cost: catalogCost };
+}
+
 router.post('/vip/purchase', async (req, res) => {
   const authUser = await requireAuth(req, res);
   if (!authUser || !supabase) return;
 
-  const { tier, days } = req.body as { tier?: number; days?: number };
+  const { tier, days, idempotencyKey } = req.body as {
+    tier?: number;
+    days?: number;
+    idempotencyKey?: string;
+  };
   const tierNum = Number(tier);
   const daysNum = Number(days);
   const tierConfig = VIP_TIERS[tierNum];
@@ -31,12 +54,15 @@ router.post('/vip/purchase', async (req, res) => {
     return;
   }
   const cost = tierConfig.cost;
+  const cleanIdempotencyKey =
+    typeof idempotencyKey === 'string' && idempotencyKey.trim() ? idempotencyKey.trim() : null;
 
   const { error } = await supabase.rpc('purchase_vip_atomic', {
     p_user_id: authUser.id,
     p_tier: tierNum,
     p_cost: cost,
     p_days: daysNum,
+    p_idempotency_key: cleanIdempotencyKey,
   });
   if (error) {
     res.status(400).json({ error: error.message });
@@ -65,18 +91,24 @@ router.post('/vanity/claim', async (req, res) => {
   const authUser = await requireAuth(req, res);
   if (!authUser || !supabase) return;
 
-  const { vanityUid } = req.body as { vanityUid?: string | number };
+  const { vanityUid, idempotencyKey } = req.body as {
+    vanityUid?: string | number;
+    idempotencyKey?: string;
+  };
   const vanityUidNum = Number(vanityUid);
-  if (!Number.isFinite(vanityUidNum) || !Number.isInteger(vanityUidNum) || vanityUidNum < 100000) {
+  if (!isValidVanityUidSelection(vanityUidNum)) {
     res.status(400).json({ error: 'Invalid vanity UID' });
     return;
   }
 
   const cost = VANITY_ID_PRICES[vanityUidNum] ?? VANITY_PRICE;
+  const cleanIdempotencyKey =
+    typeof idempotencyKey === 'string' && idempotencyKey.trim() ? idempotencyKey.trim() : null;
   const { error } = await supabase.rpc('claim_vanity_id_atomic', {
     p_user_id: authUser.id,
     p_uid: vanityUidNum,
     p_cost: cost,
+    p_idempotency_key: cleanIdempotencyKey,
   });
   if (error) {
     res.status(400).json({ error: error.message });
@@ -127,7 +159,27 @@ router.post('/wardrobe/equip', async (req, res) => {
     return;
   }
 
-  const cost = isUnlock ? Number(typeCatalog[itemKey] ?? 0) : 0;
+  const catalogCost = Number(typeCatalog[itemKey] ?? 0);
+  const { data: ownedRow, error: ownedErr } = await supabase
+    .from('user_inventory')
+    .select('item_key')
+    .eq('user_id', authUser.id)
+    .eq('item_type', itemType)
+    .eq('item_key', itemKey)
+    .maybeSingle();
+
+  if (ownedErr) {
+    res.status(500).json({ error: 'Failed to verify wardrobe ownership' });
+    return;
+  }
+
+  const equipCheck = resolveWardrobeEquipCost(Boolean(ownedRow), catalogCost, isUnlock);
+  if (!equipCheck.ok) {
+    res.status(400).json({ error: equipCheck.error });
+    return;
+  }
+
+  const cost = equipCheck.cost;
   const { error } = await supabase.rpc('equip_wardrobe_item_atomic', {
     p_user_id: authUser.id,
     p_item_type: itemType,
@@ -161,10 +213,11 @@ router.post('/cp/create', async (req, res) => {
   const authUser = await requireAuth(req, res);
   if (!authUser || !supabase) return;
 
-  const { partnerId, partnerName, ringName } = req.body as {
+  const { partnerId, partnerName, ringName, idempotencyKey } = req.body as {
     partnerId?: string;
     partnerName?: string;
     ringName?: string;
+    idempotencyKey?: string;
   };
 
   if (typeof partnerId !== 'string' || !isUuid(partnerId)) {
@@ -177,6 +230,8 @@ router.post('/cp/create', async (req, res) => {
   }
   const cleanRingName = typeof ringName === 'string' && ringName.trim() ? ringName.trim() : 'CP Bond';
   const cost = CP_RING_PRICES[cleanRingName] ?? CP_PRICE;
+  const cleanIdempotencyKey =
+    typeof idempotencyKey === 'string' && idempotencyKey.trim() ? idempotencyKey.trim() : null;
   void partnerName;
 
   const { error } = await supabase.rpc('create_cp_bond_atomic', {
@@ -184,6 +239,7 @@ router.post('/cp/create', async (req, res) => {
     p_partner_id: partnerId,
     p_ring_name: cleanRingName,
     p_cost: cost,
+    p_idempotency_key: cleanIdempotencyKey,
   });
   if (error) {
     res.status(400).json({ error: error.message });
@@ -281,11 +337,27 @@ router.get('/gifts', async (req, res) => {
   const authUser = await requireAuth(req, res);
   if (!authUser || !supabase) return;
 
-  const { data: userRow } = await supabase
-    .from('users')
-    .select('coins')
-    .eq('id', authUser.id)
-    .maybeSingle();
+  const [{ data: userRow }, { data: invRows }] = await Promise.all([
+    supabase
+      .from('users')
+      .select('coins')
+      .eq('id', authUser.id)
+      .maybeSingle(),
+    supabase
+      .from('gift_inventory')
+      .select('gift_id, quantity')
+      .eq('user_id', authUser.id)
+      .gt('quantity', 0),
+  ]);
+
+  const backpack: Record<number, number> = {};
+  for (const row of invRows || []) {
+    const gId = Number(row.gift_id);
+    const qty = Number(row.quantity ?? 0);
+    if (Number.isInteger(gId) && qty > 0) {
+      backpack[gId] = qty;
+    }
+  }
 
   const gifts = Object.entries(GIFT_CATALOG).map(([id, g]) => ({
     id: Number(id),
@@ -294,12 +366,60 @@ router.get('/gifts', async (req, res) => {
     isLucky: g.isLucky,
     maxMultiplier: g.maxMultiplier,
     category: g.category,
+    ownedQuantity: backpack[Number(id)] ?? 0,
   }));
 
   res.json({
     gifts,
     categories: ['All', 'Luxury', 'Effects', 'Festival'],
     coins: Number(userRow?.coins ?? 0),
+    backpack,
+  });
+});
+
+router.get('/gifts/bag', async (req, res) => {
+  const authUser = await requireAuth(req, res);
+  if (!authUser || !supabase) return;
+
+  const [{ data: userRow }, { data: invRows, error: invErr }] = await Promise.all([
+    supabase
+      .from('users')
+      .select('coins')
+      .eq('id', authUser.id)
+      .maybeSingle(),
+    supabase
+      .from('gift_inventory')
+      .select('gift_id, quantity, updated_at')
+      .eq('user_id', authUser.id)
+      .gt('quantity', 0),
+  ]);
+
+  if (invErr) {
+    res.status(500).json({ error: invErr.message });
+    return;
+  }
+
+  const items = (invRows || [])
+    .map((row) => {
+      const gId = Number(row.gift_id);
+      const catalog = GIFT_CATALOG[gId];
+      if (!catalog) return null;
+      return {
+        giftId: gId,
+        name: catalog.name,
+        coinCost: catalog.coinCost,
+        isLucky: catalog.isLucky,
+        maxMultiplier: catalog.maxMultiplier,
+        category: catalog.category,
+        quantity: Number(row.quantity ?? 0),
+        updatedAt: row.updated_at || null,
+      };
+    })
+    .filter((item): item is NonNullable<typeof item> => Boolean(item));
+
+  res.json({
+    coins: Number(userRow?.coins ?? 0),
+    items,
   });
 });
 
@@ -334,7 +454,7 @@ router.post('/gifts/purchase', async (req, res) => {
     return;
   }
 
-  const result = (data || {}) as { status?: string; coins?: number };
+  const result = (data || {}) as { status?: string; coins?: number; inventory_quantity?: number };
   res.json({
     status: result.status || 'ok',
     coins: Number(result.coins ?? 0),
@@ -342,6 +462,7 @@ router.post('/gifts/purchase', async (req, res) => {
     giftName: validated.giftName,
     quantity: validated.quantity,
     totalCost: validated.totalCost,
+    inventoryQuantity: Number(result.inventory_quantity ?? validated.quantity),
   });
 });
 

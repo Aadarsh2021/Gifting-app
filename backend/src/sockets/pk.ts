@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { Server, Socket } from 'socket.io';
+import { isUuid } from '../lib/supabase';
 import {
   PKRequest,
   pkRequests,
@@ -237,7 +238,7 @@ export function attachPkHandlers(
     endPkSession(roomId, io);
   });
 
-  socket.on('pk:invite', async (payload: { roomId: string; fromName: string; targetName: string }) => {
+  socket.on('pk:invite', async (payload: { roomId: string; fromName?: string; targetName: string }) => {
     if (
       !payload?.roomId ||
       !socket.rooms.has(payload.roomId) ||
@@ -246,7 +247,25 @@ export function attachPkHandlers(
       socket.emit('pk:error', { message: 'Only the room host can send PK invites' });
       return;
     }
-    io.to(payload.roomId).emit('pk:invite', payload);
+
+    let safeFromName = 'Host';
+    if (db && isUuid(authedUserId)) {
+      const { data: hostRow } = await db
+        .from('users')
+        .select('name')
+        .eq('id', authedUserId)
+        .maybeSingle();
+      if (hostRow?.name) {
+        safeFromName = String(hostRow.name).slice(0, 60);
+      }
+    }
+
+    io.to(payload.roomId).emit('pk:invite', {
+      roomId: payload.roomId,
+      fromUserId: authedUserId,
+      fromName: safeFromName,
+      targetName: typeof payload.targetName === 'string' ? payload.targetName.trim().slice(0, 60) : '',
+    });
   });
 
   // Client-supplied PK scores are rejected; only server-verified gifts update PK score

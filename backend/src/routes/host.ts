@@ -20,7 +20,7 @@ router.get('/stats', async (req, res) => {
       .select('sender_id, coins_spent, created_at')
       .eq('receiver_id', authUser.id)
       .order('created_at', { ascending: false })
-      .limit(300),
+      .limit(2000),
     supabase
       .from('rooms')
       .select('id, title, is_live, listeners_count')
@@ -64,19 +64,37 @@ router.post('/heartbeat', async (req, res) => {
   const authUser = await requireAuth(req, res);
   if (!authUser || !supabase) return;
 
-  const { data: userRow } = await supabase
-    .from('users')
-    .select('host_live_seconds')
-    .eq('id', authUser.id)
-    .maybeSingle();
+  const { roomId } = req.body as { roomId?: string };
+  const cleanRoomId = typeof roomId === 'string' ? roomId.trim() : '';
+  if (!cleanRoomId) {
+    res.status(400).json({ error: 'roomId is required for host heartbeat' });
+    return;
+  }
 
-  const nextSeconds = Number(userRow?.host_live_seconds ?? 0) + 30;
-  await supabase
-    .from('users')
-    .update({ host_live_seconds: nextSeconds })
-    .eq('id', authUser.id);
+  const { data, error } = await supabase.rpc('record_host_heartbeat_atomic', {
+    p_user_id: authUser.id,
+    p_room_id: cleanRoomId,
+    p_cooldown_seconds: 25,
+    p_increment_seconds: 30,
+  });
 
-  res.json({ totalLiveMinutes: Math.floor(nextSeconds / 60) });
+  if (error) {
+    const msg = error.message || 'Heartbeat failed';
+    const status = /active hosted live room/i.test(msg) ? 403 : 400;
+    res.status(status).json({ error: msg });
+    return;
+  }
+
+  const row = (Array.isArray(data) ? data[0] : data) as {
+    throttled?: boolean;
+    host_live_seconds?: number;
+  } | null;
+
+  const nextSeconds = Number(row?.host_live_seconds ?? 0);
+  res.json({
+    totalLiveMinutes: Math.floor(nextSeconds / 60),
+    throttled: Boolean(row?.throttled),
+  });
 });
 
 export default router;

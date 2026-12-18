@@ -119,14 +119,20 @@ export default function GiftsStoreScreen() {
       });
       pendingAttemptRef.current = null;
       setCoins(res.coins);
+      const nextBagQty = Number(res.inventoryQuantity ?? (gift.ownedQuantity ?? 0) + res.quantity);
+      setGifts((prev) =>
+        prev.map((item) =>
+          item.id === res.giftId ? { ...item, ownedQuantity: nextBagQty } : item,
+        ),
+      );
       addTransaction({
-        title: `Gifts Store: ${res.giftName} ×${res.quantity}`,
+        title: `Gift Bag: ${res.giftName} ×${res.quantity}`,
         amount: `-${res.totalCost.toLocaleString()} Coins`,
         kind: 'debit',
       });
       setDialog({
-        title: 'Gift Purchased',
-        message: `Purchased ${res.quantity}× ${res.giftName} for ${res.totalCost.toLocaleString()} Coins.`,
+        title: 'Added to Gift Bag',
+        message: `Purchased ${res.quantity}× ${res.giftName} for ${res.totalCost.toLocaleString()} Coins (${nextBagQty}× now in your Bag to send in any live room).`,
         tone: 'success',
         confirmLabel: 'Done',
       });
@@ -286,6 +292,11 @@ export default function GiftsStoreScreen() {
                       <Coins size={11} color={COLORS.goldSoft} />
                       <Text style={styles.giftPrice}>{gift.coinCost.toLocaleString()}</Text>
                     </View>
+                    {(gift.ownedQuantity ?? 0) > 0 ? (
+                      <Text style={{ color: '#34D399', fontSize: 10, fontWeight: '800' }}>
+                        In Bag: ×{gift.ownedQuantity}
+                      </Text>
+                    ) : null}
                   </TouchableOpacity>
                 );
               })}

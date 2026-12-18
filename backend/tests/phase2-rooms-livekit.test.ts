@@ -1107,7 +1107,7 @@ test('16. Missing LiveKit credentials fail closed (503)', async () => {
 });
 
 test('17. v11 room_seats SQL hardens RLS to host-only and scopes leave_room_seat & mutate_room_seat_atomic', async () => {
-  const sqlPath = path.resolve(__dirname, '../../infra/supabase_v11_room_seat_hardening.sql');
+  const sqlPath = path.resolve(__dirname, '../../infra/supabase/migrations/supabase_v11_room_seat_hardening.sql');
   const sql = fs.readFileSync(sqlPath, 'utf8');
 
   // Non-host update policy must be dropped and replaced by host-only policy

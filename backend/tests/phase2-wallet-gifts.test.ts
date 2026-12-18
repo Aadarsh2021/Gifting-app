@@ -254,7 +254,7 @@ test('Phase 2.3: Coin packs have positive server-authoritative pricing and consi
 });
 
 test('Phase 2.4: v14 SQL enforces immutable ledger trigger, RPC lockdown, recharge ledger, and reconciliation', () => {
-  const sqlPath = path.resolve(__dirname, '../../infra/supabase_v14_wallet_ledger.sql');
+  const sqlPath = path.resolve(__dirname, '../../infra/supabase/migrations/supabase_v14_wallet_ledger.sql');
   const sql = fs.readFileSync(sqlPath, 'utf8');
   assert.match(sql, /CREATE TABLE IF NOT EXISTS public\.wallet_ledger/i);
   assert.match(sql, /idx_wallet_ledger_user_idempotency/i);

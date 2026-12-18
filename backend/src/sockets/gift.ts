@@ -20,6 +20,8 @@ export interface GiftSendPayload {
   multiplier?: number;
   pkSide?: 'red' | 'blue';
   pkSquadIdx?: number;
+  useBackpack?: boolean;
+  allSeats?: boolean;
 }
 
 export interface GiftHandlerDeps {
@@ -183,9 +185,162 @@ export function attachGiftHandlers(
 
     await seedCatalog();
 
-    // All-seats gifting stays disabled until a single atomic multi-recipient RPC is implemented
-    if (payload.receiverId === 'all-seats') {
-      socket.emit('gift:error', { message: 'All-seats gifting is currently disabled' });
+    const useBackpack = Boolean(payload.useBackpack);
+    const isAllSeats = payload.receiverId === 'all-seats' || payload.allSeats === true;
+    const memSeats = roomSeats.get(roomId) || [];
+    const memListeners = roomListeners.get(roomId) || [];
+    const activePkSession = pkSessions.get(roomId);
+
+    if (
+      activePkSession &&
+      (activePkSession.status === 'running' || activePkSession.status === 'countdown') &&
+      activePkSession.mode !== 'fourway' &&
+      (effectiveSenderId === activePkSession.challengerId ||
+        effectiveSenderId === activePkSession.opponentId)
+    ) {
+      socket.emit('gift:error', {
+        message: 'Active PK fighters cannot send gifts during a battle',
+      });
+      return;
+    }
+
+    if (isAllSeats) {
+      if (
+        activePkSession &&
+        (activePkSession.status === 'running' || activePkSession.status === 'countdown') &&
+        activePkSession.mode !== 'fourway'
+      ) {
+        socket.emit('gift:error', {
+          message: 'All-seats gifting is disabled during active 1v1 PK battles',
+        });
+        return;
+      }
+
+      const candidateIds = new Set<string>();
+      for (const s of memSeats) {
+        if (s.userId && isUuid(s.userId) && s.userId !== effectiveSenderId) {
+          candidateIds.add(s.userId);
+        }
+      }
+      if (roomHostId && isUuid(roomHostId) && roomHostId !== effectiveSenderId) {
+        candidateIds.add(roomHostId);
+      }
+      if (candidateIds.size === 0) {
+        const { data: seatRows } = await db
+          .from('room_seats')
+          .select('user_id')
+          .eq('room_id', roomId)
+          .not('user_id', 'is', null);
+        for (const r of (seatRows || []) as Array<{ user_id?: string }>) {
+          if (r.user_id && isUuid(r.user_id) && r.user_id !== effectiveSenderId) {
+            candidateIds.add(String(r.user_id));
+          }
+        }
+      }
+
+      const recipientIds = Array.from(candidateIds);
+      if (recipientIds.length === 0) {
+        socket.emit('gift:error', { message: 'No eligible seated recipients in this room' });
+        return;
+      }
+
+      const { multiplier: authoritativeMultiplier, luckyBonus: authoritativeLuckyBonus } =
+        computeLuckyOutcome(gift, gift.coinCost, safeCombo * recipientIds.length);
+      const totalCoins = gift.coinCost * safeCombo * recipientIds.length;
+
+      const { data: batchData, error: batchError } = await db.rpc('send_all_seats_gift_atomic', {
+        p_idempotency_key: idempotencyKey,
+        p_sender_id: effectiveSenderId,
+        p_receiver_ids: recipientIds,
+        p_room_id: roomId,
+        p_gift_id: Number(payload.giftId),
+        p_combo: safeCombo,
+        p_unit_coins: gift.coinCost,
+        p_use_inventory: useBackpack,
+        p_lucky_bonus: authoritativeLuckyBonus,
+      });
+
+      if (batchError) {
+        socket.emit('gift:error', { message: batchError.message || 'All-seats gift failed' });
+        return;
+      }
+
+      const batchResult = unwrapRpcObject<{
+        status?: string;
+        sender_coins?: number;
+        inventory_quantity?: number;
+        host_points_each?: number;
+        total_coins?: number;
+      }>(batchData);
+      if (!batchResult || (batchResult.status !== 'ok' && batchResult.status !== 'duplicate')) {
+        socket.emit('gift:error', { message: 'Failed to process all-seats gift' });
+        return;
+      }
+
+      const { data: senderRow } = await db
+        .from('users')
+        .select('coins, name')
+        .eq('id', effectiveSenderId)
+        .single();
+      const senderNewBalance =
+        typeof senderRow?.coins === 'number'
+          ? senderRow.coins
+          : typeof batchResult.sender_coins === 'number'
+            ? batchResult.sender_coins
+            : null;
+      const senderDisplayName =
+        typeof senderRow?.name === 'string' && senderRow.name.trim()
+          ? senderRow.name.trim()
+          : typeof payload.senderName === 'string' && payload.senderName.trim()
+            ? payload.senderName.trim()
+            : 'Indigo User';
+
+      if (batchResult.status === 'duplicate') {
+        socket.emit('gift:ack', {
+          idempotencyKey,
+          status: 'duplicate',
+          senderNewBalance,
+          inventoryQuantity: batchResult.inventory_quantity ?? null,
+        });
+        return;
+      }
+
+      socket.emit('gift:ack', {
+        idempotencyKey,
+        status: 'ok',
+        senderNewBalance,
+        hostPoints: batchResult.host_points_each,
+        luckyBonus: authoritativeLuckyBonus,
+        inventoryQuantity: batchResult.inventory_quantity ?? null,
+        fromBackpack: useBackpack,
+      });
+
+      io.to(roomId).emit('gift:received', {
+        ...payload,
+        senderId: effectiveSenderId,
+        senderName: senderDisplayName,
+        receiverId: 'all-seats',
+        recipientIds,
+        recipientCount: recipientIds.length,
+        allSeats: true,
+        fromBackpack: useBackpack,
+        coins: totalCoins,
+        luckyBonus: authoritativeLuckyBonus,
+        multiplier: authoritativeMultiplier,
+        senderNewBalance,
+        ledger: batchResult,
+      });
+
+      if (activePkSession && activePkSession.status === 'running' && activePkSession.mode === 'fourway') {
+        const perRecipientCoins = gift.coinCost * safeCombo;
+        for (const rId of recipientIds) {
+          const { pkSide, pkSquadIdx } = deriveServerPkTarget(roomId, rId);
+          applyPk(roomId, perRecipientCoins, pkSide, pkSquadIdx, io, {
+            userId: effectiveSenderId,
+            userName: senderDisplayName,
+          });
+        }
+      }
       return;
     }
 
@@ -201,21 +356,6 @@ export function attachGiftHandlers(
       return;
     }
 
-    const memSeats = roomSeats.get(roomId) || [];
-    const memListeners = roomListeners.get(roomId) || [];
-    const activePkSession = pkSessions.get(roomId);
-    if (
-      activePkSession &&
-      (activePkSession.status === 'running' || activePkSession.status === 'countdown') &&
-      activePkSession.mode !== 'fourway' &&
-      (effectiveSenderId === activePkSession.challengerId ||
-        effectiveSenderId === activePkSession.opponentId)
-    ) {
-      socket.emit('gift:error', {
-        message: 'Active PK fighters cannot send gifts during a battle',
-      });
-      return;
-    }
     const isPkFighter = Boolean(
       activePkSession &&
         (activePkSession.status === 'running' || activePkSession.status === 'countdown') &&
@@ -241,6 +381,7 @@ export function attachGiftHandlers(
       receiverId: receiverUuid,
       isInRoom,
       isPkFighter,
+      useBackpack,
       pkChallengerId: activePkSession?.challengerId,
       pkOpponentId: activePkSession?.opponentId,
     });
@@ -262,21 +403,40 @@ export function attachGiftHandlers(
     const { multiplier: authoritativeMultiplier, luckyBonus: authoritativeLuckyBonus } =
       computeLuckyOutcome(gift, gift.coinCost, safeCombo);
 
-    const rpcParams = {
-      p_idempotency_key: idempotencyKey,
-      p_sender_id: effectiveSenderId,
-      p_receiver_id: receiverUuid,
-      p_room_id: roomId,
-      p_gift_id: Number(payload.giftId),
-      p_coins: authoritativeCoins,
-      p_lucky_bonus: authoritativeLuckyBonus,
-    };
-    let { data, error } = await db.rpc('send_gift_atomic', rpcParams);
+    let { data, error } = useBackpack
+      ? await db.rpc('send_gift_from_inventory_atomic', {
+          p_idempotency_key: idempotencyKey,
+          p_sender_id: effectiveSenderId,
+          p_receiver_id: receiverUuid,
+          p_room_id: roomId,
+          p_gift_id: Number(payload.giftId),
+          p_combo: safeCombo,
+          p_unit_coins: gift.coinCost,
+          p_lucky_bonus: authoritativeLuckyBonus,
+        })
+      : await db.rpc('send_gift_atomic', {
+          p_idempotency_key: idempotencyKey,
+          p_sender_id: effectiveSenderId,
+          p_receiver_id: receiverUuid,
+          p_room_id: roomId,
+          p_gift_id: Number(payload.giftId),
+          p_coins: authoritativeCoins,
+          p_lucky_bonus: authoritativeLuckyBonus,
+        });
+
     let errorMessage = error?.message ?? null;
-    if (error && error.message.includes('gift_transactions_gift_id_fkey')) {
+    if (!useBackpack && error && error.message.includes('gift_transactions_gift_id_fkey')) {
       const seedErr = await seedCatalog(true);
       if (!seedErr) {
-        const retry = await db.rpc('send_gift_atomic', rpcParams);
+        const retry = await db.rpc('send_gift_atomic', {
+          p_idempotency_key: idempotencyKey,
+          p_sender_id: effectiveSenderId,
+          p_receiver_id: receiverUuid,
+          p_room_id: roomId,
+          p_gift_id: Number(payload.giftId),
+          p_coins: authoritativeCoins,
+          p_lucky_bonus: authoritativeLuckyBonus,
+        });
         data = retry.data;
         error = retry.error;
         errorMessage = error?.message ?? null;
@@ -293,6 +453,7 @@ export function attachGiftHandlers(
       status?: string;
       host_points?: number;
       lucky_bonus?: number;
+      inventory_quantity?: number;
     }>(data);
     if (!rpcResult || (rpcResult.status !== 'ok' && rpcResult.status !== 'duplicate')) {
       socket.emit('gift:error', { message: 'Failed to process gift' });
@@ -300,13 +461,20 @@ export function attachGiftHandlers(
     }
 
     let senderNewBalance: number | null = null;
+    let senderDisplayName =
+      typeof payload.senderName === 'string' && payload.senderName.trim()
+        ? payload.senderName.trim()
+        : 'Indigo User';
     const { data: senderRow } = await db
       .from('users')
-      .select('coins')
+      .select('coins, name')
       .eq('id', effectiveSenderId)
       .single();
     if (senderRow && typeof senderRow.coins === 'number') {
       senderNewBalance = senderRow.coins;
+    }
+    if (senderRow && typeof (senderRow as { name?: string }).name === 'string' && (senderRow as { name: string }).name.trim()) {
+      senderDisplayName = (senderRow as { name: string }).name.trim();
     }
 
     if (rpcResult.status === 'duplicate') {
@@ -314,6 +482,7 @@ export function attachGiftHandlers(
         idempotencyKey,
         status: 'duplicate',
         senderNewBalance,
+        inventoryQuantity: rpcResult.inventory_quantity ?? null,
       });
       return;
     }
@@ -324,13 +493,17 @@ export function attachGiftHandlers(
       senderNewBalance,
       hostPoints: rpcResult.host_points,
       luckyBonus: authoritativeLuckyBonus,
+      inventoryQuantity: rpcResult.inventory_quantity ?? null,
+      fromBackpack: useBackpack,
     });
 
     io.to(roomId).emit('gift:received', {
       ...payload,
       senderId: effectiveSenderId,
+      senderName: senderDisplayName,
       receiverId: receiverUuid,
       allSeats: false,
+      fromBackpack: useBackpack,
       coins: authoritativeCoins,
       luckyBonus: authoritativeLuckyBonus,
       multiplier: authoritativeMultiplier,
@@ -339,10 +512,6 @@ export function attachGiftHandlers(
     });
 
     const { pkSide, pkSquadIdx } = deriveServerPkTarget(roomId, receiverUuid);
-    const senderDisplayName =
-      typeof payload.senderName === 'string' && payload.senderName.trim()
-        ? payload.senderName.trim()
-        : 'Guest';
     applyPk(roomId, authoritativeCoins, pkSide, pkSquadIdx, io, {
       userId: effectiveSenderId,
       userName: senderDisplayName,

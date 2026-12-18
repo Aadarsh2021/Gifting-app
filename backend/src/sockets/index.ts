@@ -1,4 +1,5 @@
 import { Server } from 'socket.io';
+import { isStrictDeploymentEnv } from '../lib/env';
 import { logger } from '../lib/logger';
 import { supabase } from '../lib/supabase';
 import { deletingUserIds, pendingHostDisconnectTimers } from '../lib/state';
@@ -11,7 +12,7 @@ import { attachCallHandlers, cleanupUserCallsOnDisconnect } from './calls';
 export function attachSocketHandlers(io: Server): void {
   io.use(async (socket, next) => {
     if (!supabase) {
-      if (process.env.NODE_ENV === 'production') {
+      if (isStrictDeploymentEnv()) {
         return next(new Error('Unauthorized: authentication service unavailable'));
       }
       const fallbackId =

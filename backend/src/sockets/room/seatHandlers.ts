@@ -53,7 +53,7 @@ export function attachSeatHandlers(ctx: RoomSocketContext): void {
           'take',
           seatNo,
           { id: authedUserId, name: profile.name, avatar: profile.avatar },
-          { db, redisBackend },
+          { db, redisBackend, isHost: access.room.host_id === authedUserId },
         );
         if (!result.ok) {
           socket.emit('seat:error', {

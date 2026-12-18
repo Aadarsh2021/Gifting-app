@@ -1,5 +1,5 @@
 import { Server, Socket } from 'socket.io';
-import { supabase } from '../../lib/supabase';
+import { isUuid, supabase } from '../../lib/supabase';
 import {
   MicRequestItem,
   deletingUserIds,
@@ -188,6 +188,19 @@ export function attachLifecycleHandlers(ctx: RoomSocketContext): void {
         redisBackend,
       );
       const socketCount = io.sockets?.adapter?.rooms?.get(roomId)?.size ?? 0;
+      if (db && isUuid(authedUserId)) {
+        const todayDate = new Date().toISOString().slice(0, 10);
+        void Promise.resolve(
+          db.from('user_daily_activity').upsert(
+            {
+              user_id: authedUserId,
+              activity_date: todayDate,
+              joined_room_at: new Date().toISOString(),
+            },
+            { onConflict: 'user_id,activity_date' },
+          ),
+        ).catch(() => undefined);
+      }
       const listeners = Math.max(listenersList.length, socketCount);
 
       if (db) {

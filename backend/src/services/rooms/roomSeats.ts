@@ -1,5 +1,5 @@
 import { isUuid, supabase } from '../../lib/supabase';
-import { RoomSeat, SeatInvite, roomSeats } from '../../lib/state';
+import { RoomSeat, SeatInvite, roomHostIds, roomSeats } from '../../lib/state';
 import {
   RedisBackend,
   RedisUnavailableError,
@@ -336,6 +336,25 @@ export async function mutateRoomSeatLocked(
         if (!user?.id) {
           return { ok: false, code: 'UNAUTHORIZED', message: 'Authenticated user required' };
         }
+        if (seatNo === 1 && !opts?.isHost) {
+          let hostId = roomHostIds.get(roomId);
+          if (!hostId && db) {
+            const { data: rRow } = await db
+              .from('rooms')
+              .select('host_id')
+              .eq('id', roomId)
+              .maybeSingle();
+            hostId = rRow?.host_id ? String(rRow.host_id) : '';
+          }
+          if (!hostId || !opts?.actorUserId && !user?.id || (user?.id ?? opts?.actorUserId) !== hostId) {
+            return {
+              ok: false,
+              code: 'HOST_SEAT_RESERVED',
+              message: 'Seat #1 is reserved for the room host',
+              seats: nextSeats,
+            };
+          }
+        }
         if (seat.locked && !opts?.viaInvite) {
           return {
             ok: false,
@@ -372,6 +391,25 @@ export async function mutateRoomSeatLocked(
       } else if (action === 'switch') {
         if (!user?.id) {
           return { ok: false, code: 'UNAUTHORIZED', message: 'Authenticated user required' };
+        }
+        if (seatNo === 1 && !opts?.isHost) {
+          let hostId = roomHostIds.get(roomId);
+          if (!hostId && db) {
+            const { data: rRow } = await db
+              .from('rooms')
+              .select('host_id')
+              .eq('id', roomId)
+              .maybeSingle();
+            hostId = rRow?.host_id ? String(rRow.host_id) : '';
+          }
+          if (!hostId || !opts?.actorUserId && !user?.id || (user?.id ?? opts?.actorUserId) !== hostId) {
+            return {
+              ok: false,
+              code: 'HOST_SEAT_RESERVED',
+              message: 'Seat #1 is reserved for the room host',
+              seats: nextSeats,
+            };
+          }
         }
         if (seat.locked && !opts?.viaInvite) {
           return {

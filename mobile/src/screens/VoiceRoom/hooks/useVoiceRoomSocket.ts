@@ -348,6 +348,7 @@ export function useVoiceRoomSocket({
       senderName?: string;
       receiverId?: string;
       allSeats?: boolean;
+      fromBackpack?: boolean;
       recipientIds?: string[];
       perRecipientCoins?: number;
       coins: number;
@@ -375,8 +376,8 @@ export function useVoiceRoomSocket({
           useAppStore.getState().setCoins(payload.senderNewBalance);
         }
         useAppStore.getState().addTransaction({
-          title: `Gift: ${baseGiftName} x${payload.combo ?? 1} -> ${recipientLabel}`,
-          amount: `-${payload.coins.toLocaleString()} Coins`,
+          title: `${payload.fromBackpack ? 'Gift Bag' : 'Gift'}: ${baseGiftName} x${payload.combo ?? 1} -> ${recipientLabel}`,
+          amount: payload.fromBackpack ? '0 Coins (Bag)' : `-${payload.coins.toLocaleString()} Coins`,
           kind: 'debit',
         });
         if (luckyBonus > 0) {
