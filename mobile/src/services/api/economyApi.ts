@@ -1,38 +1,5 @@
 import { apiJson } from './client';
 
-export interface PlayGameResponse {
-  game: 'Greedy' | 'Dice' | 'Ludo';
-  won: boolean;
-  bet: number;
-  multiplier?: number;
-  payout: number;
-  landingIdx?: number;
-  rolledFace?: number;
-  ludoPos?: number[];
-  ludoWinnerIdx?: number;
-  ludoActive?: boolean;
-  coins: number;
-}
-
-export interface GameProviderCatalog {
-  provider: string;
-  configured: boolean;
-  mode: 'webview';
-  currency: 'COINS';
-  games: { code: string; name: string; format: string }[];
-  note?: string;
-}
-
-export interface GameProviderLaunch {
-  provider: string;
-  sessionId: string;
-  gameCode: string;
-  mode: 'real' | 'demo';
-  launchUrl: string;
-  signature: string;
-  expiresInSec: number;
-}
-
 export interface CreateOrderResponse {
   orderId: string;
   amountPaise: number;
@@ -50,6 +17,8 @@ export interface DailyTaskItem {
   reward: number;
   target: number;
   claimedToday: boolean;
+  completedToday?: boolean;
+  progress?: number;
 }
 
 export function createRazorpayOrder(packId: string): Promise<CreateOrderResponse> {
@@ -88,6 +57,9 @@ export function requestUpiPayout(upiId: string): Promise<{
 export function fetchRewardsStatusApi(): Promise<{
   checkInStreak: number;
   checkedInToday: boolean;
+  nextCheckInDay?: number;
+  nextCheckInReward?: number;
+  date?: string;
   tasks: DailyTaskItem[];
 }> {
   return apiJson('/api/rewards/status', {

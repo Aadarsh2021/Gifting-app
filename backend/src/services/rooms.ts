@@ -7,3 +7,4 @@ export * from './rooms/roomLock';
 export * from './rooms/roomAccess';
 export * from './rooms/roomSeats';
 export * from './rooms/roomCleanup';
+export * from './rooms/hostHeartbeatMonitor';

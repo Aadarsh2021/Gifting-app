@@ -92,7 +92,7 @@ interface MomentPost {
   liveRoom?: {
     roomId: string;
     title: string;
-    category: 'Party' | 'PK' | 'Game';
+    category: 'Party' | 'PK';
   };
   isMine?: boolean;
 }

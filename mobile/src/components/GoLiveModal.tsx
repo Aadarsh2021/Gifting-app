@@ -15,7 +15,7 @@ import {
 import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from './LinearGradient';
-import { Radio, Swords, Gamepad2, Mic, Shield, Video, X, ImageIcon } from 'lucide-react-native';
+import { Radio, Swords, Mic, Shield, Video, X, ImageIcon } from 'lucide-react-native';
 import { COLORS, RADIUS, SPACING } from '../theme/tokens';
 import { INDIAN_LANGUAGES } from '../data/catalog';
 import { AppLanguage, RoomCategory, VideoLayoutMode } from '../types';
@@ -43,7 +43,6 @@ const CATEGORIES = [
   { key: 'Video', label: 'Video Live', icon: Video },
   { key: 'Party', label: 'Voice Party', icon: Radio },
   { key: 'PK', label: 'PK Arena', icon: Swords },
-  { key: 'Game', label: 'Game Room', icon: Gamepad2 },
 ] as const;
 
 const SEAT_COUNTS = [8, 12, 15, 30];

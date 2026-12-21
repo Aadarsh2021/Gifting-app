@@ -54,6 +54,5 @@ export const VIBE_OPTIONS = [
   'Chill Squad',
   'Karaoke',
   'Late Night',
-  'Ludo Pro',
   'Shayari',
 ];

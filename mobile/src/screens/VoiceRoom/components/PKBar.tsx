@@ -4,7 +4,6 @@ import { Flame, Video, Swords, VideoOff, Mic, Crown } from 'lucide-react-native'
 import { LinearGradient } from '../../../components/LinearGradient';
 import LiveVideoTile from './LiveVideoTile';
 import { SEAT_AVATARS } from '../constants';
-import { PKWinner } from '../../../components/PenaltyWheelModal';
 import { PKScoreEvent, PKSupporter } from '../../../types';
 import { COLORS } from '../../../theme/tokens';
 
@@ -45,7 +44,6 @@ interface PKBarProps {
   syncPK: (patch: any) => void;
   getSocket: () => any;
   setFourWayTarget: (idx: number) => void;
-  setPenaltyWinner: (w: PKWinner | null) => void;
   isShort?: boolean;
 }
 
@@ -83,7 +81,6 @@ export const PKBar = memo(function PKBar({
   syncPK,
   getSocket,
   setFourWayTarget,
-  setPenaltyWinner,
   isShort = false,
 }: PKBarProps) {
   const redDisplayName = challengerName || hostName;

@@ -4,7 +4,6 @@ import { getSocket } from '../../../services/socket';
 import { usePKStore } from '../../../store/usePKStore';
 import { notifyPkInviteApi } from '../../../services/api';
 import { PKMode } from '../../../types';
-import { PKWinner } from '../../../components/PenaltyWheelModal';
 
 export function useRoomPK({
   roomId,
@@ -15,7 +14,6 @@ export function useRoomPK({
   roomTitle: string;
   hostName: string;
   isVideoRoom: boolean;
-  setPenaltyWinner?: (winner: PKWinner | null) => void;
 }) {
   const [pkPickerVisible, setPkPickerVisible] = useState(false);
 

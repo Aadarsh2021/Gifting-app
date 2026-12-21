@@ -8,7 +8,7 @@ export type AppLanguage =
   | 'Gujarati'
   | 'Kannada';
 
-export type RoomCategory = 'Video' | 'Party' | 'PK' | 'Game';
+export type RoomCategory = 'Video' | 'Party' | 'PK';
 export type VideoLayoutMode = 'solo' | 'grid' | 'panel';
 
 export interface Room {
@@ -83,6 +83,7 @@ export interface SeatInfo {
 }
 
 export type PKMode = 'voice' | 'video' | 'fourway';
+export type PKWinner = 'red' | 'blue' | 'draw';
 
 export interface FourWaySquad {
   id: string;

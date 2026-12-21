@@ -186,6 +186,8 @@ export default function WalletScreen() {
       if (res) {
         setServerStreak(res.checkInStreak);
         setServerCheckedIn(res.checkedInToday);
+        setNextCheckInDay(res.nextCheckInDay ?? null);
+        setNextCheckInReward(res.nextCheckInReward ?? null);
         setDailyTasks(res.tasks || []);
       }
       if (stats) {
@@ -196,6 +198,9 @@ export default function WalletScreen() {
     }
   }, [hydrateFromSupabase]);
   const [dailyTasks, setDailyTasks] = useState<DailyTaskItem[]>([]);
+  const [nextCheckInDay, setNextCheckInDay] = useState<number | null>(null);
+  const [nextCheckInReward, setNextCheckInReward] = useState<number | null>(null);
+  const [busyRewardKey, setBusyRewardKey] = useState<string | null>(null);
   const [hostStats, setHostStats] = useState<HostStatsSummary | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [followersCount, setFollowersCount] = useState(0);
@@ -225,6 +230,8 @@ export default function WalletScreen() {
         .then((res) => {
           setServerStreak(res.checkInStreak);
           setServerCheckedIn(res.checkedInToday);
+          setNextCheckInDay(res.nextCheckInDay ?? null);
+          setNextCheckInReward(res.nextCheckInReward ?? null);
           setDailyTasks(res.tasks || []);
         })
         .catch(() => undefined);
@@ -1157,16 +1164,22 @@ export default function WalletScreen() {
               <View style={styles.quickActionGrid}>
                 <TouchableOpacity
                   activeOpacity={0.86}
+                  disabled={busyRewardKey !== null}
                   style={[styles.quickActionCard, (serverCheckedIn ?? checkedInToday) && styles.quickActionDone]}
                   onPress={async () => {
+                    if (busyRewardKey !== null) return;
                     if (serverCheckedIn ?? checkedInToday) {
                       setDialog({ title: 'Already Claimed', message: 'Come back tomorrow for your next check-in.', tone: 'info', confirmLabel: 'OK' });
                       return;
                     }
+                    setBusyRewardKey('checkin');
                     try {
                       const res = await claimDailyCheckInApi();
                       setServerStreak(res.checkInStreak);
                       setServerCheckedIn(true);
+                      const nextDay = res.checkInStreak >= 7 ? 1 : res.checkInStreak + 1;
+                      setNextCheckInDay(nextDay);
+                      setNextCheckInReward(nextDay === 7 ? 500 : 50 * nextDay);
                       if (user) setUser({ ...user, coins: res.coins });
                       addTransaction({ title: `Day ${res.checkInStreak} Check-In Bonus`, amount: `+${res.reward} Coins`, kind: 'credit' });
                       setDialog({ title: 'Daily Check-In', message: `+${res.reward} coins added (Day ${res.checkInStreak} streak).`, tone: 'success', confirmLabel: 'Nice' });
@@ -1178,16 +1191,22 @@ export default function WalletScreen() {
                         tone: 'danger',
                         confirmLabel: 'OK',
                       });
+                    } finally {
+                      setBusyRewardKey(null);
                     }
                   }}
                 >
                   <CalendarCheck size={17} color={(serverCheckedIn ?? checkedInToday) ? '#34D399' : '#F5D08A'} />
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <Text style={styles.quickActionTitle} numberOfLines={1}>
-                      {(serverCheckedIn ?? checkedInToday) ? `Day ${serverStreak ?? checkInStreak} done` : `Day ${(serverStreak ?? checkInStreak) + 1} check-in`}
+                      {(serverCheckedIn ?? checkedInToday)
+                        ? `Day ${serverStreak ?? checkInStreak} done`
+                        : `Day ${nextCheckInDay ?? ((serverStreak ?? checkInStreak) >= 7 ? 1 : (serverStreak ?? checkInStreak) + 1)} check-in`}
                     </Text>
                     <Text style={styles.quickActionSub} numberOfLines={1}>
-                      {(serverCheckedIn ?? checkedInToday) ? 'Streak active' : `+${Math.min(500, 50 * ((serverStreak ?? checkInStreak) + 1))} coins`}
+                      {(serverCheckedIn ?? checkedInToday)
+                        ? 'Streak active'
+                        : `+${nextCheckInReward ?? (((serverStreak ?? checkInStreak) + 1) === 7 ? 500 : 50 * ((serverStreak ?? checkInStreak) >= 7 ? 1 : (serverStreak ?? checkInStreak) + 1))} coins`}
                     </Text>
                   </View>
                 </TouchableOpacity>
@@ -1214,33 +1233,43 @@ export default function WalletScreen() {
                     <Text style={styles.earningsTitle}>Daily missions</Text>
                     <Text style={styles.rateNote}>Resets daily</Text>
                   </View>
-                  {dailyTasks.map((task) => (
+                  {dailyTasks.map((task) => {
+                    const isCompleted = task.claimedToday || task.completedToday !== false;
+                    const isBusy = busyRewardKey === `task:${task.id}`;
+                    return (
                     <View key={task.id} style={styles.taskRow}>
                       <View style={{ flex: 1, minWidth: 0 }}>
                         <Text style={styles.taskTitle} numberOfLines={1}>{task.title}</Text>
-                        <Text style={styles.taskReward}>+{task.reward} coins</Text>
+                        <Text style={styles.taskReward}>
+                          +{task.reward} coins • {task.progress ?? (task.claimedToday ? task.target : 0)}/{task.target}
+                        </Text>
                       </View>
                       <TouchableOpacity
-                        disabled={task.claimedToday}
+                        disabled={task.claimedToday || isBusy}
                         onPress={async () => {
+                          if (busyRewardKey !== null) return;
+                          setBusyRewardKey(`task:${task.id}`);
                           try {
                             const res = await claimDailyTaskApi(task.id);
-                            setDailyTasks((prev) => prev.map((item) => item.id === task.id ? { ...item, claimedToday: true } : item));
+                            setDailyTasks((prev) => prev.map((item) => item.id === task.id ? { ...item, claimedToday: true, completedToday: true, progress: item.target } : item));
                             if (user) setUser({ ...user, coins: res.coins });
                             addTransaction({ title: task.title, amount: `+${res.reward} Coins`, kind: 'credit' });
                             setDialog({ title: 'Mission Complete', message: `+${res.reward} free coins credited!`, tone: 'success', confirmLabel: 'Awesome' });
                           } catch (err) {
                             setDialog({ title: 'Mission', message: err instanceof Error ? err.message : 'Try again', tone: 'info', confirmLabel: 'OK' });
+                          } finally {
+                            setBusyRewardKey(null);
                           }
                         }}
-                        style={[styles.taskClaimBtn, task.claimedToday && styles.taskClaimedBtn]}
+                        style={[styles.taskClaimBtn, task.claimedToday && styles.taskClaimedBtn, (!isCompleted && !task.claimedToday) && { opacity: 0.65 }]}
                       >
                         <Text style={[styles.taskClaimText, task.claimedToday && { color: '#34D399' }]}>
-                          {task.claimedToday ? 'Done ✓' : 'Claim'}
+                          {task.claimedToday ? 'Done ✓' : isCompleted ? 'Claim' : 'In Progress'}
                         </Text>
                       </TouchableOpacity>
                     </View>
-                  ))}
+                  );
+                  })}
                 </View>
               ) : (
                 <Text style={styles.emptyListText}>No daily tasks available right now.</Text>

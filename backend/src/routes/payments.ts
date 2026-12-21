@@ -234,10 +234,20 @@ router.get('/transactions', async (req, res) => {
   for (const o of orders || []) {
     const rawStatus = String(o.status || 'created');
     const status: TxRow['status'] =
-      rawStatus === 'paid' ? 'paid' : rawStatus === 'failed' ? 'failed' : 'pending';
+      rawStatus === 'paid'
+        ? 'paid'
+        : rawStatus === 'failed' || rawStatus === 'cancelled' || rawStatus === 'expired'
+          ? 'failed'
+          : 'pending';
+    const titleSuffix =
+      rawStatus === 'cancelled'
+        ? ' • Cancelled'
+        : rawStatus === 'expired'
+          ? ' • Expired'
+          : '';
     items.push({
       id: `ord-${o.id}`,
-      title: `Coin Recharge (₹${Number(o.inr_amount)})`,
+      title: `Coin Recharge (₹${Number(o.inr_amount)})${titleSuffix}`,
       amount: `+${Number(o.coins).toLocaleString()} Coins`,
       kind: 'credit',
       status,

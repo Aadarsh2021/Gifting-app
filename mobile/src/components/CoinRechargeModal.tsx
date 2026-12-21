@@ -56,12 +56,13 @@ interface Props {
 export default function CoinRechargeModal({ visible, onClose }: Props) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
-  const { user, updateProfile, updateBalances, addTransaction } = useAppStore();
+  const { user, updateProfile, addTransaction } = useAppStore();
   const [credited, setCredited] = useState<{ inr: number; coins: number } | null>(null);
   const [busyPackId, setBusyPackId] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [dialog, setDialog] = useState<AppDialogConfig | null>(null);
   const pendingPackRef = useRef<{ inr: number; coins: number } | null>(null);
+  const handledCallbackUrlsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (!visible) {
@@ -75,6 +76,8 @@ export default function CoinRechargeModal({ visible, onClose }: Props) {
     if (!visible) return;
     const sub = Linking.addEventListener('url', ({ url }) => {
       if (!url.startsWith('indigo://payment/callback')) return;
+      if (handledCallbackUrlsRef.current.has(url)) return;
+      handledCallbackUrlsRef.current.add(url);
       const params = parseQueryParams(url);
       if (params.cancelled === '1') {
         setBusyPackId(null);
@@ -102,20 +105,21 @@ export default function CoinRechargeModal({ visible, onClose }: Props) {
         .then((res) => {
           const fallbackInr = pendingPackRef.current?.inr ?? 0;
           const fallbackCoins = pendingPackRef.current?.coins ?? 0;
+          const isDuplicate = res.status === 'duplicate';
           const coinsCredited = res.coinsCredited || fallbackCoins;
           const inrAmount = res.inrAmount || fallbackInr;
 
-          if (typeof res.coins === 'number' && res.coins > 0) {
+          if (typeof res.coins === 'number') {
             updateProfile({ coins: res.coins });
-          } else {
-            updateBalances(coinsCredited, 0);
           }
 
-          addTransaction({
-            title: `UPI Top-Up (₹${inrAmount})`,
-            amount: `+${coinsCredited.toLocaleString()} Coins`,
-            kind: 'credit',
-          });
+          if (!isDuplicate) {
+            addTransaction({
+              title: `UPI Top-Up (₹${inrAmount})`,
+              amount: `+${coinsCredited.toLocaleString()} Coins`,
+              kind: 'credit',
+            });
+          }
           setCredited({ inr: inrAmount, coins: coinsCredited });
         })
         .catch((err) => {
@@ -138,7 +142,7 @@ export default function CoinRechargeModal({ visible, onClose }: Props) {
     return () => {
       sub.remove();
     };
-  }, [visible, updateProfile, updateBalances, addTransaction]);
+  }, [visible, updateProfile, addTransaction]);
 
   const isCompact = width < 360;
   const isTablet = width >= 600;
@@ -172,14 +176,12 @@ export default function CoinRechargeModal({ visible, onClose }: Props) {
       return;
     }
 
-    // Demo fallback when not signed in with Supabase
-    updateBalances(pack.coins, 0);
-    addTransaction({
-      title: `UPI Top-Up (₹${pack.inr})`,
-      amount: `+${pack.coins.toLocaleString()} Coins`,
-      kind: 'credit',
+    setDialog({
+      title: 'Sign in required',
+      message: 'Please sign in with Google or Phone to recharge coins.',
+      tone: 'info',
+      confirmLabel: 'OK',
     });
-    setCredited({ inr: pack.inr, coins: pack.coins });
   };
 
   return (

@@ -127,56 +127,76 @@ export function useRoomSeats({
     [roomId, mySeatNo, participantId, user, setSelectedSeatNo, setDialog, clearSwitchingState],
   );
 
+  const ensureConnected = useCallback((): boolean => {
+    const socket = getSocket();
+    if (!socket.connected) {
+      setDialog({
+        title: 'Connection Lost',
+        message: 'Reconnecting to room. Please try again in a moment.',
+        tone: 'info',
+        confirmLabel: 'OK',
+      });
+      return false;
+    }
+    return true;
+  }, [setDialog]);
+
   const toggleSeatLock = useCallback(
     (seatNo: number) => {
+      if (seatNo === 1) return;
       const seat = seats.find((s) => s.seatNo === seatNo);
       if (!seat) return;
+      if (!ensureConnected()) return;
       getSocket().emit('seat:lock', {
         roomId,
         seatNo,
         locked: !seat.locked,
       });
     },
-    [roomId, seats],
+    [roomId, seats, ensureConnected],
   );
 
   const toggleSeatMute = useCallback(
     (seatNo: number) => {
       const seat = seats.find((s) => s.seatNo === seatNo);
       if (!seat) return;
+      if (!ensureConnected()) return;
       getSocket().emit('seat:mute', {
         roomId,
         seatNo,
         muted: !seat.muted,
       });
     },
-    [roomId, seats],
+    [roomId, seats, ensureConnected],
   );
 
   const removeFromSeat = useCallback(
     (seatNo: number) => {
       if (seatNo === 1) return;
+      if (!ensureConnected()) return;
       getSocket().emit('seat:remove', { roomId, seatNo });
       setSelectedSeatNo(null);
     },
-    [roomId, setSelectedSeatNo],
+    [roomId, setSelectedSeatNo, ensureConnected],
   );
 
   const inviteToSeat = useCallback(
     (targetUserId: string, seatNo?: number) => {
       if (!targetUserId) return;
+      if (!ensureConnected()) return;
       getSocket().emit('seat:invite', {
         roomId,
         targetUserId,
         ...(seatNo !== undefined ? { seatNo } : {}),
       });
     },
-    [roomId],
+    [roomId, ensureConnected],
   );
 
   const acceptMicRequest = useCallback(
     (requester: { userId: string; userName: string; avatar: string }) => {
-      const openSeat = seats.find((s) => !s.userId && !s.locked);
+      if (!ensureConnected()) return;
+      const openSeat = seats.find((s) => s.seatNo > 1 && !s.userId && !s.locked);
       if (!openSeat) {
         setMicQueueVisible(false);
         setDialog({
@@ -193,22 +213,24 @@ export function useRoomSeats({
         approve: true,
       });
     },
-    [roomId, seats, setMicQueueVisible, setDialog],
+    [roomId, seats, setMicQueueVisible, setDialog, ensureConnected],
   );
 
   const leaveSeat = useCallback(
     (seatNo: number) => {
+      if (!ensureConnected()) return;
       getSocket().emit('seat:leave', { roomId, seatNo });
       setSelectedSeatNo(null);
     },
-    [roomId, setSelectedSeatNo],
+    [roomId, setSelectedSeatNo, ensureConnected],
   );
 
   const lockAllSeats = useCallback(
     (locked: boolean) => {
+      if (!ensureConnected()) return;
       getSocket().emit('seat:lock_all', { roomId, locked });
     },
-    [roomId],
+    [roomId, ensureConnected],
   );
 
   return {

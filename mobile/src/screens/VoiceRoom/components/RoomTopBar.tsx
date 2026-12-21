@@ -1,6 +1,6 @@
 import React, { memo, useState } from 'react';
 import { Modal, View, Text, TouchableOpacity, StyleSheet } from 'react-native';
-import { Crown, Flame, Flag, Palette, ListChecks, Users, X, Music, Star, MoreVertical, Shield } from 'lucide-react-native';
+import { Crown, Flame, Flag, Palette, ListChecks, Users, X, Music, MoreVertical, Shield } from 'lucide-react-native';
 import SeatAvatar from './SeatAvatar';
 import { SEAT_AVATARS } from '../constants';
 import { LinearGradient } from '../../../components/LinearGradient';
@@ -14,7 +14,6 @@ interface RoomTopBarProps {
   hostAvatar?: string;
   hostSpeaking?: boolean;
   isRoomHost: boolean;
-  isGameRoom?: boolean;
   category?: string;
   language?: string;
   isFamilyOnly?: boolean;
@@ -38,7 +37,6 @@ export const RoomTopBar = memo(function RoomTopBar({
   hostAvatar,
   hostSpeaking = false,
   isRoomHost,
-  isGameRoom = false,
   category,
   language,
   isFamilyOnly = false,
@@ -156,13 +154,9 @@ export const RoomTopBar = memo(function RoomTopBar({
             <Text style={styles.metricText}>{liveListeners}</Text>
           </View>
           <View style={styles.metricPill}>
-            {isGameRoom ? (
-              <Star size={11} color={COLORS.goldSoft} />
-            ) : (
-              <Music size={11} color={COLORS.neonPurpleGlow} />
-            )}
+            <Music size={11} color={COLORS.neonPurpleGlow} />
             <Text style={styles.metricText} numberOfLines={1}>
-              {isGameRoom ? 'Game Live' : activeBgm === 'Off' ? 'Royal Stage' : activeBgm}
+              {activeBgm === 'Off' ? 'Royal Stage' : activeBgm}
             </Text>
           </View>
           {category ? (

@@ -179,7 +179,6 @@ export const exploreStyles = StyleSheet.create({
   },
   modeBadgeVideo: { backgroundColor: '#F5D08A' },
   modeBadgePk: { backgroundColor: '#E11D74' },
-  modeBadgeGame: { backgroundColor: '#34D399' },
   modeBadgeText: { color: '#FFFFFF', fontSize: 10, fontWeight: '800' },
   coverBottomRow: {
     flexDirection: 'row',

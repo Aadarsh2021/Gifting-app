@@ -45,7 +45,6 @@ import { useAppStore } from '../store/useAppStore';
 import { usePKStore } from '../store/usePKStore';
 import { useGiftStore } from '../store/useGiftStore';
 import { GiftRecipientOption, PKGiftContext } from '../components/GiftTrayModal';
-import PenaltyWheelModal, { PKWinner } from '../components/PenaltyWheelModal';
 import UserProfileModal, { PublicProfileData } from '../components/UserProfileModal';
 import ReportModal, { ReportTarget } from '../components/ReportModal';
 import AppDialog, { AppDialogConfig } from '../components/AppDialog';
@@ -568,7 +567,6 @@ export default function VoiceRoomScreen() {
 
   const roomCategory = route.params.category ?? currentRoom?.category ?? 'Party';
   const isVideoRoom = roomCategory === 'Video';
-  const isGameRoom = roomCategory === 'Game';
   const videoLayout = route.params.videoLayout ?? 'solo';
 
   const localGuestIdRef = useRef(`guest-${Math.random().toString(36).slice(2, 8)}`);
@@ -584,7 +582,6 @@ export default function VoiceRoomScreen() {
   const [selectedSeatNo, setSelectedSeatNo] = useState<number | null>(null);
   const [viewedProfile, setViewedProfile] = useState<PublicProfileData | null>(null);
   const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
-  const [penaltyWinner, setPenaltyWinner] = useState<PKWinner | null>(null);
   const [dialog, setDialog] = useState<AppDialogConfig | null>(null);
   const [chatInput, setChatInput] = useState('');
   const [activeBgm, setActiveBgm] = useState<(typeof BGM_TRACKS)[number]>('Bollywood Lo-Fi');
@@ -634,7 +631,6 @@ export default function VoiceRoomScreen() {
     initialNotice: route.params.notice,
     setMicMuted,
     setDialog,
-    setPenaltyWinner,
     navigation,
   });
 
@@ -839,7 +835,6 @@ export default function VoiceRoomScreen() {
     roomTitle: route.params.title,
     hostName,
     isVideoRoom,
-    setPenaltyWinner,
   });
 
   useEffect(() => {
@@ -933,8 +928,18 @@ export default function VoiceRoomScreen() {
 
   const toggleMic = () => {
     if (mySeatNo !== null) {
+      const socket = getSocket();
+      if (!socket.connected) {
+        setDialog({
+          title: 'Connection Lost',
+          message: 'Reconnecting to room. Please try again in a moment.',
+          tone: 'info',
+          confirmLabel: 'OK',
+        });
+        return;
+      }
       const nextMuted = !micMuted;
-      getSocket().emit('seat:mute', {
+      socket.emit('seat:mute', {
         roomId: route.params.roomId,
         seatNo: mySeatNo,
         muted: nextMuted,
@@ -1203,7 +1208,6 @@ export default function VoiceRoomScreen() {
             hostAvatar={currentRoom?.hostAvatar}
             hostSpeaking={Boolean(effectiveSeats[0]?.speaking)}
             isRoomHost={isRoomHost}
-            isGameRoom={isGameRoom}
             category={route.params.category || currentRoom?.category}
             language={currentRoom?.lang}
             isFamilyOnly={Boolean(currentRoom?.isFamilyOnly)}
@@ -1299,7 +1303,6 @@ export default function VoiceRoomScreen() {
             syncPK={usePKStore.getState().syncPK}
             getSocket={getSocket}
             setFourWayTarget={setFourWayTarget}
-            setPenaltyWinner={setPenaltyWinner}
             isShort={isShort}
           />
 
@@ -1346,7 +1349,9 @@ export default function VoiceRoomScreen() {
               switchingSeatNo={switchingSeatNo}
               onOpenListeners={() => setListenersVisible(true)}
               onSeatPress={handleSeatPress}
-              onSeatLongPress={toggleSeatLock}
+              onSeatLongPress={(seatNo) => {
+                if (isRoomHost && seatNo !== 1) toggleSeatLock(seatNo);
+              }}
             />
           ) : null}
 
@@ -1593,18 +1598,26 @@ export default function VoiceRoomScreen() {
 
             {isRoomHost ? (
               <View style={styles.sheetActionsGroup}>
-                <TouchableOpacity
-                  style={styles.sheetActionItem}
-                  onPress={() => {
-                    if (selectedSeatNo) toggleSeatLock(selectedSeatNo);
-                    setSelectedSeatNo(null);
-                  }}
-                >
-                  {selectedSeat?.locked ? <Lock size={16} color="#F5D08A" /> : <Unlock size={16} color="#F5D08A" />}
-                  <Text style={styles.sheetActionText}>
-                    {selectedSeat?.locked ? 'Unlock Seat' : 'Lock Seat'}
-                  </Text>
-                </TouchableOpacity>
+                {selectedSeat &&
+                selectedSeat.seatNo !== 1 &&
+                (!hostUserId || selectedSeat.userId !== hostUserId) ? (
+                  <TouchableOpacity
+                    style={styles.sheetActionItem}
+                    onPress={() => {
+                      if (selectedSeatNo) toggleSeatLock(selectedSeatNo);
+                      setSelectedSeatNo(null);
+                    }}
+                  >
+                    {selectedSeat.locked ? (
+                      <Unlock size={16} color="#F5D08A" />
+                    ) : (
+                      <Lock size={16} color="#F5D08A" />
+                    )}
+                    <Text style={styles.sheetActionText}>
+                      {selectedSeat.locked ? 'Unlock Seat' : 'Lock Seat'}
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
 
                 {selectedSeat?.userId && selectedSeat.seatNo !== 1 ? (
                   <>
@@ -1651,11 +1664,6 @@ export default function VoiceRoomScreen() {
           target={reportTarget}
           visible={Boolean(reportTarget)}
           onClose={() => setReportTarget(null)}
-        />
-        <PenaltyWheelModal
-          visible={Boolean(penaltyWinner)}
-          winner={penaltyWinner}
-          onClose={() => setPenaltyWinner(null)}
         />
         <RoomModals
           roomId={route.params.roomId}

@@ -17,9 +17,7 @@ const VALID_LANGUAGES: readonly AppLanguage[] = [
 function mapSupabaseRoom(row: Record<string, unknown>): Room {
   const categoryRaw = String(row.category || 'Party');
   const category: Room['category'] =
-    categoryRaw === 'Video' || categoryRaw === 'PK' || categoryRaw === 'Game'
-      ? categoryRaw
-      : 'Party';
+    categoryRaw === 'Video' || categoryRaw === 'PK' ? categoryRaw : 'Party';
   const layoutRaw = row.video_layout ? String(row.video_layout) : undefined;
   const videoLayout =
     layoutRaw === 'solo' || layoutRaw === 'grid' || layoutRaw === 'panel'
@@ -95,7 +93,7 @@ export const createRoomsSlice: AppSliceCreator<RoomsSlice> = (set, get) => ({
       title: room.title,
       category: room.category,
       language: room.lang,
-      mode: room.category === 'Video' || room.category === 'Game' ? 'video' : 'voice',
+      mode: room.category === 'Video' ? 'video' : 'voice',
       videoLayout: room.videoLayout,
       maxSeats: room.seatCount ?? room.maxSeats ?? 12,
       isFamilyOnly: Boolean(room.isFamilyOnly),
@@ -135,7 +133,7 @@ export const createRoomsSlice: AppSliceCreator<RoomsSlice> = (set, get) => ({
       if (patch.title !== undefined) dbPatch.title = patch.title;
       if (patch.category !== undefined) {
         dbPatch.category = patch.category;
-        dbPatch.mode = patch.category === 'Video' || patch.category === 'Game' ? 'video' : 'voice';
+        dbPatch.mode = patch.category === 'Video' ? 'video' : 'voice';
       }
       if (Object.keys(dbPatch).length > 0) {
         await supabase.from('rooms').update(dbPatch).eq('id', roomId).eq('host_id', currentUser.id);

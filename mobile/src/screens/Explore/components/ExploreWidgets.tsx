@@ -134,7 +134,6 @@ export const RoomCard = React.memo(function RoomCard({
   const avatarBg = AVATAR_COLORS[index % AVATAR_COLORS.length];
   const isVideo = item.category === 'Video';
   const isPK = item.category === 'PK';
-  const isGame = item.category === 'Game';
   const occupiedMics = 4 + (index % 7);
 
   const handlePress = useCallback(() => {
@@ -182,10 +181,6 @@ export const RoomCard = React.memo(function RoomCard({
           ) : isPK ? (
             <View style={[styles.modeBadge, styles.modeBadgePk]}>
               <Text style={styles.modeBadgeText}>PK</Text>
-            </View>
-          ) : isGame ? (
-            <View style={[styles.modeBadge, styles.modeBadgeGame]}>
-              <Text style={[styles.modeBadgeText, { color: '#05060A' }]}>Game</Text>
             </View>
           ) : null}
         </View>

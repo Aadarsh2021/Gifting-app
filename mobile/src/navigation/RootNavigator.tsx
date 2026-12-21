@@ -28,7 +28,7 @@ import {
   Phone,
   PhoneOff,
 } from 'lucide-react-native';
-import { RADIUS } from '../theme/tokens';
+import { COLORS, GRADIENTS, RADIUS, SIZES } from '../theme/tokens';
 import AuthScreen from '../screens/AuthScreen';
 import ExploreScreen from '../screens/ExploreScreen';
 import VoiceRoomScreen from '../screens/VoiceRoomScreen';
@@ -126,15 +126,15 @@ function MainTabs() {
       screenOptions={{
         headerShown: false,
         tabBarStyle: {
-          backgroundColor: '#07060D',
-          borderTopColor: 'rgba(245, 208, 138, 0.18)',
-          borderTopWidth: 0.8,
-          height: 58 + bottomPad,
+          backgroundColor: COLORS.bgPrimary,
+          borderTopColor: COLORS.borderSubtle,
+          borderTopWidth: StyleSheet.hairlineWidth,
+          height: SIZES.tabBarHeight + bottomPad,
           paddingBottom: bottomPad,
           paddingTop: 6,
         },
-        tabBarActiveTintColor: '#F5D08A',
-        tabBarInactiveTintColor: '#64748B',
+        tabBarActiveTintColor: COLORS.gold,
+        tabBarInactiveTintColor: COLORS.textMutedAccessible,
         tabBarLabelStyle: { fontSize: 11, fontWeight: '600' },
       }}
     >
@@ -159,12 +159,12 @@ function MainTabs() {
             tabBarLabel: () => null,
             tabBarIcon: () => (
               <LinearGradient
-                colors={['#FDE68A', '#E5A93C']}
+                colors={GRADIENTS.goldButton}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 1 }}
                 style={styles.centerPlus}
               >
-                <Plus size={23} color="#05060A" strokeWidth={2.6} />
+                <Plus size={22} color={COLORS.textOnGold} strokeWidth={2.4} />
               </LinearGradient>
             ),
           }}
@@ -535,7 +535,7 @@ export default function RootNavigator() {
 
   if (!hasHydrated || !sessionChecked) {
     return (
-      <View style={{ flex: 1, backgroundColor: '#05050A', justifyContent: 'center', alignItems: 'center' }}>
+      <View style={{ flex: 1, backgroundColor: COLORS.bgPrimary, justifyContent: 'center', alignItems: 'center' }}>
         <BootSplash />
       </View>
     );
@@ -577,7 +577,7 @@ export default function RootNavigator() {
           style={styles.dmToastBanner}
         >
           <View style={styles.dmToastIcon}>
-            <MessageCircle size={16} color="#05060A" />
+            <MessageCircle size={16} color={COLORS.textOnGold} />
           </View>
           <View style={{ flex: 1 }}>
             <Text style={styles.dmToastTitle} numberOfLines={1}>
@@ -596,9 +596,9 @@ export default function RootNavigator() {
           <View style={styles.incomingCallCard}>
             <View style={styles.incomingCallIconWrap}>
               {incomingCall?.mode === 'video' ? (
-                <Video size={26} color="#F5D08A" />
+                <Video size={26} color={COLORS.gold} />
               ) : (
-                <Phone size={26} color="#34D399" />
+                <Phone size={26} color={COLORS.success} />
               )}
             </View>
             <Text style={styles.incomingCallType}>
@@ -620,11 +620,11 @@ export default function RootNavigator() {
                 style={[styles.incomingCallBtn, styles.incomingAcceptBtn]}
               >
                 {incomingCall?.mode === 'video' ? (
-                  <Video size={18} color="#05060A" />
+                  <Video size={18} color={COLORS.textOnGold} />
                 ) : (
-                  <Phone size={18} color="#05060A" />
+                  <Phone size={18} color={COLORS.textOnGold} />
                 )}
-                <Text style={[styles.incomingCallBtnText, { color: '#05060A' }]}>Accept</Text>
+                <Text style={[styles.incomingCallBtnText, { color: COLORS.textOnGold }]}>Accept</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -636,14 +636,14 @@ export default function RootNavigator() {
 
 const styles = StyleSheet.create({
   centerPlus: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 46,
+    height: 46,
+    borderRadius: 23,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 16,
+    marginBottom: 14,
     borderWidth: 2,
-    borderColor: '#05060A',
+    borderColor: COLORS.bgPrimary,
   },
   dmToastBanner: {
     position: 'absolute',
@@ -655,10 +655,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: '#131622',
+    backgroundColor: COLORS.bgCardElevated,
     borderWidth: 1,
-    borderColor: 'rgba(245,208,138,0.45)',
-    borderRadius: 16,
+    borderColor: COLORS.goldBorder,
+    borderRadius: RADIUS.md,
     paddingHorizontal: 14,
     paddingVertical: 11,
     zIndex: 9999,
@@ -668,16 +668,16 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: '#F5D08A',
+    backgroundColor: COLORS.gold,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  dmToastTitle: { color: '#F8FAFC', fontSize: 13, fontWeight: '800' },
-  dmToastBody: { color: '#CBD5E1', fontSize: 12, marginTop: 1 },
-  dmToastAction: { color: '#F5D08A', fontSize: 12, fontWeight: '800' },
+  dmToastTitle: { color: COLORS.textPrimary, fontSize: 13, fontWeight: '700' },
+  dmToastBody: { color: COLORS.textSecondary, fontSize: 12, marginTop: 1 },
+  dmToastAction: { color: COLORS.gold, fontSize: 12, fontWeight: '700' },
   incomingCallBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(5,6,10,0.82)',
+    backgroundColor: 'rgba(9, 9, 13, 0.84)',
     alignItems: 'center',
     justifyContent: 'center',
     padding: 24,
@@ -685,24 +685,24 @@ const styles = StyleSheet.create({
   incomingCallCard: {
     width: '100%',
     maxWidth: 340,
-    backgroundColor: '#11131D',
-    borderRadius: 24,
+    backgroundColor: COLORS.bgCardElevated,
+    borderRadius: RADIUS.lg,
     borderWidth: 1,
-    borderColor: 'rgba(245,208,138,0.32)',
+    borderColor: COLORS.borderStrong,
     padding: 24,
     alignItems: 'center',
     gap: 10,
   },
   incomingCallIconWrap: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    backgroundColor: 'rgba(245,208,138,0.14)',
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    backgroundColor: COLORS.goldSubtle,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  incomingCallType: { color: '#94A3B8', fontSize: 12, fontWeight: '700', letterSpacing: 0.4 },
-  incomingCallName: { color: '#F8FAFC', fontSize: 20, fontWeight: '800' },
+  incomingCallType: { color: COLORS.textMutedAccessible, fontSize: 12, fontWeight: '600', letterSpacing: 0.4 },
+  incomingCallName: { color: COLORS.textPrimary, fontSize: 20, fontWeight: '700' },
   incomingCallActions: {
     flexDirection: 'row',
     gap: 12,
@@ -711,14 +711,15 @@ const styles = StyleSheet.create({
   },
   incomingCallBtn: {
     flex: 1,
+    minHeight: SIZES.touchTargetMin,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    paddingVertical: 13,
-    borderRadius: RADIUS.full,
+    paddingVertical: 12,
+    borderRadius: RADIUS.sm + 2,
   },
-  incomingDeclineBtn: { backgroundColor: '#EF4444' },
-  incomingAcceptBtn: { backgroundColor: '#34D399' },
-  incomingCallBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
+  incomingDeclineBtn: { backgroundColor: '#DC2626' },
+  incomingAcceptBtn: { backgroundColor: COLORS.success },
+  incomingCallBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
 });

@@ -104,13 +104,22 @@ export function createHostRouter(deps: HostRouterDeps = {}) {
     const row = (Array.isArray(data) ? data[0] : data) as {
       throttled?: boolean;
       host_live_seconds?: number;
+      last_host_heartbeat_at?: string | null;
     } | null;
 
     const nextSeconds = Number(row?.host_live_seconds ?? 0);
-    res.json({
+    const payload: {
+      totalLiveMinutes: number;
+      throttled: boolean;
+      lastHeartbeatAt?: string;
+    } = {
       totalLiveMinutes: Math.floor(nextSeconds / 60),
       throttled: Boolean(row?.throttled),
-    });
+    };
+    if (typeof row?.last_host_heartbeat_at === 'string' && row.last_host_heartbeat_at) {
+      payload.lastHeartbeatAt = row.last_host_heartbeat_at;
+    }
+    res.json(payload);
   });
 
   return router;

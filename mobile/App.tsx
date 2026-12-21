@@ -14,6 +14,7 @@ import AppErrorBoundary from './src/components/AppErrorBoundary';
 import { ENV } from './src/config/env';
 import { getSupabaseAccessToken } from './src/services/supabase';
 import { useAppStore } from './src/store/useAppStore';
+import { COLORS } from './src/theme/tokens';
 
 try {
   registerGlobals();
@@ -87,7 +88,7 @@ function App() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#0B0F19' },
+  root: { flex: 1, backgroundColor: COLORS.bgPrimary },
   webContainer: {
     width: '100%',
     maxWidth: 430,
@@ -95,11 +96,11 @@ const styles = StyleSheet.create({
     maxHeight: 926,
     alignSelf: 'center',
     overflow: 'hidden',
-    backgroundColor: '#0B0F19',
+    backgroundColor: COLORS.bgPrimary,
     boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.7)',
     borderRadius: 24,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.14)',
+    borderColor: COLORS.borderStrong,
     marginVertical: 'auto',
   },
 });

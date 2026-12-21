@@ -166,14 +166,19 @@ export default function WalletRechargeScreen() {
           if (typeof res.coins === 'number') {
             setCoins(res.coins);
           }
-          addTransaction({
-            title: `Coin Recharge (₹${res.inrAmount})`,
-            amount: `+${res.coinsCredited.toLocaleString()} Coins`,
-            kind: 'credit',
-          });
+          const isDuplicate = res.status === 'duplicate';
+          if (!isDuplicate) {
+            addTransaction({
+              title: `Coin Recharge (₹${res.inrAmount})`,
+              amount: `+${res.coinsCredited.toLocaleString()} Coins`,
+              kind: 'credit',
+            });
+          }
           setDialog({
-            title: 'Recharge Successful',
-            message: `${res.coinsCredited.toLocaleString()} coins have been credited to your wallet.`,
+            title: isDuplicate ? 'Already Credited' : 'Recharge Successful',
+            message: isDuplicate
+              ? 'This payment was already verified and credited to your wallet.'
+              : `${res.coinsCredited.toLocaleString()} coins have been credited to your wallet.`,
             tone: 'success',
             confirmLabel: 'Done',
           });

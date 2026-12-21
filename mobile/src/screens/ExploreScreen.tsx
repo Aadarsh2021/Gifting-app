@@ -52,9 +52,8 @@ import {
   ThemeChooserModal,
 } from './Explore/components/ExploreWidgets';
 
-// GAMES DISABLED — re-enable in v2: 'Games' removed from visible tabs
-const MODE_TABS = ['Hot', 'Video', 'Voice', 'PK', /* 'Games', */ 'Following'] as const;
-type ModeTab = (typeof MODE_TABS)[number] | 'Games';
+const MODE_TABS = ['Hot', 'Video', 'Voice', 'PK', 'Following'] as const;
+type ModeTab = (typeof MODE_TABS)[number];
 
 const LANGUAGE_PILLS = ['All', ...INDIAN_LANGUAGES];
 
@@ -162,8 +161,7 @@ export default function ExploreScreen() {
     if (modeTab === 'Following') {
       return base.filter((r) => followingIds.includes(r.host));
     }
-    const targetCategory =
-      modeTab === 'Voice' ? 'Party' : modeTab === 'Games' ? 'Game' : modeTab;
+    const targetCategory = modeTab === 'Voice' ? 'Party' : modeTab;
     return base.filter((r) => r.category === targetCategory);
   }, [visibleRooms, selectedLang, searchQuery, modeTab, followingIds]);
 
@@ -674,8 +672,7 @@ export default function ExploreScreen() {
               style={styles.editRoomInput}
             />
             <View style={styles.editCategoryRow}>
-              {/* GAMES DISABLED — re-enable in v2: 'Game' category chip hidden */}
-              {(['Party', 'Video', 'PK' /* , 'Game' */] as Room['category'][]).map((cat) => (
+              {(['Party', 'Video', 'PK'] as Room['category'][]).map((cat) => (
                 <TouchableOpacity
                   key={cat}
                   onPress={() => setEditCategory(cat)}

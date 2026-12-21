@@ -16,6 +16,7 @@ import {
   checkUserSeatedAuthoritative,
   consumeSeatInvite,
   createSeatInvite,
+  hydrateSeatsFromSupabase,
   isPairBlocked,
   lockAllSeatsLocked,
   mutateRoomSeatLocked,
@@ -482,7 +483,7 @@ export function attachSeatHandlers(ctx: RoomSocketContext): void {
           'switch',
           toSeatNo,
           { id: authedUserId, name: profile.name, avatar: profile.avatar },
-          { fromSeatNo, db, redisBackend },
+          { fromSeatNo, db, redisBackend, isHost: access.room.host_id === authedUserId },
         );
         if (!result.ok) {
           socket.emit('seat:error', {
@@ -565,7 +566,7 @@ export function attachSeatHandlers(ctx: RoomSocketContext): void {
 
         const requestedSeatNo = payload?.seatNo !== undefined ? Number(payload.seatNo) : null;
         const targetSeat = requestedSeatNo
-          ? seats.find((s) => s.seatNo === requestedSeatNo && !s.userId)
+          ? seats.find((s) => s.seatNo === requestedSeatNo && s.seatNo > 1 && !s.userId)
           : seats.find((s) => s.seatNo > 1 && !s.userId && !s.locked) ??
             seats.find((s) => s.seatNo > 1 && !s.userId);
         if (!targetSeat) {
@@ -854,9 +855,27 @@ export function attachSeatHandlers(ctx: RoomSocketContext): void {
       const seatNo = Number(payload?.seatNo);
       try {
         const isHost = await verifyRoomHost(roomId, authedUserId, db, redisBackend);
-        const currentSeats = (await getSeatsRedis(roomId, redisBackend)) ?? roomSeats.get(roomId) ?? [];
-        const seat = currentSeats.find((s) => s.seatNo === seatNo);
-        const shouldMute = typeof payload?.muted === 'boolean' ? payload.muted : !(seat?.muted ?? false);
+        let shouldMute: boolean;
+        if (typeof payload?.muted === 'boolean') {
+          shouldMute = payload.muted;
+        } else {
+          const cachedSeats =
+            (await getSeatsRedis(roomId, redisBackend)) ?? roomSeats.get(roomId) ?? [];
+          const cachedSeat = cachedSeats.find((s) => s.seatNo === seatNo);
+          if (cachedSeat) {
+            shouldMute = !cachedSeat.muted;
+          } else if (db) {
+            const { data: row } = await db
+              .from('room_seats')
+              .select('is_muted')
+              .eq('room_id', roomId)
+              .eq('seat_no', seatNo)
+              .maybeSingle();
+            shouldMute = row ? !Boolean(row.is_muted) : true;
+          } else {
+            shouldMute = true;
+          }
+        }
         const result = await mutateRoomSeatLocked(
           roomId,
           shouldMute ? 'mute' : 'unmute',
@@ -1001,7 +1020,12 @@ export function attachSeatHandlers(ctx: RoomSocketContext): void {
 
       if (payload?.approve && target) {
         try {
-          const seats = (await getSeatsRedis(roomId, redisBackend)) ?? roomSeats.get(roomId) ?? [];
+          const cachedSeats =
+            (await getSeatsRedis(roomId, redisBackend)) ?? roomSeats.get(roomId);
+          const seats =
+            cachedSeats && cachedSeats.length > 0
+              ? cachedSeats
+              : await hydrateSeatsFromSupabase(roomId, 12, db, redisBackend);
           const openSeat = seats.find((s) => s.seatNo > 1 && !s.userId && !s.locked);
           if (!openSeat) {
             socket.emit('seat:error', {

@@ -14,10 +14,11 @@ import { createApiRouter } from './routes';
 
 import { attachSocketHandlers } from './sockets/index';
 import { startPkInterval } from './sockets/pk_interval';
+import { startHostHeartbeatSweep } from './services/rooms';
 import { ensureGiftsCatalogSeeded } from './services/gifts';
 import { validateLiveKitStartupConfig } from './services/livekit';
 import { loadPkSessionsFromDb } from './services/pk';
-import { getRedisConnectionStatus, isRedisConnected } from './services/redis';
+import { connectRedis, getRedisConnectionStatus, isRedisConnected } from './services/redis';
 
 // Startup Environment & Deployment Guards:
 // 1. Disallow dev-only auth/KYC bypasses in staging/production.
@@ -84,6 +85,7 @@ process.on('uncaughtException', (err) => {
 // Socket Handlers & PK Loop
 attachSocketHandlers(io);
 startPkInterval(io);
+startHostHeartbeatSweep(io);
 
 // Server Entry Point
 server.listen(config.port, '0.0.0.0', () => {
@@ -97,6 +99,7 @@ server.listen(config.port, '0.0.0.0', () => {
     redisTarget: redisStatus.target,
     socketIoMode: 'single-instance',
   });
+  void connectRedis();
   void loadPkSessionsFromDb();
   void ensureGiftsCatalogSeeded();
 });

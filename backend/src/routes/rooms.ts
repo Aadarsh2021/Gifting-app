@@ -21,7 +21,7 @@ export interface RoomsRouteDeps {
   livekitService?: LiveKitRoomService | null;
 }
 
-const ALLOWED_CATEGORIES = new Set(['Party', 'Voice', 'Video', 'PK', 'Game', 'Music', 'Chill']);
+const ALLOWED_CATEGORIES = new Set(['Party', 'Voice', 'Video', 'PK', 'Music', 'Chill']);
 
 export function createRoomsRouter(deps: RoomsRouteDeps = {}) {
   const router = Router();
@@ -54,7 +54,7 @@ export function createRoomsRouter(deps: RoomsRouteDeps = {}) {
     const rawCat = typeof body.category === 'string' ? body.category.trim() : 'Party';
     const category = ALLOWED_CATEGORIES.has(rawCat) ? rawCat : 'Party';
     const language = sanitizeText(typeof body.language === 'string' ? body.language : 'Hindi', 30) || 'Hindi';
-    const mode = body.mode === 'video' || category === 'Video' || category === 'Game' ? 'video' : 'voice';
+    const mode = body.mode === 'video' || category === 'Video' ? 'video' : 'voice';
     const maxSeatsRaw = Number(body.maxSeats ?? (mode === 'video' ? 6 : 12));
     const maxSeats = Number.isInteger(maxSeatsRaw)
       ? Math.min(30, Math.max(2, maxSeatsRaw))

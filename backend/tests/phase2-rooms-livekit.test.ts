@@ -907,9 +907,9 @@ test('10. Multi-seat claim is rejected and locked seat requires host invite acce
   const host = createSocket(HOST_ID, 'sock-host');
   const userA = createSocket(USER_A, 'sock-a');
   const userB = createSocket(USER_B, 'sock-b');
-  attachRoomHandlers(host.socket, io, HOST_ID, { supabaseClient: db, redisBackend: memRedis.backend });
-  attachRoomHandlers(userA.socket, io, USER_A, { supabaseClient: db, redisBackend: memRedis.backend });
-  attachRoomHandlers(userB.socket, io, USER_B, { supabaseClient: db, redisBackend: memRedis.backend });
+  attachRoomHandlers(host.socket, io, HOST_ID, { supabaseClient: db, redisBackend: memRedis.backend, livekitService: null });
+  attachRoomHandlers(userA.socket, io, USER_A, { supabaseClient: db, redisBackend: memRedis.backend, livekitService: null });
+  attachRoomHandlers(userB.socket, io, USER_B, { supabaseClient: db, redisBackend: memRedis.backend, livekitService: null });
 
   await host.handlers['room:join']({ roomId: ROOM_ID });
   await userA.handlers['room:join']({ roomId: ROOM_ID });
@@ -938,9 +938,9 @@ test('11. Non-host cannot remove/leave another user seat, and host cannot remove
   const userA = createSocket(USER_A, 'sock-a');
   const userB = createSocket(USER_B, 'sock-b');
 
-  attachRoomHandlers(host.socket, io, HOST_ID, { supabaseClient: db, redisBackend: memRedis.backend });
-  attachRoomHandlers(userA.socket, io, USER_A, { supabaseClient: db, redisBackend: memRedis.backend });
-  attachRoomHandlers(userB.socket, io, USER_B, { supabaseClient: db, redisBackend: memRedis.backend });
+  attachRoomHandlers(host.socket, io, HOST_ID, { supabaseClient: db, redisBackend: memRedis.backend, livekitService: null });
+  attachRoomHandlers(userA.socket, io, USER_A, { supabaseClient: db, redisBackend: memRedis.backend, livekitService: null });
+  attachRoomHandlers(userB.socket, io, USER_B, { supabaseClient: db, redisBackend: memRedis.backend, livekitService: null });
 
   await host.handlers['room:join']({ roomId: ROOM_ID });
   await userA.handlers['room:join']({ roomId: ROOM_ID });
@@ -1574,9 +1574,9 @@ test('28. Seat switch rejects occupied, locked, unseated, and stale-source reque
   const host = createSocket(HOST_ID, 'sock-host');
   const userA = createSocket(USER_A, 'sock-a');
   const userB = createSocket(USER_B, 'sock-b');
-  attachRoomHandlers(host.socket, io, HOST_ID, { supabaseClient: db, redisBackend: memRedis.backend });
-  attachRoomHandlers(userA.socket, io, USER_A, { supabaseClient: db, redisBackend: memRedis.backend });
-  attachRoomHandlers(userB.socket, io, USER_B, { supabaseClient: db, redisBackend: memRedis.backend });
+  attachRoomHandlers(host.socket, io, HOST_ID, { supabaseClient: db, redisBackend: memRedis.backend, livekitService: null });
+  attachRoomHandlers(userA.socket, io, USER_A, { supabaseClient: db, redisBackend: memRedis.backend, livekitService: null });
+  attachRoomHandlers(userB.socket, io, USER_B, { supabaseClient: db, redisBackend: memRedis.backend, livekitService: null });
 
   await host.handlers['room:join']({ roomId: ROOM_ID });
   await userA.handlers['room:join']({ roomId: ROOM_ID });

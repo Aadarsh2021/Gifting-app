@@ -176,12 +176,52 @@ attachRedisLifecycleListeners(redis, redisTarget, (next) => {
   lastRedisError = next.lastError;
 });
 
-void redis.connect().catch((err: unknown) => {
-  const message = err instanceof Error ? err.message : 'Initial Redis connection failed';
-  isRedisConnected = false;
-  lastRedisError = message;
-  logger.warn('redis', 'initial_connect_failed', { target: redisTarget, message }, { throttleKey: 'redis:init_err', throttleMs: 30_000 });
-});
+let redisConnectPromise: Promise<void> | null = null;
+
+/**
+ * Initiates the shared Redis connection. Safe to call multiple times.
+ * Kept explicit so importing this module in unit tests never opens sockets
+ * or starts infinite reconnect timers.
+ */
+export function connectRedis(): Promise<void> {
+  if (
+    redis.status === 'ready' ||
+    redis.status === 'connecting' ||
+    redis.status === 'connect' ||
+    redis.status === 'reconnecting'
+  ) {
+    return redisConnectPromise ?? Promise.resolve();
+  }
+  if (!redisConnectPromise) {
+    redisConnectPromise = redis
+      .connect()
+      .catch((err: unknown) => {
+        const message = err instanceof Error ? err.message : 'Initial Redis connection failed';
+        isRedisConnected = false;
+        lastRedisError = message;
+        logger.warn(
+          'redis',
+          'initial_connect_failed',
+          { target: redisTarget, message },
+          { throttleKey: 'redis:init_err', throttleMs: 30_000 },
+        );
+      })
+      .finally(() => {
+        redisConnectPromise = null;
+      });
+  }
+  return redisConnectPromise;
+}
+
+/**
+ * Closes the shared Redis client cleanly. Safe to call more than once.
+ */
+export function disconnectRedis(): void {
+  if (redis.status === 'end' || redis.status === 'close' || redis.status === 'wait') {
+    return;
+  }
+  redis.disconnect();
+}
 
 export interface RedisBackend {
   isConnected(): boolean;

@@ -9,10 +9,9 @@ import {
 import { useAppStore } from '../../../store/useAppStore';
 import { useGiftStore } from '../../../store/useGiftStore';
 import { usePKStore } from '../../../store/usePKStore';
-import { ChatMessage, PKRequestState } from '../../../types';
+import { ChatMessage, PKRequestState, PKWinner } from '../../../types';
 import { SeatInfo, FloatingParticle } from '../types';
 import { ROOM_WALLPAPERS } from '../constants';
-import { PKWinner } from '../../../components/PenaltyWheelModal';
 import { AppDialogConfig } from '../../../components/AppDialog';
 
 export function useVoiceRoomSocket({
@@ -27,7 +26,6 @@ export function useVoiceRoomSocket({
   initialNotice,
   setMicMuted,
   setDialog,
-  setPenaltyWinner,
   navigation,
 }: {
   roomId: string;
@@ -41,7 +39,6 @@ export function useVoiceRoomSocket({
   initialNotice?: string;
   setMicMuted: (muted: boolean) => void;
   setDialog: (dialog: AppDialogConfig | null) => void;
-  setPenaltyWinner: (winner: PKWinner | null) => void;
   navigation: any;
 }) {
   const { updateBalances } = useAppStore();
@@ -167,9 +164,18 @@ export function useVoiceRoomSocket({
     });
 
     const applySeats = (seatList: SeatInfo[]) => {
-      seatsRef.current = seatList;
-      setSeats(seatList);
-      const me = seatList.find((s) => s.userId === participantId);
+      const prevSeats = seatsRef.current;
+      const merged = seatList.map((nextSeat) => {
+        if (!nextSeat.userId) return nextSeat;
+        const prevSeat = prevSeats.find((s) => s.seatNo === nextSeat.seatNo);
+        const prevCoins =
+          prevSeat && prevSeat.userId === nextSeat.userId ? prevSeat.coinsEarned ?? 0 : 0;
+        const nextCoins = nextSeat.coinsEarned ?? 0;
+        return nextCoins >= prevCoins ? nextSeat : { ...nextSeat, coinsEarned: prevCoins };
+      });
+      seatsRef.current = merged;
+      setSeats(merged);
+      const me = merged.find((s) => s.userId === participantId);
       if (!me) {
         mySeatNoRef.current = null;
         setMySeatNo(null);
@@ -292,6 +298,7 @@ export function useVoiceRoomSocket({
       }
       if (!payload.seats || payload.seats.length === 0) return;
       applySeats(payload.seats);
+      setSeatSettledSeq((s) => s + 1);
       if (isRoomHost && !autoJoined) {
         autoJoined = true;
         const alreadySeated = payload.seats.some((s) => s.userId === participantId);
@@ -962,7 +969,6 @@ export function useVoiceRoomSocket({
     updateBalances,
     setMicMuted,
     setDialog,
-    setPenaltyWinner,
     triggerEntrance,
     navigation,
   ]);
@@ -990,11 +996,20 @@ export function useVoiceRoomSocket({
       onWarn: (message, details) => console.warn(message, details),
     });
 
+    void runner.tick();
+
     const heartbeatTimer = setInterval(() => {
       void runner.tick();
     }, HOST_HEARTBEAT_INTERVAL_MS);
 
+    const socket = getSocket();
+    const handleReconnectHeartbeat = () => {
+      void runner.tick();
+    };
+    socket.on('connect', handleReconnectHeartbeat);
+
     return () => {
+      socket.off('connect', handleReconnectHeartbeat);
       clearInterval(heartbeatTimer);
       runner.reset();
     };

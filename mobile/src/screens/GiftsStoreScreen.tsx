@@ -127,14 +127,19 @@ export default function GiftsStoreScreen() {
           item.id === res.giftId ? { ...item, ownedQuantity: nextBagQty } : item,
         ),
       );
-      addTransaction({
-        title: `Gift Bag: ${res.giftName} ×${res.quantity}`,
-        amount: `-${res.totalCost.toLocaleString()} Coins`,
-        kind: 'debit',
-      });
+      if (res.status !== 'duplicate') {
+        addTransaction({
+          title: `Gift Bag: ${res.giftName} ×${res.quantity}`,
+          amount: `-${res.totalCost.toLocaleString()} Coins`,
+          kind: 'debit',
+        });
+      }
       setDialog({
-        title: 'Added to Gift Bag',
-        message: `Purchased ${res.quantity}× ${res.giftName} for ${res.totalCost.toLocaleString()} Coins (${nextBagQty}× now in your Bag to send in any live room).`,
+        title: res.status === 'duplicate' ? 'Already Added' : 'Added to Gift Bag',
+        message:
+          res.status === 'duplicate'
+            ? `This purchase was already processed. You have ${nextBagQty}× ${res.giftName} in your Bag.`
+            : `Purchased ${res.quantity}× ${res.giftName} for ${res.totalCost.toLocaleString()} Coins (${nextBagQty}× now in your Bag to send in any live room).`,
         tone: 'success',
         confirmLabel: 'Done',
       });
@@ -363,7 +368,7 @@ export default function GiftsStoreScreen() {
                   <ActivityIndicator color="#05050A" size="small" />
                 ) : (
                   <Text style={styles.sendBtnText}>
-                    Send Gift ({totalCost.toLocaleString()} Coins)
+                    Buy for Bag ({totalCost.toLocaleString()} Coins)
                   </Text>
                 )}
               </LinearGradient>

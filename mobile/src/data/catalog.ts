@@ -57,20 +57,6 @@ export const SAMPLE_ROOMS: Room[] = [
     ],
   },
   {
-    id: 'room-102',
-    title: 'Ludo + Greedy Party',
-    lang: 'Punjabi',
-    host: 'Simran',
-    listeners: 89,
-    category: 'Game',
-    coverImage: 'https://picsum.photos/seed/indigo-gaming-102/600/400',
-    hostAvatar: 'https://i.pravatar.cc/150?u=indigo-simran',
-    speakerAvatars: [
-      'https://i.pravatar.cc/100?u=spk-3',
-      'https://i.pravatar.cc/100?u=spk-4',
-    ],
-  },
-  {
     id: 'room-103',
     title: 'PK Battle Arena (1v1)',
     lang: 'Hindi',

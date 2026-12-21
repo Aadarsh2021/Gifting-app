@@ -8,7 +8,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { AlertTriangle, Check, Coins, Info } from 'lucide-react-native';
-import { RADIUS } from '../theme/tokens';
+import { COLORS, RADIUS, SIZES, SPACING } from '../theme/tokens';
 
 export type AppDialogTone = 'gold' | 'success' | 'danger' | 'info';
 
@@ -41,21 +41,21 @@ export function AppDialogCard({
 
   const badgeBg =
     tone === 'success'
-      ? 'rgba(52,211,153,0.14)'
+      ? COLORS.successSubtle
       : tone === 'danger'
-        ? 'rgba(248,113,113,0.14)'
+        ? COLORS.errorSubtle
         : tone === 'info'
-          ? 'rgba(129,140,248,0.14)'
-          : 'rgba(245,208,138,0.14)';
+          ? 'rgba(104, 70, 165, 0.20)'
+          : COLORS.goldSubtle;
 
   const iconColor =
     tone === 'success'
-      ? '#34D399'
+      ? COLORS.success
       : tone === 'danger'
-        ? '#F87171'
+        ? COLORS.error
         : tone === 'info'
-          ? '#818CF8'
-          : '#F5D08A';
+          ? COLORS.neonPurpleGlow
+          : COLORS.gold;
 
   const Icon =
     tone === 'success'
@@ -143,11 +143,11 @@ const styles = StyleSheet.create({
     zIndex: 50,
   },
   card: {
-    backgroundColor: '#11131D',
-    borderRadius: 24,
+    backgroundColor: COLORS.bgCardElevated,
+    borderRadius: RADIUS.lg,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
-    padding: 22,
+    borderColor: COLORS.borderStrong,
+    padding: SPACING.modalPad,
     alignItems: 'center',
     gap: 10,
   },
@@ -160,14 +160,14 @@ const styles = StyleSheet.create({
     marginBottom: 2,
   },
   title: {
-    color: '#F8FAFC',
+    color: COLORS.textPrimary,
     fontSize: 17,
-    fontWeight: '800',
+    fontWeight: '700',
     textAlign: 'center',
     letterSpacing: -0.2,
   },
   message: {
-    color: '#94A3B8',
+    color: COLORS.textSecondary,
     fontSize: 13.5,
     lineHeight: 19,
     textAlign: 'center',
@@ -180,19 +180,25 @@ const styles = StyleSheet.create({
   },
   cancelBtn: {
     flex: 1,
-    backgroundColor: '#171A26',
+    minHeight: SIZES.touchTargetMin,
+    backgroundColor: COLORS.bgSurfaceSecondary,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
     paddingVertical: 12,
-    borderRadius: RADIUS.full,
+    borderRadius: RADIUS.sm + 2,
     alignItems: 'center',
+    justifyContent: 'center',
   },
-  cancelText: { color: '#CBD5E1', fontSize: 13.5, fontWeight: '700' },
+  cancelText: { color: COLORS.textPrimary, fontSize: 13.5, fontWeight: '600' },
   confirmBtn: {
     flex: 1,
-    backgroundColor: '#F5D08A',
+    minHeight: SIZES.touchTargetMin,
+    backgroundColor: COLORS.gold,
     paddingVertical: 12,
-    borderRadius: RADIUS.full,
+    borderRadius: RADIUS.sm + 2,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   confirmBtnDanger: { backgroundColor: '#DC2626' },
-  confirmText: { color: '#05060A', fontSize: 13.5, fontWeight: '800' },
+  confirmText: { color: COLORS.textOnGold, fontSize: 13.5, fontWeight: '700' },
 });
