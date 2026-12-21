@@ -72,12 +72,22 @@ export function fetchHostStatsApi(): Promise<HostStatsSummary> {
   });
 }
 
-export async function sendHostHeartbeatApi(): Promise<void> {
-  await apiJson('/api/host/heartbeat', {
+export interface HostHeartbeatResponse {
+  totalLiveMinutes: number;
+  throttled: boolean;
+}
+
+export async function sendHostHeartbeatApi(roomId: string): Promise<HostHeartbeatResponse> {
+  const cleanRoomId = typeof roomId === 'string' ? roomId.trim() : '';
+  if (!cleanRoomId) {
+    throw new Error('roomId is required for host heartbeat');
+  }
+  return apiJson<HostHeartbeatResponse>('/api/host/heartbeat', {
     method: 'POST',
+    body: { roomId: cleanRoomId },
     retryOn401: false,
     fallbackError: 'Host heartbeat failed',
-  }).catch(() => undefined);
+  });
 }
 
 export async function createRoomApi(params: {

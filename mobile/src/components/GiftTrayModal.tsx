@@ -104,6 +104,7 @@ export default function GiftTrayModal({
   const [combo, setCombo] = useState<number>(10);
   const [selectedGift, setSelectedGift] = useState<GiftDef>(GIFTS_CATALOG[0]);
   const [backpackCounts, setBackpackCounts] = useState<Record<number, number>>({});
+  const [bagError, setBagError] = useState<string | null>(null);
   const [allSeats, setAllSeats] = useState(false);
   const [selectedRecipientId, setSelectedRecipientId] = useState<string>('');
   const [rechargeOpen, setRechargeOpen] = useState(false);
@@ -118,8 +119,10 @@ export default function GiftTrayModal({
         if (item.quantity > 0) map[item.giftId] = item.quantity;
       }
       setBackpackCounts(map);
-    } catch {
-      // Keep prior cached backpack counts on transient failure
+      setBagError(null);
+    } catch (err) {
+      setBackpackCounts({});
+      setBagError(err instanceof Error ? err.message : 'Gift Bag unavailable');
     }
   };
 
@@ -521,12 +524,14 @@ export default function GiftTrayModal({
             >
               {gifts.length === 0 ? (
                 <View style={{ width: '100%', paddingVertical: 28, alignItems: 'center', gap: 6 }}>
-                  <Text style={{ color: COLORS.textSecondary, fontSize: 13, fontWeight: '700' }}>
-                    {useBackpack ? 'Your Gift Bag is empty' : 'No gifts available'}
+                  <Text style={{ color: bagError ? '#F87171' : COLORS.textSecondary, fontSize: 13, fontWeight: '700', textAlign: 'center' }}>
+                    {useBackpack ? (bagError || 'Your Gift Bag is empty') : 'No gifts available'}
                   </Text>
                   {useBackpack ? (
-                    <Text style={{ color: COLORS.textMuted, fontSize: 11.5 }}>
-                      Buy gifts in the Gifts Store to stock your Bag.
+                    <Text style={{ color: COLORS.textMuted, fontSize: 11.5, textAlign: 'center' }}>
+                      {bagError
+                        ? 'Gift Bag inventory is not available on this server yet.'
+                        : 'Buy gifts in the Gifts Store to stock your Bag.'}
                     </Text>
                   ) : null}
                 </View>

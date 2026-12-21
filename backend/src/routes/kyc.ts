@@ -2,9 +2,13 @@ import { Router } from 'express';
 import { config } from '../config/env';
 import { isStrictDeploymentEnv } from '../lib/env';
 import { requireAuth } from '../middleware/auth';
-import { supabase } from '../lib/supabase';
+import { isMissingDbObjectError, supabase } from '../lib/supabase';
+import { RoomDbClient } from '../services/rooms';
 
-const router = Router();
+export interface KycRouterDeps {
+  requireAuthFn?: typeof requireAuth;
+  supabaseClient?: RoomDbClient;
+}
 
 function isValidKycAssetUrl(raw: unknown): raw is string {
   if (typeof raw !== 'string') return false;
@@ -18,17 +22,39 @@ function isValidKycAssetUrl(raw: unknown): raw is string {
   }
 }
 
-router.get('/status', async (req, res) => {
-  const authUser = await requireAuth(req, res);
-  if (!authUser || !supabase) return;
+export function createKycRouter(deps: KycRouterDeps = {}) {
+  const router = Router();
+  const authFn = deps.requireAuthFn ?? requireAuth;
+  const db = deps.supabaseClient !== undefined ? deps.supabaseClient : supabase;
 
-  const { data, error } = await supabase
+router.get('/status', async (req, res) => {
+  const authUser = await authFn(req, res);
+  if (!authUser || !db) return;
+
+  const { data, error } = await db
     .from('users')
     .select('kyc_status, kyc_submitted_at, kyc_selfie_url, kyc_id_url')
     .eq('id', authUser.id)
     .maybeSingle();
 
   if (error) {
+    if (isMissingDbObjectError(error)) {
+      const { data: fallbackRow, error: fallbackErr } = await db
+        .from('users')
+        .select('kyc_status')
+        .eq('id', authUser.id)
+        .maybeSingle();
+      if (!fallbackErr) {
+        res.json({
+          kycStatus: String(fallbackRow?.kyc_status || 'pending'),
+          submittedAt: null,
+          hasSelfie: false,
+          hasIdDoc: false,
+          kycSchemaReady: false,
+        });
+        return;
+      }
+    }
     res.status(500).json({ error: error.message });
     return;
   }
@@ -38,12 +64,13 @@ router.get('/status', async (req, res) => {
     submittedAt: data?.kyc_submitted_at || null,
     hasSelfie: Boolean(data?.kyc_selfie_url),
     hasIdDoc: Boolean(data?.kyc_id_url),
+    kycSchemaReady: true,
   });
 });
 
 router.post('/verify', async (req, res) => {
-  const authUser = await requireAuth(req, res);
-  if (!authUser || !supabase) return;
+  const authUser = await authFn(req, res);
+  if (!authUser || !db) return;
 
   const { selfieUrl, idDocUrl, notes } = req.body as {
     selfieUrl?: unknown;
@@ -82,16 +109,26 @@ router.post('/verify', async (req, res) => {
     patch.kyc_notes = notes.trim().slice(0, 300);
   }
 
-  const { error } = await supabase
+  const { error } = await db
     .from('users')
     .update(patch)
     .eq('id', authUser.id);
 
   if (error) {
+    if (isMissingDbObjectError(error)) {
+      res.status(503).json({
+        error: 'KYC document verification is unavailable until database migration v16 is applied.',
+        code: 'MIGRATION_REQUIRED',
+      });
+      return;
+    }
     res.status(500).json({ error: error.message });
     return;
   }
   res.json({ kycStatus: targetStatus });
 });
 
-export default router;
+  return router;
+}
+
+export default createKycRouter();

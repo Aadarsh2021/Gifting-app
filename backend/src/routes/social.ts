@@ -2,7 +2,11 @@ import { Router, Request, Response } from 'express';
 import { logger } from '../lib/logger';
 import { requireAuth } from '../middleware/auth';
 import { perUserLimiter } from '../middleware/rateLimit';
-import { supabase, isUuid } from '../lib/supabase';
+import {
+  supabase,
+  isUuid,
+  isMissingOnConflictConstraintError,
+} from '../lib/supabase';
 import { sanitizeText } from '../middleware/moderation';
 import { isPairBlocked, RoomDbClient } from '../services/rooms';
 
@@ -74,6 +78,83 @@ async function resolveTargetUser(
   return { error: 'targetUserId or targetName required', status: 400 };
 }
 
+async function upsertSocialEdgeWithV12Fallback(
+  db: NonNullable<RoomDbClient>,
+  params: {
+    table: 'follows' | 'blocked_users';
+    ownerCol: 'follower_id' | 'blocker_id';
+    targetIdCol: 'target_user_id' | 'blocked_id';
+    targetNameCol: 'target_name' | 'blocked_name';
+    ownerId: string;
+    targetId: string;
+    targetName: string;
+  },
+): Promise<{ error: { code?: string; message: string } | null }> {
+  const { table, ownerCol, targetIdCol, targetNameCol, ownerId, targetId, targetName } = params;
+  const row: Record<string, string> = {
+    [ownerCol]: ownerId,
+    [targetIdCol]: targetId,
+    [targetNameCol]: targetName,
+  };
+
+  const { error: upsertError } = await db
+    .from(table)
+    .upsert(row, { onConflict: `${ownerCol},${targetIdCol}` });
+
+  if (!upsertError) return { error: null };
+  if (!isMissingOnConflictConstraintError(upsertError)) {
+    return { error: upsertError };
+  }
+
+  // Live v12 compatibility: primary key is (ownerCol, targetNameCol) without a unique index on
+  // (ownerCol, targetIdCol). Check existing edge by UUID first to avoid duplicates or 42P10.
+  const { data: existingRows, error: lookupErr } = await db
+    .from(table)
+    .select(`${targetIdCol}, ${targetNameCol}`)
+    .eq(ownerCol, ownerId)
+    .eq(targetIdCol, targetId)
+    .limit(1);
+
+  if (lookupErr) return { error: lookupErr };
+  if (Array.isArray(existingRows) && existingRows.length > 0) {
+    return { error: null };
+  }
+
+  const { error: insertErr } = await db.from(table).insert(row);
+  if (!insertErr) return { error: null };
+
+  if (String((insertErr as { code?: string }).code || '') === '23505') {
+    const { data: racedRows } = await db
+      .from(table)
+      .select(targetIdCol)
+      .eq(ownerCol, ownerId)
+      .eq(targetIdCol, targetId)
+      .limit(1);
+    if (Array.isArray(racedRows) && racedRows.length > 0) {
+      return { error: null };
+    }
+
+    // Legacy row with same target_name but null target_id: attach UUID safely
+    const { data: staleNameRow } = await db
+      .from(table)
+      .select(`${targetIdCol}, ${targetNameCol}`)
+      .eq(ownerCol, ownerId)
+      .eq(targetNameCol, targetName)
+      .maybeSingle();
+    if (staleNameRow && !(staleNameRow as Record<string, unknown>)[targetIdCol]) {
+      const { error: claimErr } = await db
+        .from(table)
+        .update({ [targetIdCol]: targetId })
+        .eq(ownerCol, ownerId)
+        .eq(targetNameCol, targetName);
+      if (!claimErr) return { error: null };
+      return { error: claimErr };
+    }
+  }
+
+  return { error: insertErr };
+}
+
 router.post('/follow', perUserLimiter(30), async (req: Request, res: Response) => {
   const authUser = await authFn(req, res);
   if (!authUser) return;
@@ -96,14 +177,15 @@ router.post('/follow', perUserLimiter(30), async (req: Request, res: Response) =
   }
 
   try {
-    const { error: upsertError } = await db!.from('follows').upsert(
-      {
-        follower_id: authUser.id,
-        target_user_id: target.id,
-        target_name: target.name,
-      },
-      { onConflict: 'follower_id,target_user_id' },
-    );
+    const { error: upsertError } = await upsertSocialEdgeWithV12Fallback(db!, {
+      table: 'follows',
+      ownerCol: 'follower_id',
+      targetIdCol: 'target_user_id',
+      targetNameCol: 'target_name',
+      ownerId: authUser.id,
+      targetId: target.id,
+      targetName: target.name,
+    });
 
     if (upsertError) {
       res.status(500).json({ error: upsertError.message });
@@ -166,14 +248,16 @@ router.post('/block', perUserLimiter(20), async (req: Request, res: Response) =>
   }
 
   try {
-    const { error: blockErr } = await db!.from('blocked_users').upsert(
-      {
-        blocker_id: authUser.id,
-        blocked_id: target.id,
-        blocked_name: sanitizeText(targetName || target.name, 40),
-      },
-      { onConflict: 'blocker_id,blocked_id' },
-    );
+    const cleanBlockedName = sanitizeText(targetName || target.name, 40) || target.name;
+    const { error: blockErr } = await upsertSocialEdgeWithV12Fallback(db!, {
+      table: 'blocked_users',
+      ownerCol: 'blocker_id',
+      targetIdCol: 'blocked_id',
+      targetNameCol: 'blocked_name',
+      ownerId: authUser.id,
+      targetId: target.id,
+      targetName: cleanBlockedName,
+    });
 
     if (blockErr) {
       res.status(500).json({ error: blockErr.message });

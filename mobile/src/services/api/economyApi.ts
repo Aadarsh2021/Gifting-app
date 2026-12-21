@@ -125,20 +125,22 @@ export function claimDailyTaskApi(taskId: string): Promise<{
 export function buyVipTierApi(
   tier: number,
   days: number,
+  idempotencyKey?: string,
 ): Promise<{ status: string; coins: number; vip_tier: number }> {
   return apiJson('/api/economy/vip/purchase', {
     method: 'POST',
-    body: { tier, days },
+    body: { tier, days, idempotencyKey },
     fallbackError: 'Failed to purchase VIP',
   });
 }
 
 export function claimVanityIdApi(
   vanityUid: number,
+  idempotencyKey?: string,
 ): Promise<{ status: string; coins: number }> {
   return apiJson('/api/economy/vanity/claim', {
     method: 'POST',
-    body: { vanityUid },
+    body: { vanityUid, idempotencyKey },
     fallbackError: 'Failed to claim Vanity ID',
   });
 }
@@ -159,10 +161,11 @@ export function createCpBondApi(
   partnerId: string,
   partnerName: string,
   ringName: string,
+  idempotencyKey?: string,
 ): Promise<{ status: string; coins: number; cp: { partnerId: string; ringName: string; level: number } }> {
   return apiJson('/api/economy/cp/create', {
     method: 'POST',
-    body: { partnerId, partnerName, ringName },
+    body: { partnerId, partnerName, ringName, idempotencyKey },
     fallbackError: 'Failed to create CP bond',
   });
 }
@@ -256,6 +259,8 @@ export function fetchGiftsCatalogApi(): Promise<{
   categories: string[];
   coins: number;
   backpack?: Record<number, number>;
+  bagAvailable?: boolean;
+  migrationRequired?: boolean;
 }> {
   return apiJson('/api/economy/gifts', {
     fallbackError: 'Failed to load gifts catalog',

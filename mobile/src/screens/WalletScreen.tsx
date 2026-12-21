@@ -130,7 +130,6 @@ export default function WalletScreen() {
     toggleFollow,
     addTransaction,
     breakCpBond,
-    claimDailyCheckIn,
     redeemReferralCode,
     submitSelfieKyc,
     submitAppeal,
@@ -1171,11 +1170,14 @@ export default function WalletScreen() {
                       if (user) setUser({ ...user, coins: res.coins });
                       addTransaction({ title: `Day ${res.checkInStreak} Check-In Bonus`, amount: `+${res.reward} Coins`, kind: 'credit' });
                       setDialog({ title: 'Daily Check-In', message: `+${res.reward} coins added (Day ${res.checkInStreak} streak).`, tone: 'success', confirmLabel: 'Nice' });
-                    } catch {
-                      const earned = claimDailyCheckIn();
-                      if (earned > 0) {
-                        setDialog({ title: 'Daily Check-In', message: `+${earned} coins added (Day ${checkInStreak + 1}).`, tone: 'success', confirmLabel: 'Nice' });
-                      }
+                    } catch (err) {
+                      void hydrateFromSupabase();
+                      setDialog({
+                        title: 'Daily Check-In Unavailable',
+                        message: err instanceof Error ? err.message : 'Unable to claim daily check-in right now.',
+                        tone: 'danger',
+                        confirmLabel: 'OK',
+                      });
                     }
                   }}
                 >

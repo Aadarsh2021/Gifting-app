@@ -1,17 +1,26 @@
 import { Router } from 'express';
 import { requireAuth } from '../middleware/auth';
-import { supabase } from '../lib/supabase';
+import { isMissingDbObjectError, supabase } from '../lib/supabase';
 import { DAILY_TASK_CATALOG } from '../lib/constants';
+import { RoomDbClient } from '../services/rooms';
 
-const router = Router();
+export interface RewardsRouterDeps {
+  requireAuthFn?: typeof requireAuth;
+  supabaseClient?: RoomDbClient;
+}
 
 const todayIsoDate = () => new Date().toISOString().slice(0, 10);
 
-router.get('/status', async (req, res) => {
-  const authUser = await requireAuth(req, res);
-  if (!authUser || !supabase) return;
+export function createRewardsRouter(deps: RewardsRouterDeps = {}) {
+  const router = Router();
+  const authFn = deps.requireAuthFn ?? requireAuth;
+  const db = deps.supabaseClient !== undefined ? deps.supabaseClient : supabase;
 
-  const { data: userRow, error } = await supabase
+router.get('/status', async (req, res) => {
+  const authUser = await authFn(req, res);
+  if (!authUser || !db) return;
+
+  const { data: userRow, error } = await db
     .from('users')
     .select('check_in_streak, last_check_in, daily_tasks_state')
     .eq('id', authUser.id)
@@ -41,14 +50,21 @@ router.get('/status', async (req, res) => {
 });
 
 router.post('/checkin', async (req, res) => {
-  const authUser = await requireAuth(req, res);
-  if (!authUser || !supabase) return;
+  const authUser = await authFn(req, res);
+  if (!authUser || !db) return;
 
-  const { data, error } = await supabase.rpc('claim_daily_checkin_atomic', {
+  const { data, error } = await (db as any).rpc('claim_daily_checkin_atomic', {
     p_user_id: authUser.id,
   });
 
   if (error) {
+    if (isMissingDbObjectError(error)) {
+      res.status(503).json({
+        error: 'Daily check-in requires database migration v16.',
+        code: 'MIGRATION_REQUIRED',
+      });
+      return;
+    }
     const msg = error.message || 'Check-in failed';
     const status = /already checked in/i.test(msg) ? 400 : 500;
     res.status(status).json({ error: msg });
@@ -71,8 +87,8 @@ router.post('/checkin', async (req, res) => {
 });
 
 router.post('/task', async (req, res) => {
-  const authUser = await requireAuth(req, res);
-  if (!authUser || !supabase) return;
+  const authUser = await authFn(req, res);
+  if (!authUser || !db) return;
 
   const { taskId } = req.body as { taskId?: string };
   const task = DAILY_TASK_CATALOG.find((item) => item.id === taskId);
@@ -81,13 +97,20 @@ router.post('/task', async (req, res) => {
     return;
   }
 
-  const { data, error } = await supabase.rpc('claim_daily_task_atomic', {
+  const { data, error } = await (db as any).rpc('claim_daily_task_atomic', {
     p_user_id: authUser.id,
     p_task_id: task.id,
     p_reward: task.reward,
   });
 
   if (error) {
+    if (isMissingDbObjectError(error)) {
+      res.status(503).json({
+        error: 'Daily task rewards require database migration v16.',
+        code: 'MIGRATION_REQUIRED',
+      });
+      return;
+    }
     const msg = error.message || 'Task claim failed';
     const status = /already claimed|complete the task first|invalid/i.test(msg) ? 400 : 500;
     res.status(status).json({ error: msg });
@@ -107,4 +130,7 @@ router.post('/task', async (req, res) => {
   });
 });
 
-export default router;
+  return router;
+}
+
+export default createRewardsRouter();

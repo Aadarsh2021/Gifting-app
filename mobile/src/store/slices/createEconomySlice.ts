@@ -12,6 +12,10 @@ function normalizeEconomyError(error: unknown): string {
   return msg.toLowerCase().includes('network') ? 'Network error. Check your connection.' : msg;
 }
 
+function createEconomyIdempotencyKey(prefix: string): string {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export const createEconomySlice: AppSliceCreator<EconomySlice> = (set, get) => {
   async function equipWardrobeHelper<T extends string>(
     itemType: 'frame' | 'ride' | 'chat_bubble' | 'mic_wave',
@@ -44,7 +48,7 @@ export const createEconomySlice: AppSliceCreator<EconomySlice> = (set, get) => {
     checkInStreak: 0,
     checkedInToday: false,
     lastCheckInDate: '',
-    referralCode: 'INDIGO7777',
+    referralCode: '',
     redeemedReferral: false,
     strikes: 0,
     appealStatus: 'none',
@@ -69,12 +73,18 @@ export const createEconomySlice: AppSliceCreator<EconomySlice> = (set, get) => {
       const { user } = get();
       if (!user) return false;
       if (!partner.userId) {
-        console.warn('sendCpProposal requires partner.userId for server API');
+        set({ lastEconomyError: 'Valid partner user ID is required for CP bond creation.' });
         return false;
       }
       try {
-        const res = await createCpBondApi(partner.userId, partner.name, ringName);
+        const res = await createCpBondApi(
+          partner.userId,
+          partner.name,
+          ringName,
+          createEconomyIdempotencyKey('cp'),
+        );
         set((state) => ({
+          lastEconomyError: null,
           user: state.user ? { ...state.user, coins: res.coins } : null,
           cpPartner: {
             name: partner.name,
@@ -86,6 +96,7 @@ export const createEconomySlice: AppSliceCreator<EconomySlice> = (set, get) => {
         }));
         return true;
       } catch (error) {
+        set({ lastEconomyError: normalizeEconomyError(error) });
         console.error('CP proposal failed', error);
         return false;
       }
@@ -94,7 +105,7 @@ export const createEconomySlice: AppSliceCreator<EconomySlice> = (set, get) => {
     buyVipTier: async (tier, days) => {
       if (!get().user) return false;
       try {
-        const res = await buyVipTierApi(tier, days);
+        const res = await buyVipTierApi(tier, days, createEconomyIdempotencyKey('vip'));
         set((state) => ({
           lastEconomyError: null,
           user: state.user
@@ -111,7 +122,7 @@ export const createEconomySlice: AppSliceCreator<EconomySlice> = (set, get) => {
     claimVanityId: async (vanityUid) => {
       if (!get().user) return false;
       try {
-        const res = await claimVanityIdApi(vanityUid);
+        const res = await claimVanityIdApi(vanityUid, createEconomyIdempotencyKey('vanity'));
         set((state) => ({
           lastEconomyError: null,
           user: state.user
@@ -125,34 +136,23 @@ export const createEconomySlice: AppSliceCreator<EconomySlice> = (set, get) => {
         return false;
       }
     },
-    claimDailyCheckIn: () => {
-      const today = new Date().toISOString().slice(0, 10);
-      const { checkedInToday, lastCheckInDate, checkInStreak, updateBalances, addTransaction } =
-        get();
-      const alreadyToday = checkedInToday && (!lastCheckInDate || lastCheckInDate === today);
-      if (alreadyToday) return 0;
-      const nextStreak = checkInStreak >= 7 ? 1 : checkInStreak + 1;
-      const reward = nextStreak === 7 ? 500 : 50 * nextStreak;
-      updateBalances(reward, 0);
-      set({ checkInStreak: nextStreak, checkedInToday: true, lastCheckInDate: today });
-      addTransaction({
-        title: `Day ${nextStreak} Check-In Bonus`,
-        amount: `+${reward} Coins`,
-        kind: 'credit',
-      });
-      return reward;
-    },
+    claimDailyCheckIn: () => 0,
     redeemReferralCode: async (code) => {
       const cleaned = code.trim().toUpperCase();
-      if (cleaned.length < 4) return false;
+      if (cleaned.length < 4) {
+        set({ lastEconomyError: 'Enter a valid referral code (at least 4 characters).' });
+        return false;
+      }
       try {
         const res = await redeemReferralApi(cleaned);
         set((state) => ({
+          lastEconomyError: null,
           user: state.user ? { ...state.user, coins: res.coins } : null,
           redeemedReferral: true,
         }));
         return true;
       } catch (error) {
+        set({ lastEconomyError: normalizeEconomyError(error) });
         console.error('Referral redeem failed', error);
         return false;
       }

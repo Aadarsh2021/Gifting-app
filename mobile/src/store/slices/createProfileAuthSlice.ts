@@ -129,7 +129,7 @@ export const createProfileAuthSlice: AppSliceCreator<ProfileAuthSlice> = (set, g
           equippedRide: (row.equipped_ride as EntryRideId) || 'Neon Sports Car',
           equippedChatBubble: (row.equipped_chat_bubble as ChatBubbleId) || 'default',
           equippedMicWave: (row.equipped_mic_wave as MicWaveId) || 'aurora',
-          referralCode: row.referral_code ? String(row.referral_code) : get().referralCode,
+          referralCode: row.referral_code ? String(row.referral_code) : '',
         });
       }
 
@@ -253,7 +253,11 @@ export const createProfileAuthSlice: AppSliceCreator<ProfileAuthSlice> = (set, g
       familyName: '',
       checkInStreak: 0,
       checkedInToday: false,
+      lastCheckInDate: '',
+      referralCode: '',
       redeemedReferral: false,
+      lastEconomyError: null,
+      lastSocialError: null,
       strikes: 0,
       appealStatus: 'none',
       visitors: [],

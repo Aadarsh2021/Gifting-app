@@ -120,9 +120,11 @@ export interface SocialSlice {
   bio: string;
   vibeTags: string[];
   profilePhotos: string[];
-  toggleFollow: (targetId: string, targetUserId?: string) => void;
-  blockUser: (targetName: string, targetUserId?: string) => Promise<void>;
-  unblockUser: (targetName: string, targetUserId?: string) => Promise<void>;
+  lastSocialError: string | null;
+  setLastSocialError: (err: string | null) => void;
+  toggleFollow: (targetId: string, targetUserId?: string) => Promise<boolean>;
+  blockUser: (targetName: string, targetUserId?: string) => Promise<boolean>;
+  unblockUser: (targetName: string, targetUserId?: string) => Promise<boolean>;
   reportContent: (params: {
     targetName?: string;
     targetUserId?: string;

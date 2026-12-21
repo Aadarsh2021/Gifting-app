@@ -26,6 +26,7 @@ export type SeatMutationResult =
       previousUserId?: string;
       fromSeatNo?: number;
       cacheSynced?: boolean;
+      effectiveAction?: 'lock' | 'unlock';
     }
   | {
       ok: false;

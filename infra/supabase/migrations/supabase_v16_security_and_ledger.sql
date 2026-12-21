@@ -1304,11 +1304,7 @@ BEGIN
     RAISE EXCEPTION 'User not found';
   END IF;
 
-  v_last_date := CASE
-    WHEN v_user.last_check_in IS NOT NULL AND btrim(v_user.last_check_in::text) <> ''
-      THEN left(v_user.last_check_in::text, 10)::date
-    ELSE NULL
-  END;
+  v_last_date := v_user.last_check_in;
 
   IF v_last_date = v_today THEN
     RAISE EXCEPTION 'Already checked in today';
@@ -1322,7 +1318,7 @@ BEGIN
   UPDATE public.users
   SET coins = v_new_coins,
       check_in_streak = v_next_streak,
-      last_check_in = v_today::text
+      last_check_in = v_today
   WHERE id = p_user_id;
 
   INSERT INTO public.wallet_ledger (
@@ -1666,7 +1662,9 @@ REVOKE ALL ON FUNCTION public.increment_moment_counter_atomic(UUID, TEXT) FROM P
 GRANT EXECUTE ON FUNCTION public.increment_moment_counter_atomic(UUID, TEXT) TO service_role;
 
 -- -----------------------------------------------------------------------------
--- 9. Enforce Seat #1 Host-Only Guard in mutate_room_seat_atomic (SEC-04)
+-- 9. Authoritative Seat Management & Host Guards in mutate_room_seat_atomic
+--    Consolidated from v15/v16/v17: preserves rooms FOR UPDATE, seat seeding,
+--    switch, kick, toggle_lock, occupied-seat lock eviction, Seat #1 guard & host guard.
 -- -----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.mutate_room_seat_atomic(
   p_room_id TEXT,
@@ -1683,28 +1681,53 @@ SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
 DECLARE
+  v_room RECORD;
   v_seat public.room_seats%ROWTYPE;
+  v_resolved_action TEXT;
   v_other_seat_no INT;
   v_other_muted BOOLEAN := FALSE;
-  v_room_host_id UUID;
+  v_max_seats INT := 12;
+  v_i INT;
   v_changed BOOLEAN := FALSE;
   v_prev_user_id UUID := NULL;
   v_seats JSONB;
 BEGIN
-  IF p_action NOT IN ('take', 'switch', 'leave', 'lock', 'unlock', 'mute', 'unmute', 'kick') THEN
+  IF p_room_id IS NULL OR length(trim(p_room_id)) = 0 THEN
+    RETURN jsonb_build_object('ok', FALSE, 'code', 'INVALID_ROOM_ID', 'message', 'Invalid room ID');
+  END IF;
+
+  IF p_seat_no IS NULL OR p_seat_no < 1 OR p_seat_no > 30 THEN
+    RETURN jsonb_build_object('ok', FALSE, 'code', 'INVALID_SEAT', 'message', 'Invalid seat number');
+  END IF;
+
+  IF p_action NOT IN ('take', 'switch', 'leave', 'lock', 'unlock', 'toggle_lock', 'mute', 'unmute', 'kick') THEN
     RETURN jsonb_build_object('ok', FALSE, 'code', 'INVALID_ACTION', 'message', 'Invalid seat action');
   END IF;
 
-  IF p_seat_no = 1 AND p_action IN ('take', 'switch') THEN
-    SELECT host_id INTO v_room_host_id FROM public.rooms WHERE id = p_room_id;
-    IF v_room_host_id IS NULL OR p_user_id IS NULL OR v_room_host_id <> p_user_id THEN
-      RETURN jsonb_build_object(
-        'ok', FALSE,
-        'code', 'HOST_SEAT_RESERVED',
-        'message', 'Seat #1 is reserved for the room host'
-      );
-    END IF;
+  SELECT id, host_id, is_live, max_seats
+  INTO v_room
+  FROM public.rooms
+  WHERE id = p_room_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('ok', FALSE, 'code', 'ROOM_NOT_FOUND', 'message', 'Room does not exist');
   END IF;
+
+  IF NOT v_room.is_live AND p_action <> 'leave' THEN
+    RETURN jsonb_build_object('ok', FALSE, 'code', 'ROOM_ENDED', 'message', 'Room is no longer live');
+  END IF;
+
+  v_max_seats := LEAST(30, GREATEST(2, COALESCE(v_room.max_seats, 12)));
+  IF p_seat_no > v_max_seats THEN
+    RETURN jsonb_build_object('ok', FALSE, 'code', 'SEAT_NOT_FOUND', 'message', 'Seat does not exist');
+  END IF;
+
+  FOR v_i IN 1..v_max_seats LOOP
+    INSERT INTO public.room_seats (room_id, seat_no, is_locked, is_muted)
+    VALUES (p_room_id, v_i, (v_i = v_max_seats), TRUE)
+    ON CONFLICT (room_id, seat_no) DO NOTHING;
+  END LOOP;
 
   SELECT *
   INTO v_seat
@@ -1716,7 +1739,41 @@ BEGIN
     RETURN jsonb_build_object('ok', FALSE, 'code', 'SEAT_NOT_FOUND', 'message', 'Seat does not exist');
   END IF;
 
-  IF p_action = 'take' THEN
+  IF p_action = 'toggle_lock' THEN
+    v_resolved_action := CASE WHEN v_seat.is_locked THEN 'unlock' ELSE 'lock' END;
+  ELSE
+    v_resolved_action := p_action;
+  END IF;
+
+  IF p_seat_no = 1 AND v_resolved_action IN ('take', 'switch') THEN
+    IF v_room.host_id IS NULL OR p_user_id IS NULL OR v_room.host_id <> p_user_id THEN
+      RETURN jsonb_build_object(
+        'ok', FALSE,
+        'code', 'HOST_SEAT_RESERVED',
+        'message', 'Seat #1 is reserved for the room host'
+      );
+    END IF;
+  END IF;
+
+  IF v_resolved_action = 'lock' THEN
+    IF p_seat_no = 1 THEN
+      RETURN jsonb_build_object(
+        'ok', FALSE,
+        'code', 'FORBIDDEN',
+        'message', 'Host seat #1 cannot be locked'
+      );
+    END IF;
+
+    IF v_seat.user_id IS NOT NULL AND v_room.host_id IS NOT NULL AND v_seat.user_id = v_room.host_id THEN
+      RETURN jsonb_build_object(
+        'ok', FALSE,
+        'code', 'FORBIDDEN',
+        'message', 'Host seat cannot be locked'
+      );
+    END IF;
+  END IF;
+
+  IF v_resolved_action = 'take' THEN
     IF p_user_id IS NULL THEN
       RETURN jsonb_build_object('ok', FALSE, 'code', 'UNAUTHORIZED', 'message', 'Authenticated user required');
     END IF;
@@ -1755,7 +1812,7 @@ BEGIN
 
       v_changed := TRUE;
     END IF;
-  ELSIF p_action = 'switch' THEN
+  ELSIF v_resolved_action = 'switch' THEN
     IF p_user_id IS NULL THEN
       RETURN jsonb_build_object('ok', FALSE, 'code', 'UNAUTHORIZED', 'message', 'Authenticated user required');
     END IF;
@@ -1803,7 +1860,7 @@ BEGIN
 
       v_changed := TRUE;
     END IF;
-  ELSIF p_action = 'leave' THEN
+  ELSIF v_resolved_action = 'leave' THEN
     IF v_seat.user_id IS NOT NULL THEN
       v_prev_user_id := v_seat.user_id;
       UPDATE public.room_seats
@@ -1816,7 +1873,7 @@ BEGIN
       WHERE room_id = p_room_id AND seat_no = p_seat_no;
       v_changed := TRUE;
     END IF;
-  ELSIF p_action = 'kick' THEN
+  ELSIF v_resolved_action = 'kick' THEN
     IF v_seat.user_id IS NOT NULL THEN
       v_prev_user_id := v_seat.user_id;
       UPDATE public.room_seats
@@ -1829,7 +1886,7 @@ BEGIN
       WHERE room_id = p_room_id AND seat_no = p_seat_no;
       v_changed := TRUE;
     END IF;
-  ELSIF p_action = 'lock' THEN
+  ELSIF v_resolved_action = 'lock' THEN
     v_prev_user_id := v_seat.user_id;
     UPDATE public.room_seats
     SET
@@ -1841,17 +1898,17 @@ BEGIN
       updated_at = NOW()
     WHERE room_id = p_room_id AND seat_no = p_seat_no;
     v_changed := (NOT v_seat.is_locked) OR (v_seat.user_id IS NOT NULL);
-  ELSIF p_action = 'unlock' THEN
+  ELSIF v_resolved_action = 'unlock' THEN
     UPDATE public.room_seats
     SET is_locked = FALSE, updated_at = NOW()
     WHERE room_id = p_room_id AND seat_no = p_seat_no;
     v_changed := v_seat.is_locked;
-  ELSIF p_action = 'mute' THEN
+  ELSIF v_resolved_action = 'mute' THEN
     UPDATE public.room_seats
     SET is_muted = TRUE, updated_at = NOW()
     WHERE room_id = p_room_id AND seat_no = p_seat_no;
     v_changed := NOT v_seat.is_muted;
-  ELSIF p_action = 'unmute' THEN
+  ELSIF v_resolved_action = 'unmute' THEN
     UPDATE public.room_seats
     SET is_muted = FALSE, updated_at = NOW()
     WHERE room_id = p_room_id AND seat_no = p_seat_no;
@@ -1881,6 +1938,7 @@ BEGIN
     'ok', TRUE,
     'changed', v_changed,
     'prevUserId', v_prev_user_id,
+    'effectiveAction', CASE WHEN v_resolved_action IN ('lock', 'unlock') THEN v_resolved_action ELSE NULL END,
     'seats', v_seats
   );
 END;

@@ -17,6 +17,19 @@ function getNativeImageManipulator(): any | null {
   }
 }
 
+function formatStorageUploadError(message: string, mimeType: string): string {
+  const lower = message.toLowerCase();
+  if (
+    lower.includes('mime') ||
+    lower.includes('content type') ||
+    lower.includes('not supported') ||
+    lower.includes('not allowed')
+  ) {
+    return `Storage bucket rejected ${mimeType || 'audio/video'} upload. Apply bucket MIME migration v13 or configure Cloudinary fallback.`;
+  }
+  return message;
+}
+
 /**
  * Compresses and resizes an image before upload.
  */
@@ -144,7 +157,7 @@ export async function stopAndUploadVoiceRecording(
       .upload(path, bytes, { contentType: mimeType, upsert: true });
 
     if (uploadError) {
-      return { url: null, durationSec: 0, error: uploadError.message };
+      return { url: null, durationSec: 0, error: formatStorageUploadError(uploadError.message, mimeType) };
     }
 
     const { data } = supabase.storage.from('media').getPublicUrl(path);
@@ -349,12 +362,13 @@ export async function pickAndUploadAudio(
 
       const ext = file.name.split('.').pop()?.toLowerCase() || 'mp3';
       const path = `${userId}/audio/${Date.now()}.${ext}`;
+      const uploadMime = file.type || 'audio/mpeg';
       const { error: uploadError } = await supabase.storage
         .from('media')
-        .upload(path, file, { contentType: file.type || 'audio/mpeg', upsert: true });
+        .upload(path, file, { contentType: uploadMime, upsert: true });
 
       if (uploadError) {
-        return { url: null, durationSec: 0, error: uploadError.message };
+        return { url: null, durationSec: 0, error: formatStorageUploadError(uploadError.message, uploadMime) };
       }
 
       const { data } = supabase.storage.from('media').getPublicUrl(path);
@@ -427,7 +441,7 @@ export async function pickAndUploadAudio(
       .upload(path, arrayBuffer, { contentType: mimeType, upsert: true });
 
     if (uploadError) {
-      return { url: null, durationSec: 0, error: uploadError.message };
+      return { url: null, durationSec: 0, error: formatStorageUploadError(uploadError.message, mimeType) };
     }
 
     const { data } = supabase.storage.from('media').getPublicUrl(path);

@@ -170,6 +170,44 @@ export async function revokeLiveKitParticipantPublish(
   }
 }
 
+export function isLiveKitServiceConfigured(service?: LiveKitRoomService | null): boolean {
+  const client = service !== undefined ? service : createLiveKitRoomService();
+  return Boolean(client);
+}
+
+/**
+ * Restores publish capabilities for an active LiveKit participant if a displacement
+ * cleanup raced with a legitimate seat re-join on another seat.
+ */
+export async function restoreLiveKitParticipantPublish(
+  roomId: string,
+  identity: string,
+  service?: LiveKitRoomService | null,
+): Promise<boolean> {
+  if (!roomId || !identity) return false;
+  const client = service !== undefined ? service : createLiveKitRoomService();
+  if (!client) return false;
+
+  try {
+    await client.updateParticipant(roomId, identity, {
+      permission: {
+        canPublish: true,
+        canPublishData: true,
+        canSubscribe: true,
+      },
+    });
+    return true;
+  } catch (err) {
+    logger.warn(
+      'livekit',
+      'restore_publish_failed',
+      { roomId, identity, message: err instanceof Error ? err.message : 'LiveKit updateParticipant failed' },
+      { throttleKey: `lk_restore:${roomId}:${identity}`, throttleMs: 15_000 },
+    );
+    return false;
+  }
+}
+
 /**
  * Disconnects a participant from the LiveKit SFU room and passes revokeTokenTs
  * (invalidate tokens whose nbf < revokeTokenTs on LiveKit SFUs supporting revoke_token_ts).

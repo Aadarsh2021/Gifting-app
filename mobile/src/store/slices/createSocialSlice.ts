@@ -16,35 +16,47 @@ export const createSocialSlice: AppSliceCreator<SocialSlice> = (set, get) => ({
   bio: 'Active Indigo voice host & party squad member.',
   vibeTags: ['Voice Host', 'PK Ready', 'Chill Squad'],
   profilePhotos: [],
-  toggleFollow: (targetId, targetUserId) => {
+  lastSocialError: null,
+  setLastSocialError: (err) => set({ lastSocialError: err }),
+  toggleFollow: async (targetId, targetUserId) => {
     const currentlyFollowing = get().followingIds.includes(targetId);
     set((state) => ({
+      lastSocialError: null,
       followingIds: currentlyFollowing
         ? state.followingIds.filter((id) => id !== targetId)
         : [...state.followingIds, targetId],
     }));
 
     const currentUser = get().user;
-    if (!currentUser || !isUuid(currentUser.id)) return;
+    if (!currentUser || !isUuid(currentUser.id)) return true;
 
     const targetArg = isUuid(targetUserId) ? targetUserId : targetId;
-    const apiCall = currentlyFollowing
-      ? unfollowUserApi(targetArg, targetId)
-      : followUserApi(targetArg, targetId);
-
-    void apiCall.catch((err) => {
+    try {
+      if (currentlyFollowing) {
+        await unfollowUserApi(targetArg, targetId);
+      } else {
+        await followUserApi(targetArg, targetId);
+      }
+      return true;
+    } catch (err) {
       console.warn('[toggleFollow] API failed, reverting local state:', err);
       set((state) => ({
+        lastSocialError: err instanceof Error ? err.message : 'Follow action failed',
         followingIds: currentlyFollowing
           ? [...state.followingIds, targetId]
           : state.followingIds.filter((id) => id !== targetId),
       }));
-    });
+      return false;
+    }
   },
   blockUser: async (targetName, targetUserId) => {
     const cleanName = targetName.trim();
-    if (!cleanName) return;
+    if (!cleanName) return false;
+    const prevBlockedUsers = get().blockedUsers;
+    const prevBlockedUserIds = get().blockedUserIds;
+    const prevFollowingIds = get().followingIds;
     set((state) => ({
+      lastSocialError: null,
       blockedUsers: state.blockedUsers.includes(cleanName)
         ? state.blockedUsers
         : [...state.blockedUsers, cleanName],
@@ -56,35 +68,47 @@ export const createSocialSlice: AppSliceCreator<SocialSlice> = (set, get) => ({
     }));
 
     const currentUser = get().user;
-    if (!currentUser || !isUuid(currentUser.id)) return;
+    if (!currentUser || !isUuid(currentUser.id)) return true;
     try {
       const targetArg = isUuid(targetUserId) ? targetUserId : cleanName;
       await blockUserApi(targetArg, cleanName);
+      return true;
     } catch (err) {
       console.warn('[blockUser] API failed, reverting:', err);
-      set((state) => ({
-        blockedUsers: state.blockedUsers.filter((n) => n !== cleanName),
-        blockedUserIds: targetUserId
-          ? state.blockedUserIds.filter((id) => id !== targetUserId)
-          : state.blockedUserIds,
-      }));
+      set({
+        lastSocialError: err instanceof Error ? err.message : 'Failed to block user',
+        blockedUsers: prevBlockedUsers,
+        blockedUserIds: prevBlockedUserIds,
+        followingIds: prevFollowingIds,
+      });
+      return false;
     }
   },
   unblockUser: async (targetName, targetUserId) => {
     const cleanName = targetName.trim();
+    const prevBlockedUsers = get().blockedUsers;
+    const prevBlockedUserIds = get().blockedUserIds;
     set((state) => ({
+      lastSocialError: null,
       blockedUsers: state.blockedUsers.filter((n) => n !== cleanName),
       blockedUserIds: targetUserId
         ? state.blockedUserIds.filter((id) => id !== targetUserId)
         : state.blockedUserIds,
     }));
     const currentUser = get().user;
-    if (!currentUser || !isUuid(currentUser.id)) return;
+    if (!currentUser || !isUuid(currentUser.id)) return true;
     try {
       const targetArg = isUuid(targetUserId) ? targetUserId : cleanName;
       await unblockUserApi(targetArg, cleanName);
+      return true;
     } catch (err) {
-      console.warn('[unblockUser] API failed:', err);
+      console.warn('[unblockUser] API failed, reverting:', err);
+      set({
+        lastSocialError: err instanceof Error ? err.message : 'Failed to unblock user',
+        blockedUsers: prevBlockedUsers,
+        blockedUserIds: prevBlockedUserIds,
+      });
+      return false;
     }
   },
   reportContent: async ({ targetName, targetUserId, roomId, reason, details }) => {

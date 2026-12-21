@@ -3,7 +3,7 @@ import { Server, Socket } from 'socket.io';
 import { GIFT_CATALOG } from '../lib/constants';
 import { pkSessions, roomHostIds, roomListeners, roomSeats } from '../lib/state';
 import { logger } from '../lib/logger';
-import { isUuid, supabase } from '../lib/supabase';
+import { isMissingDbObjectError, isUuid, supabase } from '../lib/supabase';
 import { ensureGiftsCatalogSeeded } from '../services/gifts';
 import { applyGiftPkScore } from '../services/pk';
 
@@ -261,6 +261,13 @@ export function attachGiftHandlers(
       });
 
       if (batchError) {
+        if (isMissingDbObjectError(batchError)) {
+          socket.emit('gift:error', {
+            code: 'MIGRATION_REQUIRED',
+            message: 'All-seats batch gifting requires database migration v16.',
+          });
+          return;
+        }
         socket.emit('gift:error', { message: batchError.message || 'All-seats gift failed' });
         return;
       }
@@ -445,6 +452,13 @@ export function attachGiftHandlers(
       }
     }
     if (errorMessage) {
+      if (useBackpack && isMissingDbObjectError(error)) {
+        socket.emit('gift:error', {
+          code: 'MIGRATION_REQUIRED',
+          message: 'Gift Bag sending requires database migration v16.',
+        });
+        return;
+      }
       socket.emit('gift:error', { message: errorMessage });
       return;
     }

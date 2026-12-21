@@ -55,6 +55,7 @@ export default function GiftsStoreScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [purchasing, setPurchasing] = useState(false);
+  const [bagAvailable, setBagAvailable] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [dialog, setDialog] = useState<AppDialogConfig | null>(null);
   const pendingAttemptRef = useRef<{ signature: string; key: string } | null>(null);
@@ -67,6 +68,7 @@ export default function GiftsStoreScreen() {
       try {
         const res = await fetchGiftsCatalogApi();
         setGifts(res.gifts || []);
+        setBagAvailable(res.bagAvailable !== false);
         if (typeof res.coins === 'number') {
           setCoins(res.coins);
         }
@@ -269,7 +271,16 @@ export default function GiftsStoreScreen() {
               <Text style={styles.stateText}>No gifts in this category.</Text>
             </View>
           ) : (
-            <View style={styles.grid}>
+            <View style={{ gap: 12 }}>
+              {!bagAvailable ? (
+                <View style={{ backgroundColor: 'rgba(245, 158, 11, 0.14)', borderWidth: 1, borderColor: 'rgba(245, 158, 11, 0.4)', borderRadius: 12, padding: 10, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <AlertTriangle size={16} color="#FBBF24" />
+                  <Text style={{ color: '#FDE68A', fontSize: 12, flex: 1 }}>
+                    Gift Bag purchases require database migration v16 before stocking items.
+                  </Text>
+                </View>
+              ) : null}
+              <View style={styles.grid}>
               {filteredGifts.map((gift) => {
                 const selected = gift.id === selectedGift?.id;
                 return (
@@ -300,6 +311,7 @@ export default function GiftsStoreScreen() {
                   </TouchableOpacity>
                 );
               })}
+              </View>
             </View>
           )}
         </ScrollView>

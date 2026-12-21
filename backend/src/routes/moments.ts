@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { requireAuth } from '../middleware/auth';
 import { perUserLimiter } from '../middleware/rateLimit';
-import { isUuid, supabase } from '../lib/supabase';
+import { isMissingDbObjectError, isUuid, supabase } from '../lib/supabase';
 import { containsProfanity, sanitizeText } from '../middleware/moderation';
 import { RoomDbClient } from '../services/rooms';
 
@@ -124,6 +124,13 @@ export function createMomentsRouter(deps: MomentsRouterDeps = {}) {
       });
 
       if (error) {
+        if (isMissingDbObjectError(error)) {
+          res.status(503).json({
+            error: 'Moment likes require database migration v13/v16.',
+            code: 'MIGRATION_REQUIRED',
+          });
+          return;
+        }
         res.status(500).json({ error: error.message });
         return;
       }
@@ -164,6 +171,13 @@ export function createMomentsRouter(deps: MomentsRouterDeps = {}) {
         .limit(100);
 
       if (error) {
+        if (isMissingDbObjectError(error)) {
+          res.status(503).json({
+            error: 'Moment comments require database migration v13.',
+            code: 'MIGRATION_REQUIRED',
+          });
+          return;
+        }
         res.status(500).json({ error: error.message });
         return;
       }
@@ -202,12 +216,23 @@ export function createMomentsRouter(deps: MomentsRouterDeps = {}) {
     }
 
     try {
-      const { data: momentRow } = await db
+      const { data: momentRow, error: momentErr } = await db
         .from('moments')
         .select('id, comments_count')
         .eq('id', momentId)
         .maybeSingle();
 
+      if (momentErr) {
+        if (isMissingDbObjectError(momentErr)) {
+          res.status(503).json({
+            error: 'Moment comments require database migration v13.',
+            code: 'MIGRATION_REQUIRED',
+          });
+          return;
+        }
+        res.status(500).json({ error: momentErr.message });
+        return;
+      }
       if (!momentRow) {
         res.status(404).json({ error: 'Moment not found' });
         return;
@@ -235,6 +260,13 @@ export function createMomentsRouter(deps: MomentsRouterDeps = {}) {
         .single();
 
       if (error) {
+        if (isMissingDbObjectError(error)) {
+          res.status(503).json({
+            error: 'Moment comments require database migration v13.',
+            code: 'MIGRATION_REQUIRED',
+          });
+          return;
+        }
         res.status(500).json({ error: error.message });
         return;
       }
@@ -286,7 +318,18 @@ export function createMomentsRouter(deps: MomentsRouterDeps = {}) {
         .eq('id', momentId)
         .maybeSingle();
 
-      if (mErr || !momentRow) {
+      if (mErr) {
+        if (isMissingDbObjectError(mErr)) {
+          res.status(503).json({
+            error: 'Moment gifting requires database migration v13/v16.',
+            code: 'MIGRATION_REQUIRED',
+          });
+          return;
+        }
+        res.status(500).json({ error: mErr.message });
+        return;
+      }
+      if (!momentRow) {
         res.status(404).json({ error: 'Moment not found' });
         return;
       }
@@ -315,11 +358,31 @@ export function createMomentsRouter(deps: MomentsRouterDeps = {}) {
 
       if (rpcErr) {
         const msg = rpcErr.message || 'Gift failed';
+        if (isMissingDbObjectError(rpcErr) || /gift_transactions_gift_id_fkey/i.test(msg)) {
+          res.status(503).json({
+            error: 'Moment gifting requires database migration v16 (Moment Rose gift & ledger).',
+            code: 'MIGRATION_REQUIRED',
+          });
+          return;
+        }
         res.status(msg.toLowerCase().includes('insufficient') ? 400 : 500).json({ error: msg });
         return;
       }
 
       const rpcRow = Array.isArray(rpcData) ? rpcData[0] : rpcData;
+      let resolvedSenderCoins =
+        typeof rpcRow?.sender_coins === 'number' ? Number(rpcRow.sender_coins) : undefined;
+      if (resolvedSenderCoins === undefined) {
+        const { data: senderRow } = await db
+          .from('users')
+          .select('coins')
+          .eq('id', authUser.id)
+          .maybeSingle();
+        if (typeof (senderRow as { coins?: unknown } | null)?.coins === 'number') {
+          resolvedSenderCoins = Number((senderRow as { coins: number }).coins);
+        }
+      }
+
       let nextGifts = Number((momentRow as { gifts_count?: number }).gifts_count ?? 0);
       if (rpcRow?.status !== 'duplicate') {
         nextGifts += 1;
@@ -344,7 +407,7 @@ export function createMomentsRouter(deps: MomentsRouterDeps = {}) {
       res.json({
         ok: true,
         giftsCount: nextGifts,
-        senderCoins: rpcRow?.sender_coins ?? undefined,
+        senderCoins: resolvedSenderCoins,
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not gift moment';

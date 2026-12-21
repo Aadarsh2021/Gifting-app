@@ -17,7 +17,7 @@ import { pickAndUploadImage } from '../../../services/mediaUpload';
 import { isUuid } from '../../../services/supabase';
 import { COLORS } from '../../../theme/tokens';
 import { Room } from '../../../types';
-import type { WalletTransaction } from '../../../store/useAppStore';
+import { useAppStore, type WalletTransaction } from '../../../store/useAppStore';
 import { walletStyles as styles } from '../styles';
 
 interface SharedSheetProps {
@@ -262,18 +262,27 @@ export function ReferralModal({
             <View style={styles.txRow}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.txTime}>Your invite code</Text>
-                <Text style={[styles.txTitle, { color: '#F5D08A', fontSize: 16 }]}>{referralCode}</Text>
+                <Text
+                  style={[
+                    styles.txTitle,
+                    { color: referralCode ? '#F5D08A' : '#94A3B8', fontSize: referralCode ? 16 : 13 },
+                  ]}
+                >
+                  {referralCode || 'Unavailable (migration pending)'}
+                </Text>
               </View>
               <TouchableOpacity
-                style={styles.unfollowBtn}
-                onPress={() =>
+                style={[styles.unfollowBtn, !referralCode && { opacity: 0.45 }]}
+                disabled={!referralCode}
+                onPress={() => {
+                  if (!referralCode) return;
                   setSheetDialog({
                     title: 'Code Ready',
                     message: `Share ${referralCode} with friends to earn +250 coins each.`,
                     tone: 'gold',
                     confirmLabel: 'Got it',
-                  })
-                }
+                  });
+                }}
               >
                 <Text style={styles.unfollowText}>Share</Text>
               </TouchableOpacity>
@@ -296,9 +305,10 @@ export function ReferralModal({
             onPress={async () => {
               const ok = await onRedeem(friendCode);
               if (!ok) {
+                const errMsg = useAppStore.getState().lastEconomyError;
                 setSheetDialog({
-                  title: 'Invalid Code',
-                  message: 'Enter at least 4 characters.',
+                  title: 'Referral Unavailable',
+                  message: errMsg || 'Enter at least 4 characters.',
                   tone: 'danger',
                   confirmLabel: 'OK',
                 });

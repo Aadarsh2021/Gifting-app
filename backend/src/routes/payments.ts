@@ -4,7 +4,8 @@ import { config } from '../config/env';
 import { isStrictDeploymentEnv } from '../lib/env';
 import { logger } from '../lib/logger';
 import { requireAuth } from '../middleware/auth';
-import { supabase } from '../lib/supabase';
+import { isMissingDbObjectError, supabase } from '../lib/supabase';
+import { RoomDbClient } from '../services/rooms';
 import { COIN_PACKS } from '../lib/constants';
 import {
   deleteCheckoutOrderRedis,
@@ -12,7 +13,6 @@ import {
   setCheckoutOrderRedis,
 } from '../services/redis';
 
-const router = Router();
 const CHECKOUT_TOKEN_TTL_MS = 15 * 60 * 1000;
 
 export function signCheckoutToken(
@@ -109,13 +109,23 @@ export function verifyRazorpayWebhookSignature(
   return sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf);
 }
 
+export interface PaymentsRouterDeps {
+  requireAuthFn?: typeof requireAuth;
+  supabaseClient?: RoomDbClient;
+}
+
+export function createPaymentsRouter(deps: PaymentsRouterDeps = {}) {
+  const router = Router();
+  const authFn = deps.requireAuthFn ?? requireAuth;
+  const db = deps.supabaseClient !== undefined ? deps.supabaseClient : supabase;
+
 router.get('/packs', async (req, res) => {
-  const authUser = await requireAuth(req, res);
-  if (!authUser || !supabase) return;
+  const authUser = await authFn(req, res);
+  if (!authUser || !db) return;
 
   const [{ data: userRow }, { count: paidCount }] = await Promise.all([
-    supabase.from('users').select('coins').eq('id', authUser.id).maybeSingle(),
-    supabase
+    db.from('users').select('coins').eq('id', authUser.id).maybeSingle(),
+    db
       .from('coin_orders')
       .select('id', { count: 'exact', head: true })
       .eq('user_id', authUser.id)
@@ -141,37 +151,73 @@ router.get('/packs', async (req, res) => {
 });
 
 router.get('/transactions', async (req, res) => {
-  const authUser = await requireAuth(req, res);
-  if (!authUser || !supabase) return;
+  const authUser = await authFn(req, res);
+  if (!authUser || !db) return;
 
-  const [{ data: userRow }, { data: orders }, { data: payouts }, { data: gifts }, { data: ledger }] =
-    await Promise.all([
-      supabase.from('users').select('coins, points').eq('id', authUser.id).maybeSingle(),
-      supabase
-        .from('coin_orders')
-        .select('id, pack_id, coins, inr_amount, gateway_order_id, status, created_at')
-        .eq('user_id', authUser.id)
-        .order('created_at', { ascending: false })
-        .limit(25),
-      supabase
-        .from('payout_requests')
-        .select('id, upi_id, inr_amount, points_debited, status, created_at')
-        .eq('user_id', authUser.id)
-        .order('created_at', { ascending: false })
-        .limit(20),
-      supabase
-        .from('gift_transactions')
-        .select('id, sender_id, receiver_id, coins_spent, points_credited, created_at')
-        .or(`sender_id.eq.${authUser.id},receiver_id.eq.${authUser.id}`)
-        .order('created_at', { ascending: false })
-        .limit(20),
-      supabase
-        .from('wallet_ledger')
-        .select('id, entry_type, amount_coins, balance_after, reference_id, created_at')
-        .eq('user_id', authUser.id)
-        .order('created_at', { ascending: false })
-        .limit(25),
-    ]);
+  const rawLimit = Number(req.query.limit ?? 40);
+  const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, Math.floor(rawLimit))) : 40;
+  const rawOffset = Number(req.query.offset ?? 0);
+  const offset = Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 0;
+
+  const [userRes, ordersRes, payoutsRes, giftsRes, ledgerRes] = await Promise.all([
+    db.from('users').select('coins, points').eq('id', authUser.id).maybeSingle(),
+    db
+      .from('coin_orders')
+      .select('id, pack_id, coins, inr_amount, gateway_order_id, status, created_at')
+      .eq('user_id', authUser.id)
+      .order('created_at', { ascending: false })
+      .limit(25),
+    db
+      .from('payout_requests')
+      .select('id, upi_id, inr_amount, points_amount, status, created_at')
+      .eq('user_id', authUser.id)
+      .order('created_at', { ascending: false })
+      .limit(20),
+    db
+      .from('gift_transactions')
+      .select('id, sender_id, receiver_id, coins_spent, points_credited, created_at')
+      .or(`sender_id.eq.${authUser.id},receiver_id.eq.${authUser.id}`)
+      .order('created_at', { ascending: false })
+      .limit(20),
+    db
+      .from('wallet_ledger')
+      .select('id, entry_type, amount_coins, balance_after, reference_id, created_at')
+      .eq('user_id', authUser.id)
+      .order('created_at', { ascending: false })
+      .limit(25),
+  ]);
+
+  if (userRes.error) {
+    logger.warn('payments', 'transactions_user_read_failed', { error: userRes.error.message });
+    res.status(500).json({ error: userRes.error.message || 'Failed to load wallet balance' });
+    return;
+  }
+
+  const unavailableSources: string[] = [];
+  if (ordersRes.error) {
+    unavailableSources.push('coin_orders');
+    logger.warn('payments', 'transactions_orders_read_failed', { error: ordersRes.error.message });
+  }
+  if (payoutsRes.error) {
+    unavailableSources.push('payout_requests');
+    logger.warn('payments', 'transactions_payouts_read_failed', { error: payoutsRes.error.message });
+  }
+  if (giftsRes.error) {
+    unavailableSources.push('gift_transactions');
+    logger.warn('payments', 'transactions_gifts_read_failed', { error: giftsRes.error.message });
+  }
+  if (ledgerRes.error) {
+    unavailableSources.push('wallet_ledger');
+    if (!isMissingDbObjectError(ledgerRes.error)) {
+      logger.warn('payments', 'transactions_ledger_read_failed', { error: ledgerRes.error.message });
+    }
+  }
+
+  const userRow = userRes.data;
+  const orders = ordersRes.error ? [] : ordersRes.data;
+  const payouts = payoutsRes.error ? [] : payoutsRes.data;
+  const gifts = giftsRes.error ? [] : giftsRes.data;
+  const ledger = ledgerRes.error ? [] : ledgerRes.data;
 
   type TxRow = {
     id: string;
@@ -250,13 +296,15 @@ router.get('/transactions', async (req, res) => {
   res.json({
     coins: Number(userRow?.coins ?? 0),
     points: Number(userRow?.points ?? 0),
-    transactions: items.slice(0, 40),
+    total: items.length,
+    transactions: items.slice(offset, offset + limit),
+    ...(unavailableSources.length > 0 ? { partial: true, unavailableSources } : {}),
   });
 });
 
 router.get('/order/:orderId/status', async (req, res) => {
-  const authUser = await requireAuth(req, res);
-  if (!authUser || !supabase) return;
+  const authUser = await authFn(req, res);
+  if (!authUser || !db) return;
 
   const orderId = String(req.params.orderId || '').trim();
   if (!orderId) {
@@ -265,13 +313,13 @@ router.get('/order/:orderId/status', async (req, res) => {
   }
 
   const [{ data: orderRow, error }, { data: userRow }] = await Promise.all([
-    supabase
+    db
       .from('coin_orders')
       .select('id, pack_id, coins, inr_amount, gateway_order_id, status, created_at')
       .eq('gateway_order_id', orderId)
       .eq('user_id', authUser.id)
       .maybeSingle(),
-    supabase.from('users').select('coins').eq('id', authUser.id).maybeSingle(),
+    db.from('users').select('coins').eq('id', authUser.id).maybeSingle(),
   ]);
 
   if (error || !orderRow) {
@@ -287,6 +335,7 @@ router.get('/order/:orderId/status', async (req, res) => {
       authUser.id,
       orderId,
       Number(orderRow.inr_amount ?? 0),
+      { dbClient: db as typeof supabase },
     );
     if (recovered) {
       currentStatus = recovered.status;
@@ -304,8 +353,8 @@ router.get('/order/:orderId/status', async (req, res) => {
 });
 
 router.post('/create-order', async (req, res) => {
-  const authUser = await requireAuth(req, res);
-  if (!authUser || !supabase) return;
+  const authUser = await authFn(req, res);
+  if (!authUser || !db) return;
 
   const { packId } = req.body as { packId?: string };
   const pack = packId ? COIN_PACKS[packId] : undefined;
@@ -351,7 +400,7 @@ router.post('/create-order', async (req, res) => {
 
     const orderData = (await rzRes.json()) as { id: string; amount: number; currency: string };
 
-    const { error: insertError } = await supabase.from('coin_orders').insert({
+    const { error: insertError } = await db.from('coin_orders').insert({
       user_id: authUser.id,
       pack_id: packId,
       coins: pack.coins,
@@ -365,7 +414,7 @@ router.post('/create-order', async (req, res) => {
       return;
     }
 
-    const { data: userRow } = await supabase
+    const { data: userRow } = await db
       .from('users')
       .select('name')
       .eq('id', authUser.id)
@@ -433,11 +482,11 @@ router.get('/checkout', async (req, res) => {
   }
 
   if (!meta) {
-    if (!supabase) {
+    if (!db) {
       res.status(404).send('Order expired or not found.');
       return;
     }
-    const { data: dbOrder } = await supabase
+    const { data: dbOrder } = await db
       .from('coin_orders')
       .select('gateway_order_id, user_id, inr_amount, coins, status')
       .eq('gateway_order_id', orderId)
@@ -529,8 +578,8 @@ router.get('/checkout', async (req, res) => {
 });
 
 router.post('/verify', async (req, res) => {
-  const authUser = await requireAuth(req, res);
-  if (!authUser || !supabase) return;
+  const authUser = await authFn(req, res);
+  if (!authUser || !db) return;
 
   const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body as {
     razorpay_order_id?: string;
@@ -554,7 +603,7 @@ router.post('/verify', async (req, res) => {
     return;
   }
 
-  const { data, error } = await supabase.rpc('credit_coin_order_atomic', {
+  const { data, error } = await (db as any).rpc('credit_coin_order_atomic', {
     p_user_id: authUser.id,
     p_gateway_order_id: razorpay_order_id,
     p_gateway_payment_id: razorpay_payment_id,
@@ -581,7 +630,7 @@ router.post('/verify', async (req, res) => {
 });
 
 router.post('/webhook', async (req, res) => {
-  if (!supabase) {
+  if (!db) {
     res.status(503).json({ error: 'Database unavailable' });
     return;
   }
@@ -613,33 +662,41 @@ router.post('/webhook', async (req, res) => {
   const eventId =
     payloadObj?.event && entityObj?.id ? `${String(payloadObj.event)}_${String(entityObj.id)}` : '';
 
+  let webhookEventsReady = true;
   if (eventId) {
-    const { data: existingEvent } = await supabase
+    const { data: existingEvent, error: evLookupErr } = await db
       .from('webhook_events')
       .select('id, status')
       .eq('event_id', eventId)
       .maybeSingle();
 
-    if (existingEvent?.status === 'completed') {
+    if (evLookupErr) {
+      webhookEventsReady = !isMissingDbObjectError(evLookupErr);
+      logger.warn('payments', 'webhook_events_lookup_failed', {
+        eventId,
+        error: evLookupErr.message,
+      }, { throttleKey: 'payments:webhook_events', throttleMs: 60_000 });
+    } else if (existingEvent?.status === 'completed') {
       res.json({ ok: true, action: 'duplicate' });
       return;
-    }
-    if (!existingEvent) {
-      await supabase
+    } else if (!existingEvent) {
+      const { error: evInsertErr } = await db
         .from('webhook_events')
         .insert({
           provider: 'razorpay',
           event_id: eventId,
           status: 'processing',
           payload: payloadObj,
-        })
-        .then(undefined, () => undefined);
+        });
+      if (evInsertErr) {
+        webhookEventsReady = !isMissingDbObjectError(evInsertErr);
+      }
     }
   }
 
-  const result = await processRazorpayWebhook(req.body);
-  if (eventId) {
-    await supabase
+  const result = await processRazorpayWebhook(req.body, db as typeof supabase);
+  if (eventId && webhookEventsReady) {
+    await db
       .from('webhook_events')
       .update({
         status: result.ok ? 'completed' : 'failed',
@@ -655,6 +712,9 @@ router.post('/webhook', async (req, res) => {
 
   res.json({ ok: true, action: result.action });
 });
+
+  return router;
+}
 
 export type WebhookProcessResult =
   | { ok: true; action: 'credited' | 'duplicate' | 'failed_marked' | 'expired_marked' | 'ignored' }
@@ -815,4 +875,4 @@ export async function recoverOrderFromRazorpay(
   }
 }
 
-export default router;
+export default createPaymentsRouter();

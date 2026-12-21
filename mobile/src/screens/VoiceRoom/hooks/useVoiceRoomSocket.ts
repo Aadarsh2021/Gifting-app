@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { connectSocketWithAuth, getSocket } from '../../../services/socket';
 import { sendHostHeartbeatApi } from '../../../services/api';
+import {
+  HOST_HEARTBEAT_INTERVAL_MS,
+  createHostHeartbeatRunner,
+  resolveHostHeartbeatEligibility,
+} from '../utils/hostHeartbeat';
 import { useAppStore } from '../../../store/useAppStore';
 import { useGiftStore } from '../../../store/useGiftStore';
 import { usePKStore } from '../../../store/usePKStore';
@@ -64,7 +69,11 @@ export function useVoiceRoomSocket({
 
   const [roomJoined, setRoomJoined] = useState(false);
   const [roomError, setRoomError] = useState<string | null>(null);
-  const [resolvedHostId, setResolvedHostId] = useState<string | undefined>(hostUserId);
+  const [resolvedHost, setResolvedHost] = useState<
+    { roomId: string; hostId: string } | undefined
+  >(() => (hostUserId ? { roomId, hostId: hostUserId } : undefined));
+  const resolvedHostId =
+    resolvedHost && resolvedHost.roomId === roomId ? resolvedHost.hostId : hostUserId;
   const [roomNotice, setRoomNotice] = useState<string>(() => initialNotice?.trim() || '');
   const [liveListeners, setLiveListeners] = useState<number>(1);
   const [listenersList, setListenersList] = useState<
@@ -213,7 +222,7 @@ export function useVoiceRoomSocket({
       setRoomJoined(true);
       setRoomError(null);
       if (payload.hostId) {
-        setResolvedHostId(payload.hostId);
+        setResolvedHost({ roomId, hostId: payload.hostId });
       }
       if (typeof payload.listeners === 'number' && payload.listeners > 0) {
         setLiveListeners(payload.listeners);
@@ -892,15 +901,8 @@ export function useVoiceRoomSocket({
     socket.on('mic:resolved', onMicResolved);
     socket.on('room:ended', onRoomEnded);
 
-    const heartbeatTimer = isRoomHost
-      ? setInterval(() => {
-          void sendHostHeartbeatApi();
-        }, 30000)
-      : null;
-
     return () => {
       active = false;
-      if (heartbeatTimer) clearInterval(heartbeatTimer);
       if (hasJoinedRef.current && mySeatNoRef.current !== null) {
         socket.emit('seat:leave', {
           roomId,
@@ -964,6 +966,39 @@ export function useVoiceRoomSocket({
     triggerEntrance,
     navigation,
   ]);
+
+  useEffect(() => {
+    setResolvedHost(undefined);
+  }, [roomId]);
+
+  const heartbeatEligibility = resolveHostHeartbeatEligibility({
+    roomId,
+    isRoomHost,
+    hostUserId,
+    resolvedHostId,
+    currentUserId: user?.id,
+  });
+
+  useEffect(() => {
+    if (!heartbeatEligibility.shouldRun || !heartbeatEligibility.roomId) {
+      return;
+    }
+
+    const runner = createHostHeartbeatRunner({
+      roomId: heartbeatEligibility.roomId,
+      sendHeartbeat: sendHostHeartbeatApi,
+      onWarn: (message, details) => console.warn(message, details),
+    });
+
+    const heartbeatTimer = setInterval(() => {
+      void runner.tick();
+    }, HOST_HEARTBEAT_INTERVAL_MS);
+
+    return () => {
+      clearInterval(heartbeatTimer);
+      runner.reset();
+    };
+  }, [heartbeatEligibility.shouldRun, heartbeatEligibility.roomId, user?.id]);
 
   return {
     seats,

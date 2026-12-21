@@ -40,7 +40,7 @@ import { useAppStore } from '../store/useAppStore';
 import { INDIAN_LANGUAGES } from '../data/catalog';
 import { Room } from '../types';
 import { RootStackParamList } from '../navigation/RootNavigator';
-import { supabase } from '../services/supabase';
+import { searchPublicUsersApi } from '../services/api';
 import UserProfileModal, { PublicProfileData } from '../components/UserProfileModal';
 import { RoyalAvatarFrame } from '../components/RoyalAvatarFrame';
 import { formatCompactCoins } from '../utils/format';
@@ -95,42 +95,23 @@ export default function ExploreScreen() {
 
   useEffect(() => {
     const q = searchQuery.trim();
-    const sb = supabase;
-    if (!searchOpen || q.length < 2 || !sb) {
+    if (!searchOpen || q.length < 2) {
       setMatchedUsers([]);
       return;
     }
     let active = true;
-    const controller = new AbortController();
     const timer = setTimeout(() => {
-      const isNum = /^\d+$/.test(q);
-      const queryBuilder = sb
-        .from('users')
-        .select('id, uid, name, avatar_url, city, vip_expires_at')
-        .abortSignal(controller.signal)
-        .limit(10);
-      const req = isNum
-        ? queryBuilder.or(`uid.eq.${Number(q)},name.ilike.%${q}%`)
-        : queryBuilder.ilike('name', `%${q}%`);
-      void Promise.resolve(req)
-        .then(({ data }) => {
-          if (!active || controller.signal.aborted || !data) return;
-          setMatchedUsers(
-            data.map((u) => ({
-              id: String(u.id),
-              uid: Number(u.uid ?? 100000),
-              name: String(u.name || 'User'),
-              avatar: String(u.avatar_url || ''),
-              city: String(u.city || 'India'),
-              isVip: u.vip_expires_at ? new Date(String(u.vip_expires_at)).getTime() > Date.now() : false,
-            })),
-          );
+      void searchPublicUsersApi(q)
+        .then((res) => {
+          if (!active) return;
+          setMatchedUsers(res.users || []);
         })
-        .catch(() => undefined);
+        .catch(() => {
+          if (active) setMatchedUsers([]);
+        });
     }, 250);
     return () => {
       active = false;
-      controller.abort();
       clearTimeout(timer);
     };
   }, [searchOpen, searchQuery]);

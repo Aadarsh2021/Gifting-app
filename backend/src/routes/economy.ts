@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { requireAuth } from '../middleware/auth';
-import { supabase, isUuid } from '../lib/supabase';
+import { isMissingDbObjectError, supabase, isUuid } from '../lib/supabase';
 import {
   VIP_TIERS,
   VANITY_ID_PRICES,
@@ -11,8 +11,12 @@ import {
   REFERRAL_BONUS,
   GIFT_CATALOG,
 } from '../lib/constants';
+import { RoomDbClient } from '../services/rooms';
 
-const router = Router();
+export interface EconomyRouterDeps {
+  requireAuthFn?: typeof requireAuth;
+  supabaseClient?: RoomDbClient;
+}
 
 export function isValidVanityUidSelection(vanityUidNum: number): boolean {
   if (!Number.isFinite(vanityUidNum) || !Number.isInteger(vanityUidNum)) return false;
@@ -32,274 +36,6 @@ export function resolveWardrobeEquipCost(
   }
   return { ok: true, cost: catalogCost };
 }
-
-router.post('/vip/purchase', async (req, res) => {
-  const authUser = await requireAuth(req, res);
-  if (!authUser || !supabase) return;
-
-  const { tier, days, idempotencyKey } = req.body as {
-    tier?: number;
-    days?: number;
-    idempotencyKey?: string;
-  };
-  const tierNum = Number(tier);
-  const daysNum = Number(days);
-  const tierConfig = VIP_TIERS[tierNum];
-  if (!tierConfig || !Number.isInteger(tierNum) || !Number.isInteger(daysNum)) {
-    res.status(400).json({ error: 'Invalid VIP tier or duration' });
-    return;
-  }
-  if (daysNum !== tierConfig.days) {
-    res.status(400).json({ error: 'Invalid VIP duration for selected tier' });
-    return;
-  }
-  const cost = tierConfig.cost;
-  const cleanIdempotencyKey =
-    typeof idempotencyKey === 'string' && idempotencyKey.trim() ? idempotencyKey.trim() : null;
-
-  const { error } = await supabase.rpc('purchase_vip_atomic', {
-    p_user_id: authUser.id,
-    p_tier: tierNum,
-    p_cost: cost,
-    p_days: daysNum,
-    p_idempotency_key: cleanIdempotencyKey,
-  });
-  if (error) {
-    res.status(400).json({ error: error.message });
-    return;
-  }
-
-  const { data: userRow, error: userErr } = await supabase
-    .from('users')
-    .select('coins, vip_tier, vip_expires_at')
-    .eq('id', authUser.id)
-    .single();
-  if (userErr || !userRow) {
-    res.status(500).json({ error: 'VIP purchased but failed to load updated balance' });
-    return;
-  }
-
-  res.json({
-    status: 'success',
-    coins: Number(userRow.coins ?? 0),
-    vip_tier: Number(userRow.vip_tier ?? tierNum),
-    vip_expires_at: userRow.vip_expires_at,
-  });
-});
-
-router.post('/vanity/claim', async (req, res) => {
-  const authUser = await requireAuth(req, res);
-  if (!authUser || !supabase) return;
-
-  const { vanityUid, idempotencyKey } = req.body as {
-    vanityUid?: string | number;
-    idempotencyKey?: string;
-  };
-  const vanityUidNum = Number(vanityUid);
-  if (!isValidVanityUidSelection(vanityUidNum)) {
-    res.status(400).json({ error: 'Invalid vanity UID' });
-    return;
-  }
-
-  const cost = VANITY_ID_PRICES[vanityUidNum] ?? VANITY_PRICE;
-  const cleanIdempotencyKey =
-    typeof idempotencyKey === 'string' && idempotencyKey.trim() ? idempotencyKey.trim() : null;
-  const { error } = await supabase.rpc('claim_vanity_id_atomic', {
-    p_user_id: authUser.id,
-    p_uid: vanityUidNum,
-    p_cost: cost,
-    p_idempotency_key: cleanIdempotencyKey,
-  });
-  if (error) {
-    res.status(400).json({ error: error.message });
-    return;
-  }
-
-  const { data: userRow, error: userErr } = await supabase
-    .from('users')
-    .select('coins, uid, is_vanity_id')
-    .eq('id', authUser.id)
-    .single();
-  if (userErr || !userRow) {
-    res.status(500).json({ error: 'Vanity claimed but failed to load updated balance' });
-    return;
-  }
-
-  res.json({
-    status: 'success',
-    coins: Number(userRow.coins ?? 0),
-    uid: Number(userRow.uid ?? vanityUidNum),
-    is_vanity_id: Boolean(userRow.is_vanity_id),
-  });
-});
-
-router.post('/wardrobe/equip', async (req, res) => {
-  const authUser = await requireAuth(req, res);
-  if (!authUser || !supabase) return;
-
-  const { itemType, itemKey, isUnlock } = req.body as {
-    itemType?: 'frame' | 'ride' | 'chat_bubble' | 'mic_wave';
-    itemKey?: string;
-    isUnlock?: boolean;
-  };
-
-  const allowedTypes = new Set(['frame', 'ride', 'chat_bubble', 'mic_wave']);
-  if (!itemType || !allowedTypes.has(itemType)) {
-    res.status(400).json({ error: 'Invalid item type' });
-    return;
-  }
-  if (typeof itemKey !== 'string' || !itemKey.trim()) {
-    res.status(400).json({ error: 'Invalid item key' });
-    return;
-  }
-
-  const typeCatalog = WARDROBE_ITEMS[itemType];
-  if (!typeCatalog || !(itemKey in typeCatalog)) {
-    res.status(400).json({ error: 'Unknown wardrobe item' });
-    return;
-  }
-
-  const catalogCost = Number(typeCatalog[itemKey] ?? 0);
-  const { data: ownedRow, error: ownedErr } = await supabase
-    .from('user_inventory')
-    .select('item_key')
-    .eq('user_id', authUser.id)
-    .eq('item_type', itemType)
-    .eq('item_key', itemKey)
-    .maybeSingle();
-
-  if (ownedErr) {
-    res.status(500).json({ error: 'Failed to verify wardrobe ownership' });
-    return;
-  }
-
-  const equipCheck = resolveWardrobeEquipCost(Boolean(ownedRow), catalogCost, isUnlock);
-  if (!equipCheck.ok) {
-    res.status(400).json({ error: equipCheck.error });
-    return;
-  }
-
-  const cost = equipCheck.cost;
-  const { error } = await supabase.rpc('equip_wardrobe_item_atomic', {
-    p_user_id: authUser.id,
-    p_item_type: itemType,
-    p_item_key: itemKey,
-    p_cost: cost,
-  });
-  if (error) {
-    res.status(400).json({ error: error.message });
-    return;
-  }
-
-  const { data: userRow, error: userErr } = await supabase
-    .from('users')
-    .select('coins')
-    .eq('id', authUser.id)
-    .single();
-  if (userErr || !userRow) {
-    res.status(500).json({ error: 'Wardrobe updated but failed to load updated balance' });
-    return;
-  }
-
-  res.json({
-    status: 'success',
-    coins: Number(userRow.coins ?? 0),
-    equipped: itemKey,
-    itemType,
-  });
-});
-
-router.post('/cp/create', async (req, res) => {
-  const authUser = await requireAuth(req, res);
-  if (!authUser || !supabase) return;
-
-  const { partnerId, partnerName, ringName, idempotencyKey } = req.body as {
-    partnerId?: string;
-    partnerName?: string;
-    ringName?: string;
-    idempotencyKey?: string;
-  };
-
-  if (typeof partnerId !== 'string' || !isUuid(partnerId)) {
-    res.status(400).json({ error: 'Invalid partner' });
-    return;
-  }
-  if (partnerId === authUser.id) {
-    res.status(400).json({ error: 'Cannot create a CP bond with yourself' });
-    return;
-  }
-  const cleanRingName = typeof ringName === 'string' && ringName.trim() ? ringName.trim() : 'CP Bond';
-  const cost = CP_RING_PRICES[cleanRingName] ?? CP_PRICE;
-  const cleanIdempotencyKey =
-    typeof idempotencyKey === 'string' && idempotencyKey.trim() ? idempotencyKey.trim() : null;
-  void partnerName;
-
-  const { error } = await supabase.rpc('create_cp_bond_atomic', {
-    p_user_id: authUser.id,
-    p_partner_id: partnerId,
-    p_ring_name: cleanRingName,
-    p_cost: cost,
-    p_idempotency_key: cleanIdempotencyKey,
-  });
-  if (error) {
-    res.status(400).json({ error: error.message });
-    return;
-  }
-
-  const { data: userRow, error: userErr } = await supabase
-    .from('users')
-    .select('coins')
-    .eq('id', authUser.id)
-    .single();
-  if (userErr || !userRow) {
-    res.status(500).json({ error: 'CP bond created but failed to load updated balance' });
-    return;
-  }
-
-  res.json({
-    status: 'success',
-    coins: Number(userRow.coins ?? 0),
-    cp: { partnerId, ringName: cleanRingName, level: 1 },
-  });
-});
-
-router.post('/referral/redeem', async (req, res) => {
-  const authUser = await requireAuth(req, res);
-  if (!authUser || !supabase) return;
-
-  const { code } = req.body as { code?: string };
-  const cleanCode = typeof code === 'string' ? code.trim().toUpperCase() : '';
-  if (cleanCode.length < 4) {
-    res.status(400).json({ error: 'Invalid referral code' });
-    return;
-  }
-
-  const { error } = await supabase.rpc('redeem_referral_atomic', {
-    p_user_id: authUser.id,
-    p_code: cleanCode,
-    p_bonus: REFERRAL_BONUS,
-  });
-  if (error) {
-    res.status(400).json({ error: error.message });
-    return;
-  }
-
-  const { data: userRow, error: userErr } = await supabase
-    .from('users')
-    .select('coins')
-    .eq('id', authUser.id)
-    .single();
-  if (userErr || !userRow) {
-    res.status(500).json({ error: 'Referral redeemed but failed to load updated balance' });
-    return;
-  }
-
-  res.json({
-    status: 'success',
-    coins: Number(userRow.coins ?? 0),
-    bonus: REFERRAL_BONUS,
-  });
-});
 
 export function validateGiftStorePurchase(
   giftId: unknown,
@@ -333,29 +69,338 @@ export function validateGiftStorePurchase(
   };
 }
 
-router.get('/gifts', async (req, res) => {
-  const authUser = await requireAuth(req, res);
-  if (!authUser || !supabase) return;
+export function createEconomyRouter(deps: EconomyRouterDeps = {}) {
+  const router = Router();
+  const authFn = deps.requireAuthFn ?? requireAuth;
+  const db = deps.supabaseClient !== undefined ? deps.supabaseClient : supabase;
 
-  const [{ data: userRow }, { data: invRows }] = await Promise.all([
-    supabase
+router.post('/vip/purchase', async (req, res) => {
+  const authUser = await authFn(req, res);
+  if (!authUser || !db) return;
+
+  const { tier, days, idempotencyKey } = req.body as {
+    tier?: number;
+    days?: number;
+    idempotencyKey?: string;
+  };
+  const tierNum = Number(tier);
+  const daysNum = Number(days);
+  const tierConfig = VIP_TIERS[tierNum];
+  if (!tierConfig || !Number.isInteger(tierNum) || !Number.isInteger(daysNum)) {
+    res.status(400).json({ error: 'Invalid VIP tier or duration' });
+    return;
+  }
+  if (daysNum !== tierConfig.days) {
+    res.status(400).json({ error: 'Invalid VIP duration for selected tier' });
+    return;
+  }
+  const cost = tierConfig.cost;
+  const cleanIdempotencyKey =
+    typeof idempotencyKey === 'string' && idempotencyKey.trim() ? idempotencyKey.trim() : null;
+
+  const { error } = await (db as any).rpc('purchase_vip_atomic', {
+    p_user_id: authUser.id,
+    p_tier: tierNum,
+    p_cost: cost,
+    p_days: daysNum,
+    p_idempotency_key: cleanIdempotencyKey,
+  });
+  if (error) {
+    if (isMissingDbObjectError(error)) {
+      res.status(503).json({
+        error: 'VIP purchase requires database migration v16 (atomic idempotent ledger).',
+        code: 'MIGRATION_REQUIRED',
+      });
+      return;
+    }
+    res.status(400).json({ error: error.message });
+    return;
+  }
+
+  const { data: userRow, error: userErr } = await db
+    .from('users')
+    .select('coins, vip_tier, vip_expires_at')
+    .eq('id', authUser.id)
+    .single();
+  if (userErr || !userRow) {
+    res.status(500).json({ error: 'VIP purchased but failed to load updated balance' });
+    return;
+  }
+
+  res.json({
+    status: 'success',
+    coins: Number(userRow.coins ?? 0),
+    vip_tier: Number(userRow.vip_tier ?? tierNum),
+    vip_expires_at: userRow.vip_expires_at,
+  });
+});
+
+router.post('/vanity/claim', async (req, res) => {
+  const authUser = await authFn(req, res);
+  if (!authUser || !db) return;
+
+  const { vanityUid, idempotencyKey } = req.body as {
+    vanityUid?: string | number;
+    idempotencyKey?: string;
+  };
+  const vanityUidNum = Number(vanityUid);
+  if (!isValidVanityUidSelection(vanityUidNum)) {
+    res.status(400).json({ error: 'Invalid vanity UID' });
+    return;
+  }
+
+  const cost = VANITY_ID_PRICES[vanityUidNum] ?? VANITY_PRICE;
+  const cleanIdempotencyKey =
+    typeof idempotencyKey === 'string' && idempotencyKey.trim() ? idempotencyKey.trim() : null;
+  const { error } = await (db as any).rpc('claim_vanity_id_atomic', {
+    p_user_id: authUser.id,
+    p_uid: vanityUidNum,
+    p_cost: cost,
+    p_idempotency_key: cleanIdempotencyKey,
+  });
+  if (error) {
+    if (isMissingDbObjectError(error)) {
+      res.status(503).json({
+        error: 'Vanity ID claim requires database migration v16 (atomic idempotent ledger).',
+        code: 'MIGRATION_REQUIRED',
+      });
+      return;
+    }
+    res.status(400).json({ error: error.message });
+    return;
+  }
+
+  const { data: userRow, error: userErr } = await db
+    .from('users')
+    .select('coins, uid, is_vanity_id')
+    .eq('id', authUser.id)
+    .single();
+  if (userErr || !userRow) {
+    res.status(500).json({ error: 'Vanity claimed but failed to load updated balance' });
+    return;
+  }
+
+  res.json({
+    status: 'success',
+    coins: Number(userRow.coins ?? 0),
+    uid: Number(userRow.uid ?? vanityUidNum),
+    is_vanity_id: Boolean(userRow.is_vanity_id),
+  });
+});
+
+router.post('/wardrobe/equip', async (req, res) => {
+  const authUser = await authFn(req, res);
+  if (!authUser || !db) return;
+
+  const { itemType, itemKey, isUnlock } = req.body as {
+    itemType?: 'frame' | 'ride' | 'chat_bubble' | 'mic_wave';
+    itemKey?: string;
+    isUnlock?: boolean;
+  };
+
+  const allowedTypes = new Set(['frame', 'ride', 'chat_bubble', 'mic_wave']);
+  if (!itemType || !allowedTypes.has(itemType)) {
+    res.status(400).json({ error: 'Invalid item type' });
+    return;
+  }
+  if (typeof itemKey !== 'string' || !itemKey.trim()) {
+    res.status(400).json({ error: 'Invalid item key' });
+    return;
+  }
+
+  const typeCatalog = WARDROBE_ITEMS[itemType];
+  if (!typeCatalog || !(itemKey in typeCatalog)) {
+    res.status(400).json({ error: 'Unknown wardrobe item' });
+    return;
+  }
+
+  const catalogCost = Number(typeCatalog[itemKey] ?? 0);
+  const { data: ownedRow, error: ownedErr } = await db
+    .from('user_inventory')
+    .select('item_key')
+    .eq('user_id', authUser.id)
+    .eq('item_type', itemType)
+    .eq('item_key', itemKey)
+    .maybeSingle();
+
+  if (ownedErr) {
+    res.status(500).json({ error: 'Failed to verify wardrobe ownership' });
+    return;
+  }
+
+  const equipCheck = resolveWardrobeEquipCost(Boolean(ownedRow), catalogCost, isUnlock);
+  if (!equipCheck.ok) {
+    res.status(400).json({ error: equipCheck.error });
+    return;
+  }
+
+  const cost = equipCheck.cost;
+  const { error } = await (db as any).rpc('equip_wardrobe_item_atomic', {
+    p_user_id: authUser.id,
+    p_item_type: itemType,
+    p_item_key: itemKey,
+    p_cost: cost,
+  });
+  if (error) {
+    res.status(400).json({ error: error.message });
+    return;
+  }
+
+  const { data: userRow, error: userErr } = await db
+    .from('users')
+    .select('coins')
+    .eq('id', authUser.id)
+    .single();
+  if (userErr || !userRow) {
+    res.status(500).json({ error: 'Wardrobe updated but failed to load updated balance' });
+    return;
+  }
+
+  res.json({
+    status: 'success',
+    coins: Number(userRow.coins ?? 0),
+    equipped: itemKey,
+    itemType,
+  });
+});
+
+router.post('/cp/create', async (req, res) => {
+  const authUser = await authFn(req, res);
+  if (!authUser || !db) return;
+
+  const { partnerId, partnerName, ringName, idempotencyKey } = req.body as {
+    partnerId?: string;
+    partnerName?: string;
+    ringName?: string;
+    idempotencyKey?: string;
+  };
+
+  if (typeof partnerId !== 'string' || !isUuid(partnerId)) {
+    res.status(400).json({ error: 'Invalid partner' });
+    return;
+  }
+  if (partnerId === authUser.id) {
+    res.status(400).json({ error: 'Cannot create a CP bond with yourself' });
+    return;
+  }
+  const cleanRingName = typeof ringName === 'string' && ringName.trim() ? ringName.trim() : 'CP Bond';
+  const cost = CP_RING_PRICES[cleanRingName] ?? CP_PRICE;
+  const cleanIdempotencyKey =
+    typeof idempotencyKey === 'string' && idempotencyKey.trim() ? idempotencyKey.trim() : null;
+  void partnerName;
+
+  const { error } = await (db as any).rpc('create_cp_bond_atomic', {
+    p_user_id: authUser.id,
+    p_partner_id: partnerId,
+    p_ring_name: cleanRingName,
+    p_cost: cost,
+    p_idempotency_key: cleanIdempotencyKey,
+  });
+  if (error) {
+    if (isMissingDbObjectError(error)) {
+      res.status(503).json({
+        error: 'CP Bond creation requires database migration v16 (atomic idempotent ledger).',
+        code: 'MIGRATION_REQUIRED',
+      });
+      return;
+    }
+    res.status(400).json({ error: error.message });
+    return;
+  }
+
+  const { data: userRow, error: userErr } = await db
+    .from('users')
+    .select('coins')
+    .eq('id', authUser.id)
+    .single();
+  if (userErr || !userRow) {
+    res.status(500).json({ error: 'CP bond created but failed to load updated balance' });
+    return;
+  }
+
+  res.json({
+    status: 'success',
+    coins: Number(userRow.coins ?? 0),
+    cp: { partnerId, ringName: cleanRingName, level: 1 },
+  });
+});
+
+router.post('/referral/redeem', async (req, res) => {
+  const authUser = await authFn(req, res);
+  if (!authUser || !db) return;
+
+  const { code } = req.body as { code?: string };
+  const cleanCode = typeof code === 'string' ? code.trim().toUpperCase() : '';
+  if (cleanCode.length < 4) {
+    res.status(400).json({ error: 'Invalid referral code' });
+    return;
+  }
+
+  const { error } = await (db as any).rpc('redeem_referral_atomic', {
+    p_user_id: authUser.id,
+    p_code: cleanCode,
+    p_bonus: REFERRAL_BONUS,
+  });
+  if (error) {
+    if (isMissingDbObjectError(error)) {
+      res.status(503).json({
+        error: 'Referral redemption requires database migration updates.',
+        code: 'MIGRATION_REQUIRED',
+      });
+      return;
+    }
+    res.status(400).json({ error: error.message });
+    return;
+  }
+
+  const { data: userRow, error: userErr } = await db
+    .from('users')
+    .select('coins')
+    .eq('id', authUser.id)
+    .single();
+  if (userErr || !userRow) {
+    res.status(500).json({ error: 'Referral redeemed but failed to load updated balance' });
+    return;
+  }
+
+  res.json({
+    status: 'success',
+    coins: Number(userRow.coins ?? 0),
+    bonus: REFERRAL_BONUS,
+  });
+});
+
+router.get('/gifts', async (req, res) => {
+  const authUser = await authFn(req, res);
+  if (!authUser || !db) return;
+
+  const [{ data: userRow }, { data: invRows, error: invErr }] = await Promise.all([
+    db
       .from('users')
       .select('coins')
       .eq('id', authUser.id)
       .maybeSingle(),
-    supabase
+    db
       .from('gift_inventory')
       .select('gift_id, quantity')
       .eq('user_id', authUser.id)
       .gt('quantity', 0),
   ]);
 
+  const bagMissing = isMissingDbObjectError(invErr);
+  if (invErr && !bagMissing) {
+    res.status(500).json({ error: invErr.message });
+    return;
+  }
+
   const backpack: Record<number, number> = {};
-  for (const row of invRows || []) {
-    const gId = Number(row.gift_id);
-    const qty = Number(row.quantity ?? 0);
-    if (Number.isInteger(gId) && qty > 0) {
-      backpack[gId] = qty;
+  if (!invErr) {
+    for (const row of invRows || []) {
+      const gId = Number(row.gift_id);
+      const qty = Number(row.quantity ?? 0);
+      if (Number.isInteger(gId) && qty > 0) {
+        backpack[gId] = qty;
+      }
     }
   }
 
@@ -374,20 +419,22 @@ router.get('/gifts', async (req, res) => {
     categories: ['All', 'Luxury', 'Effects', 'Festival'],
     coins: Number(userRow?.coins ?? 0),
     backpack,
+    bagAvailable: !bagMissing,
+    ...(bagMissing ? { migrationRequired: true } : {}),
   });
 });
 
 router.get('/gifts/bag', async (req, res) => {
-  const authUser = await requireAuth(req, res);
-  if (!authUser || !supabase) return;
+  const authUser = await authFn(req, res);
+  if (!authUser || !db) return;
 
   const [{ data: userRow }, { data: invRows, error: invErr }] = await Promise.all([
-    supabase
+    db
       .from('users')
       .select('coins')
       .eq('id', authUser.id)
       .maybeSingle(),
-    supabase
+    db
       .from('gift_inventory')
       .select('gift_id, quantity, updated_at')
       .eq('user_id', authUser.id)
@@ -395,6 +442,13 @@ router.get('/gifts/bag', async (req, res) => {
   ]);
 
   if (invErr) {
+    if (isMissingDbObjectError(invErr)) {
+      res.status(503).json({
+        error: 'Gift Bag is unavailable until database migration v16 is applied.',
+        code: 'MIGRATION_REQUIRED',
+      });
+      return;
+    }
     res.status(500).json({ error: invErr.message });
     return;
   }
@@ -424,8 +478,8 @@ router.get('/gifts/bag', async (req, res) => {
 });
 
 router.post('/gifts/purchase', async (req, res) => {
-  const authUser = await requireAuth(req, res);
-  if (!authUser || !supabase) return;
+  const authUser = await authFn(req, res);
+  if (!authUser || !db) return;
 
   const { giftId, quantity, idempotencyKey } = req.body as {
     giftId?: unknown;
@@ -439,7 +493,7 @@ router.post('/gifts/purchase', async (req, res) => {
     return;
   }
 
-  const { data, error } = await supabase.rpc('purchase_store_gift_atomic', {
+  const { data, error } = await (db as any).rpc('purchase_store_gift_atomic', {
     p_user_id: authUser.id,
     p_gift_id: validated.giftId,
     p_quantity: validated.quantity,
@@ -448,6 +502,13 @@ router.post('/gifts/purchase', async (req, res) => {
   });
 
   if (error) {
+    if (isMissingDbObjectError(error)) {
+      res.status(503).json({
+        error: 'Gifts Store purchases require database migration v14/v16.',
+        code: 'MIGRATION_REQUIRED',
+      });
+      return;
+    }
     const msg = error.message || 'Gift purchase failed';
     const status = /insufficient/i.test(msg) ? 402 : 400;
     res.status(status).json({ error: msg });
@@ -466,4 +527,7 @@ router.post('/gifts/purchase', async (req, res) => {
   });
 });
 
-export default router;
+  return router;
+}
+
+export default createEconomyRouter();

@@ -189,3 +189,45 @@ export function markDmReadApi(senderId: string): Promise<{ ok: boolean }> {
     fallbackError: 'Failed to mark messages read',
   });
 }
+
+export interface PublicSearchUser {
+  id: string;
+  uid: number;
+  name: string;
+  avatar: string;
+  city: string;
+  isVip: boolean;
+}
+
+export interface PublicUserProfileResponse {
+  profile: {
+    userId: string;
+    uid?: number;
+    name: string;
+    avatar?: string;
+    city?: string;
+    language?: string;
+    gender?: string;
+    wealthLevel: number;
+    charmLevel: number;
+    vipLevel: number;
+    isVerified: boolean;
+    followersCount: number;
+    followingCount: number;
+    giftsCoinsTotal: number;
+    photos: string[];
+    giftWall: { emoji: string; name: string; count: string }[];
+  };
+}
+
+export function searchPublicUsersApi(query: string): Promise<{ users: PublicSearchUser[] }> {
+  return apiJson(`/api/profile/search?q=${encodeURIComponent(query)}`, {
+    fallbackError: 'Failed to search users',
+  });
+}
+
+export function fetchPublicUserProfileApi(userId: string): Promise<PublicUserProfileResponse> {
+  return apiJson(`/api/profile/${encodeURIComponent(userId)}/public`, {
+    fallbackError: 'Failed to load user profile',
+  });
+}

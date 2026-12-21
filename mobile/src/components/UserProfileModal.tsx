@@ -40,8 +40,9 @@ import { RADIUS } from '../theme/tokens';
 import { useAppStore } from '../store/useAppStore';
 import { AppDialogCard, AppDialogConfig } from './AppDialog';
 import ReportModal from './ReportModal';
-import { isUuid, supabase } from '../services/supabase';
-import { userProfileModalStyles as styles } from './UserProfileModal.styles';
+import { isUuid } from '../services/supabase'
+import { fetchPublicUserProfileApi } from '../services/api';
+import { userProfileModalStyles as styles } from './UserProfileModal.styles'
 
 export interface PublicProfileData {
   name: string;
@@ -212,7 +213,7 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
     wealthLevel?: number;
     charmLevel?: number;
     vipLevel?: number;
-    kycStatus?: string;
+    isVerified?: boolean;
     followersCount?: number;
     followingCount?: number;
     giftsCoinsTotal?: number;
@@ -237,78 +238,37 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
         Animated.timing(fadeAnim, { toValue: 1, duration: 250, useNativeDriver: true })
       ]).start();
 
-      if (supabase && profile?.userId && isUuid(profile.userId)) {
-        const uid = profile.userId;
-        Promise.all([
-          supabase
-            .from('users')
-            .select('uid, avatar_url, city, language, gender, wealth_xp, charm_xp, vip_expires_at, kyc_status')
-            .eq('id', uid)
-            .maybeSingle(),
-          supabase
-            .from('follows')
-            .select('follower_id', { count: 'exact', head: true })
-            .eq('target_user_id', uid),
-          supabase
-            .from('follows')
-            .select('target_user_id', { count: 'exact', head: true })
-            .eq('follower_id', uid),
-          supabase
-            .from('moments')
-            .select('media_url')
-            .eq('user_id', uid)
-            .not('media_url', 'is', null)
-            .order('created_at', { ascending: false })
-            .limit(9),
-          supabase
-            .from('gift_transactions')
-            .select('gift_id, coins_spent')
-            .eq('receiver_id', uid)
-            .limit(300),
-        ])
-          .then(([uRes, fRes, fgRes, mRes, gRes]) => {
-            const u = uRes.data;
-            const vipActive = u?.vip_expires_at
-              ? new Date(String(u.vip_expires_at)).getTime() > Date.now()
-              : false;
-            const gCounts = { rose: 0, crown: 0, castle: 0, car: 0 };
-            let totalCoinsReceived = 0;
-            for (const row of gRes.data || []) {
-              totalCoinsReceived += Number(row.coins_spent || 0);
-              const gid = Number(row.gift_id);
-              if (gid === 1) gCounts.rose += 1;
-              else if (gid === 4) gCounts.crown += 1;
-              else if (gid === 7) gCounts.castle += 1;
-              else if (gid === 6) gCounts.car += 1;
-            }
+      let active = true;
+      if (profile?.userId && isUuid(profile.userId)) {
+        void fetchPublicUserProfileApi(profile.userId)
+          .then(({ profile: remote }) => {
+            if (!active || !remote) return;
             setLiveUserMeta({
-              uid: u?.uid ? Number(u.uid) : undefined,
-              avatar: u?.avatar_url ? String(u.avatar_url) : undefined,
-              city: u?.city ? String(u.city) : undefined,
-              language: u?.language ? String(u.language) : undefined,
-              gender: u?.gender ? String(u.gender) : undefined,
-              wealthLevel: u?.wealth_xp != null ? Math.max(1, Math.floor(Number(u.wealth_xp) / 1000) + 1) : 1,
-              charmLevel: u?.charm_xp != null ? Math.max(1, Math.floor(Number(u.charm_xp) / 1000) + 1) : 1,
-              vipLevel: vipActive ? 6 : 0,
-              kycStatus: u?.kyc_status ? String(u.kyc_status) : undefined,
-              followersCount: typeof fRes.count === 'number' ? fRes.count : 0,
-              followingCount: typeof fgRes.count === 'number' ? fgRes.count : 0,
-              giftsCoinsTotal: totalCoinsReceived,
-              photos: (mRes.data || [])
-                .map((row) => String(row.media_url || ''))
-                .filter(Boolean),
-              giftWall: [
-                { emoji: '🌹', name: 'Rose', count: String(gCounts.rose) },
-                { emoji: '👑', name: 'Crown', count: String(gCounts.crown) },
-                { emoji: '🏰', name: 'Castle', count: String(gCounts.castle) },
-                { emoji: '🏎️', name: 'Sports Car', count: String(gCounts.car) },
-              ],
+              uid: remote.uid,
+              avatar: remote.avatar,
+              city: remote.city,
+              language: remote.language,
+              gender: remote.gender,
+              wealthLevel: remote.wealthLevel,
+              charmLevel: remote.charmLevel,
+              vipLevel: remote.vipLevel,
+              isVerified: remote.isVerified,
+              followersCount: remote.followersCount,
+              followingCount: remote.followingCount,
+              giftsCoinsTotal: remote.giftsCoinsTotal,
+              photos: remote.photos,
+              giftWall: remote.giftWall,
             });
           })
-          .catch(() => undefined);
+          .catch(() => {
+            if (active) setLiveUserMeta(null);
+          });
       } else {
         setLiveUserMeta(null);
       }
+      return () => {
+        active = false;
+      };
     } else {
       slideAnim.setValue(300);
       fadeAnim.setValue(0);
@@ -349,7 +309,7 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
         : built.giftsReceived,
   };
   const isSelf = Boolean(currentUser?.id && profile.userId && currentUser.id === profile.userId);
-  const isVerifiedHost = liveUserMeta?.kycStatus === 'verified' || data.charmLevel >= 5;
+  const isVerifiedHost = Boolean(liveUserMeta?.isVerified) || data.charmLevel >= 5;
   const isFollowing = followingIds.includes(data.name);
   const isBlocked = blockedUsers.includes(data.name);
   const isCp = cpPartner?.name === data.name;
@@ -421,9 +381,10 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
   const handleProposeCp = async (ringName: string, cost: number) => {
     const ok = await sendCpProposal({ userId: profile?.userId, name: data.name, avatar: data.avatar }, ringName);
     if (!ok) {
+      const serverErr = useAppStore.getState().lastEconomyError;
       setDialog({
-        title: 'Insufficient Coins',
-        message: `Need ${cost.toLocaleString()} coins for ${ringName}.`,
+        title: 'CP Bond Unavailable',
+        message: serverErr || `Could not create CP bond (${cost.toLocaleString()} coins required for ${ringName}).`,
         tone: 'danger',
         confirmLabel: 'OK',
       });
@@ -484,7 +445,16 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
                     <TouchableOpacity
                       onPress={() => {
                         if (isBlocked) {
-                          void unblockUser(data.name);
+                          void unblockUser(data.name, profile.userId).then((ok) => {
+                            if (!ok) {
+                              setDialog({
+                                title: 'Unblock Failed',
+                                message: useAppStore.getState().lastSocialError || 'Could not unblock user.',
+                                tone: 'danger',
+                                confirmLabel: 'OK',
+                              });
+                            }
+                          });
                         } else {
                           setDialog({
                             title: `Block ${data.name}?`,
@@ -493,8 +463,18 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
                             cancelLabel: 'Cancel',
                             confirmLabel: 'Block',
                             onConfirm: () => {
-                              void blockUser(data.name, profile.userId);
-                              onClose();
+                              void blockUser(data.name, profile.userId).then((ok) => {
+                                if (ok) {
+                                  onClose();
+                                } else {
+                                  setDialog({
+                                    title: 'Block Failed',
+                                    message: useAppStore.getState().lastSocialError || 'Could not block user.',
+                                    tone: 'danger',
+                                    confirmLabel: 'OK',
+                                  });
+                                }
+                              });
                             },
                           });
                         }
@@ -862,7 +842,18 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
           <View style={[styles.actionRow, { paddingHorizontal: horizontalPad }]}>
             <TouchableOpacity
               activeOpacity={0.85}
-              onPress={() => toggleFollow(data.name, profile.userId)}
+              onPress={() => {
+                void toggleFollow(data.name, profile.userId).then((ok) => {
+                  if (!ok) {
+                    setDialog({
+                      title: 'Follow Failed',
+                      message: useAppStore.getState().lastSocialError || 'Could not update follow status.',
+                      tone: 'danger',
+                      confirmLabel: 'OK',
+                    });
+                  }
+                });
+              }}
               style={[styles.followBtn, isFollowing && styles.followingBtn]}
             >
               {isFollowing ? (
@@ -964,3 +955,4 @@ export default function UserProfileModal({ visible, profile, onClose, onSendGift
     </Modal>
   );
 }
+

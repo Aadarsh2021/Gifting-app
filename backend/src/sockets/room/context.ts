@@ -9,6 +9,7 @@ export interface RoomHandlerDeps {
   supabaseClient?: RoomDbClient;
   redisBackend?: RedisBackend;
   livekitService?: LiveKitRoomService | null;
+  livekitRetryDelaysMs?: number[];
 }
 
 export interface RoomSocketContext {
@@ -19,6 +20,7 @@ export interface RoomSocketContext {
   db: RoomDbClient;
   redisBackend: RedisBackend;
   livekitService: LiveKitRoomService | null | undefined;
+  livekitRetryDelaysMs?: number[];
   chatBucket: { count: number; resetAt: number };
   reactionBucket: { count: number; resetAt: number };
   checkBucket: (bucket: { count: number; resetAt: number }, max: number) => boolean;
@@ -54,6 +56,7 @@ export function createRoomSocketContext(
   const db = deps.supabaseClient !== undefined ? deps.supabaseClient : supabase;
   const redisBackend = deps.redisBackend ?? defaultRedisBackend;
   const livekitService = deps.livekitService;
+  const livekitRetryDelaysMs = deps.livekitRetryDelaysMs;
 
   const chatBucket = { count: 0, resetAt: Date.now() + 10_000 };
   const reactionBucket = { count: 0, resetAt: Date.now() + 10_000 };
@@ -132,6 +135,7 @@ export function createRoomSocketContext(
     db,
     redisBackend,
     livekitService,
+    livekitRetryDelaysMs,
     chatBucket,
     reactionBucket,
     checkBucket,

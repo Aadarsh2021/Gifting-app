@@ -403,7 +403,11 @@ export default function MomentsScreen() {
       const { data, error } = momentsRes;
       if (error || !data) return;
 
-      const likedSet = new Set((likesRes.data ?? []).map((r: { moment_id: string }) => String(r.moment_id)));
+      const likedSet = new Set(
+        !('error' in likesRes && likesRes.error)
+          ? (likesRes.data ?? []).map((r: { moment_id: string }) => String(r.moment_id))
+          : [],
+      );
 
       const remotePosts: MomentPost[] = data.map((row) => {
         const name = String(row.author_name || 'Host');
@@ -611,7 +615,13 @@ export default function MomentsScreen() {
             ),
           );
         })
-        .catch(() => {
+        .catch((err) => {
+          setDialog({
+            title: 'Like Unavailable',
+            message: err instanceof Error ? err.message : 'Could not update moment like.',
+            tone: 'danger',
+            confirmLabel: 'OK',
+          });
           setPosts((prev) =>
             prev.map((p) =>
               p.id === id
@@ -749,7 +759,14 @@ export default function MomentsScreen() {
             ),
           );
         })
-        .catch(() => {});
+        .catch((err) => {
+          setDialog({
+            title: 'Comments Unavailable',
+            message: err instanceof Error ? err.message : 'Could not load comments.',
+            tone: 'danger',
+            confirmLabel: 'OK',
+          });
+        });
     }
   }, []);
 
@@ -795,6 +812,7 @@ export default function MomentsScreen() {
             p.id === targetId
               ? {
                   ...p,
+                  commentsCount: Math.max(0, (p.commentsCount ?? p.commentsList.length) - 1),
                   commentsList: p.commentsList.filter((c) => c.id !== tempId),
                 }
               : p,
