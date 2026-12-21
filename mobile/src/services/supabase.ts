@@ -124,6 +124,38 @@ export async function sendSupabasePhoneOtp(phoneE164: string) {
   if (error) throw error;
 }
 
+export async function signInWithEmail(email: string, password: string) {
+  if (!supabase) throw new Error('Supabase is not configured');
+  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+  if (error) throw error;
+  return data;
+}
+
+export async function signUpWithEmail(email: string, password: string) {
+  if (!supabase) throw new Error('Supabase is not configured');
+  const { data, error } = await supabase.auth.signUp({ email, password });
+  if (error) throw error;
+  return data;
+}
+
+export async function sendPasswordResetEmail(email: string, redirectTo: string) {
+  if (!supabase) throw new Error('Supabase is not configured');
+  const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
+  if (error) throw error;
+}
+
+export async function updateUserPassword(newPassword: string) {
+  if (!supabase) throw new Error('Supabase is not configured');
+  const { data, error } = await supabase.auth.updateUser({ password: newPassword });
+  if (error) throw error;
+  return data;
+}
+
+export async function signOutSupabase() {
+  if (!supabase) return;
+  await supabase.auth.signOut().catch(() => {});
+}
+
 export async function verifySupabasePhoneOtp(phoneE164: string, token: string) {
   if (!supabase) throw new Error('Supabase is not configured');
   const { data, error } = await supabase.auth.verifyOtp({
@@ -142,6 +174,9 @@ export async function getGoogleOAuthUrl(redirectTo: string): Promise<string> {
     options: {
       redirectTo,
       skipBrowserRedirect: true,
+      queryParams: {
+        prompt: 'select_account',
+      },
     },
   });
   if (error || !data?.url) throw error ?? new Error('Could not start Google sign-in');
@@ -183,7 +218,7 @@ export async function completeOAuthFromUrl(url: string) {
 
 export async function sendCallBroadcast(
   targetUserId: string,
-  event: 'call:incoming' | 'call:accepted' | 'call:rejected' | 'call:ended',
+  event: 'call:incoming' | 'call:accepted' | 'call:rejected' | 'call:ended' | 'call:video-request' | 'call:video-response',
   payload: Record<string, unknown>,
 ) {
   if (!supabase || !isUuid(targetUserId)) return;

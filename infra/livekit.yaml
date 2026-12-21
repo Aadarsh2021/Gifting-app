@@ -1,9 +1,12 @@
+# LOCAL DEVELOPMENT ONLY — Replace `keys` with strong rotated credentials in staging/production.
+# Staging and production backend processes fail closed if `devkey` / `secret` are used.
 port: 7880
 rtc:
   tcp_port: 7881
   port_range_start: 52000
   port_range_end: 52100
   use_external_ip: false
+  node_ip: 192.168.1.4
 redis:
   address: redis:6379
 keys:

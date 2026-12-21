@@ -9,6 +9,8 @@ export interface ComboBannerState {
   giftName: string;
   comboCount: number;
   hostPoints: number;
+  pkSide?: 'red' | 'blue';
+  pkPoints?: number;
 }
 
 export interface VipEntranceState {
@@ -63,6 +65,11 @@ export const useGiftStore = create<GiftState>((set, get) => ({
       giftName: event.name,
       comboCount: sameCombo ? prevCombo.comboCount + incomingCount : incomingCount,
       hostPoints: sameCombo ? prevCombo.hostPoints + event.hostPoints : event.hostPoints,
+      pkSide: event.pkSide,
+      pkPoints:
+        sameCombo && event.pkPoints
+          ? (prevCombo.pkPoints ?? 0) + event.pkPoints
+          : event.pkPoints,
     };
 
     const current = get().activeFullGift;

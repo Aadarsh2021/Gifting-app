@@ -10,10 +10,12 @@ import {
   Platform,
   StyleSheet,
   useWindowDimensions,
+  ActivityIndicator,
 } from 'react-native';
+import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from './LinearGradient';
-import { Radio, Swords, Gamepad2, Mic, Shield, Video, X, ImageIcon } from 'lucide-react-native';
+import { Radio, Swords, Mic, Shield, Video, X, ImageIcon } from 'lucide-react-native';
 import { COLORS, RADIUS, SPACING } from '../theme/tokens';
 import { INDIAN_LANGUAGES } from '../data/catalog';
 import { AppLanguage, RoomCategory, VideoLayoutMode } from '../types';
@@ -41,7 +43,6 @@ const CATEGORIES = [
   { key: 'Video', label: 'Video Live', icon: Video },
   { key: 'Party', label: 'Voice Party', icon: Radio },
   { key: 'PK', label: 'PK Arena', icon: Swords },
-  { key: 'Game', label: 'Game Room', icon: Gamepad2 },
 ] as const;
 
 const SEAT_COUNTS = [8, 12, 15, 30];
@@ -64,6 +65,38 @@ export default function GoLiveModal({ visible, onClose, onCreate }: Props) {
   const [isFamilyOnly, setIsFamilyOnly] = useState(false);
   const [coverImage, setCoverImage] = useState<string | undefined>(undefined);
   const [uploadingCover, setUploadingCover] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+
+  const handleCreate = async () => {
+    if (loading) return;
+    const cleanTitle = title.trim();
+    if (!cleanTitle) {
+      setErrorMsg('Please enter a room title.');
+      return;
+    }
+    setErrorMsg('');
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setLoading(true);
+    try {
+      const roomId = `room-${Math.floor(1000 + Math.random() * 9000)}`;
+      await onCreate({
+        roomId,
+        title: cleanTitle,
+        category,
+        videoLayout: category === 'Video' ? videoLayout : undefined,
+        language,
+        seatCount: category === 'Video' ? 6 : seatCount,
+        isFamilyOnly,
+        coverImage,
+      });
+      onClose();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not create room.');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
@@ -189,9 +222,14 @@ export default function GoLiveModal({ visible, onClose, onCreate }: Props) {
                 onPress={async () => {
                   if (!user?.id || uploadingCover) return;
                   setUploadingCover(true);
-                  const res = await pickAndUploadImage(user.id, 'covers');
-                  setUploadingCover(false);
-                  if (res.url) setCoverImage(res.url);
+                  try {
+                    const res = await pickAndUploadImage(user.id, 'covers');
+                    if (res.url) setCoverImage(res.url);
+                  } catch {
+                    // ignore upload error
+                  } finally {
+                    setUploadingCover(false);
+                  }
                 }}
                 style={[styles.familyToggle, !!coverImage && styles.familyToggleActive]}
               >
@@ -214,25 +252,14 @@ export default function GoLiveModal({ visible, onClose, onCreate }: Props) {
                   {isFamilyOnly ? 'Family members only' : 'Open to everyone'}
                 </Text>
               </TouchableOpacity>
+              {errorMsg ? <Text style={styles.errorText}>{errorMsg}</Text> : null}
             </View>
           </ScrollView>
 
           <TouchableOpacity
             activeOpacity={0.9}
-            onPress={() => {
-              const roomId = `room-${Math.floor(1000 + Math.random() * 9000)}`;
-              onCreate({
-                roomId,
-                title: title.trim() || 'Indigo Live Room',
-                category,
-                videoLayout: category === 'Video' ? videoLayout : undefined,
-                language,
-                seatCount: category === 'Video' ? 6 : seatCount,
-                isFamilyOnly,
-                coverImage,
-              });
-              onClose();
-            }}
+            disabled={loading}
+            onPress={handleCreate}
           >
             <LinearGradient
               colors={['#FDE68A', '#E5A93C']}
@@ -240,7 +267,11 @@ export default function GoLiveModal({ visible, onClose, onCreate }: Props) {
               end={{ x: 1, y: 0 }}
               style={styles.createBtn}
             >
-              <Text style={styles.createText}>Go Live</Text>
+              {loading ? (
+                <ActivityIndicator color="#05060A" />
+              ) : (
+                <Text style={styles.createText}>Go Live</Text>
+              )}
             </LinearGradient>
           </TouchableOpacity>
         </View>
@@ -323,6 +354,7 @@ const styles = StyleSheet.create({
   },
   familyToggleActive: { backgroundColor: 'rgba(245,208,138,0.12)' },
   familyToggleText: { color: '#94A3B8', fontSize: 12.5, fontWeight: '600' },
+  errorText: { color: '#F87171', fontSize: 12, fontWeight: '600', textAlign: 'center', marginTop: 4 },
   createBtn: { paddingVertical: 14, borderRadius: RADIUS.full, alignItems: 'center' },
   createText: { color: '#05060A', fontWeight: '800', fontSize: 15 },
 });

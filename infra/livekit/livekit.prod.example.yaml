@@ -1,0 +1,15 @@
+# Production LiveKit Configuration Template (Do NOT commit real keys)
+# Copy this file to your LiveKit deployment host and replace placeholders from your secrets manager.
+port: 7880
+rtc:
+  tcp_port: 7881
+  port_range_start: 50000
+  port_range_end: 60000
+  # Enable public IP discovery on cloud VMs / containers (set false only behind LAN NAT)
+  use_external_ip: true
+redis:
+  address: ${REDIS_HOST}:${REDIS_PORT}
+  password: ${REDIS_PASSWORD}
+keys:
+  # Generate a >=32-char random API key & secret (never devkey / secret)
+  ${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}

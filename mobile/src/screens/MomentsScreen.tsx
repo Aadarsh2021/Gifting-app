@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState, useCallback, memo } from 'react';
 import {
   View,
   Text,
@@ -6,12 +6,15 @@ import {
   ScrollView,
   Modal,
   TextInput,
-  Image,
   KeyboardAvoidingView,
   Platform,
   StyleSheet,
   useWindowDimensions,
 } from 'react-native';
+import * as Haptics from 'expo-haptics';
+import { FlashList } from '@shopify/flash-list';
+import CachedImage from '../components/CachedImage';
+import SkeletonBox from '../components/SkeletonBox';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from '../components/LinearGradient';
 import AppBackground from '../components/AppBackground';
@@ -43,7 +46,21 @@ import UserProfileModal, { PublicProfileData } from '../components/UserProfileMo
 import ReportModal, { ReportTarget } from '../components/ReportModal';
 import AppDialog, { AppDialogConfig } from '../components/AppDialog';
 import { isUuid, supabase } from '../services/supabase';
-import { pickAndUploadImage, pickAndUploadAudio } from '../services/mediaUpload';
+import {
+  pickAndUploadImage,
+  pickAndUploadAudio,
+  startVoiceRecording,
+  stopAndUploadVoiceRecording,
+} from '../services/mediaUpload';
+import { momentsStyles as styles } from './Moments/styles';
+import {
+  commentMomentApi,
+  createMomentApi,
+  deleteMomentApi,
+  getMomentCommentsApi,
+  giftMomentApi,
+  toggleMomentLikeApi,
+} from '../services/api';
 
 interface PostComment {
   id: string;
@@ -59,19 +76,23 @@ interface MomentPost {
   handle: string;
   avatar: string;
   time: string;
+  createdAt?: string;
+  city?: string;
   text: string;
   imageUri?: string;
   likes: number;
   liked?: boolean;
   gifts: number;
+  commentsCount?: number;
   commentsList: PostComment[];
   isVoice: boolean;
+  audioUrl?: string;
   duration?: string;
   durationSec?: number;
   liveRoom?: {
     roomId: string;
     title: string;
-    category: 'Party' | 'PK' | 'Game';
+    category: 'Party' | 'PK';
   };
   isMine?: boolean;
 }
@@ -84,84 +105,16 @@ const PHOTO_PRESETS = [
 
 const WAVE_HEIGHTS = [10, 18, 26, 14, 24, 30, 16, 22, 12, 28, 20, 14, 24, 18, 12, 22, 26, 15];
 
-const INITIAL_POSTS: MomentPost[] = [
-  {
-    id: 'm1',
-    user: 'Aarav',
-    handle: '@aarav.live',
-    avatar: 'https://i.pravatar.cc/120?u=indigo-aarav',
-    time: '4m',
-    text: 'Late night acoustic & Bollywood karaoke with the squad. Come grab a mic if you are up.',
-    imageUri: 'https://picsum.photos/seed/indigo-karaoke-post/900/620',
-    likes: 142,
-    gifts: 18,
-    commentsList: [
-      { id: 'c1', user: 'Ananya', text: 'Joining in 2 mins!', time: '3m' },
-      { id: 'c2', user: 'Kabir', text: 'Save seat #3 for me', time: '1m' },
-    ],
-    isVoice: false,
-    liveRoom: {
-      roomId: 'room-101',
-      title: 'Midnight Music & Karaoke',
-      category: 'Party',
-    },
-  },
-  {
-    id: 'm2',
-    user: 'Kabir',
-    handle: '@kabir.pk',
-    avatar: 'https://i.pravatar.cc/120?u=indigo-kabir',
-    time: '22m',
-    text: 'Last-second comeback in the PK room tonight — listen to the final 18 seconds!',
-    likes: 89,
-    gifts: 27,
-    commentsList: [{ id: 'c4', user: 'Aarav', text: 'Best PK of the week!', time: '14m' }],
-    isVoice: true,
-    duration: '0:18',
-    durationSec: 18,
-    liveRoom: {
-      roomId: 'room-103',
-      title: 'PK Battle Arena (1v1)',
-      category: 'PK',
-    },
-  },
-  {
-    id: 'm3',
-    user: 'Simran',
-    handle: '@simran.gg',
-    avatar: 'https://i.pravatar.cc/120?u=indigo-simran',
-    time: '48m',
-    text: 'Hit 10x on the wheel in Ludo + Greedy Party. Room is still open for rematch!',
-    imageUri: 'https://picsum.photos/seed/indigo-ludo-night/900/580',
-    likes: 64,
-    gifts: 9,
-    commentsList: [{ id: 'c3', user: 'Riya', text: 'Congrats! Send some luck here', time: '25m' }],
-    isVoice: false,
-  },
-  {
-    id: 'm4',
-    user: 'Riya',
-    handle: '@riya.shayari',
-    avatar: 'https://i.pravatar.cc/120?u=indigo-riya',
-    time: '2h',
-    text: 'Chai, rain, and Urdu poetry tonight. Recorded a quick verse before going live.',
-    likes: 118,
-    gifts: 15,
-    commentsList: [],
-    isVoice: true,
-    duration: '0:24',
-    durationSec: 24,
-  },
-];
+
 
 function PostAvatar({ uri, name }: { uri: string; name: string }) {
   const [failed, setFailed] = useState(false);
   if (uri && !failed) {
     return (
-      <Image
-        source={{ uri }}
+      <CachedImage
+        source={uri}
         style={styles.avatarImg}
-        resizeMode="cover"
+        contentFit="cover"
         onError={() => setFailed(true)}
       />
     );
@@ -173,10 +126,10 @@ function PostPhoto({ uri, photoHeight }: { uri: string; photoHeight: number }) {
   const [failed, setFailed] = useState(false);
   if (failed) return null;
   return (
-    <Image
-      source={{ uri }}
+    <CachedImage
+      source={uri}
       style={[styles.postPhoto, { height: photoHeight }]}
-      resizeMode="cover"
+      contentFit="cover"
       onError={() => setFailed(true)}
     />
   );
@@ -192,13 +145,223 @@ function formatMomentTime(iso?: string | null): string {
   return `${Math.floor(hrs / 24)}d`;
 }
 
+interface MomentCardProps {
+  item: MomentPost;
+  photoHeight: number;
+  isPlaying: boolean;
+  playElapsed: number;
+  isFollowing: boolean;
+  horizontalPad: number;
+  isCompact: boolean;
+  onTogglePlay: (id: string) => void;
+  onToggleLike: (id: string) => void;
+  onSendGift: (id: string) => void;
+  onDelete: (id: string) => void;
+  onToggleFollow: (user: string, userId?: string) => void;
+  onReport: (user: string, userId?: string) => void;
+  onOpenProfile: (name: string, avatar: string) => void;
+  onOpenComments: (id: string) => void;
+  onOpenRoom: (room: any) => void;
+}
+
+const MomentCard = React.memo(function MomentCard({
+  item: p,
+  photoHeight,
+  isPlaying,
+  playElapsed,
+  isFollowing,
+  horizontalPad,
+  isCompact,
+  onTogglePlay,
+  onToggleLike,
+  onSendGift,
+  onDelete,
+  onToggleFollow,
+  onReport,
+  onOpenProfile,
+  onOpenComments,
+  onOpenRoom,
+}: MomentCardProps) {
+  const maxSec = p.durationSec ?? 20;
+  const progressRatio = isPlaying ? Math.min(1, playElapsed / maxSec) : 0;
+
+  return (
+    <View style={[styles.postContainer, { paddingHorizontal: horizontalPad }]}>
+      {/* 1. Account Row */}
+      <View style={styles.authorRow}>
+        <TouchableOpacity
+          style={[styles.avatarWrap, p.liveRoom && styles.avatarLiveRing]}
+          onPress={() => onOpenProfile(p.user, p.avatar)}
+        >
+          <PostAvatar uri={p.avatar} name={p.user} />
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.authorMeta}
+          onPress={() => onOpenProfile(p.user, p.avatar)}
+        >
+          <View style={styles.nameLine}>
+            <Text style={styles.userName} numberOfLines={1}>
+              {p.user}
+            </Text>
+            <Text style={styles.timeDot}>·</Text>
+            <Text style={styles.timeText}>{p.time}</Text>
+          </View>
+          <Text style={styles.handleText} numberOfLines={1}>
+            {p.handle}
+          </Text>
+        </TouchableOpacity>
+
+        {p.isMine ? (
+          <TouchableOpacity
+            onPress={() => onDelete(p.id)}
+            style={styles.deleteBtn}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            accessibilityRole="button"
+            accessibilityLabel="Delete post"
+          >
+            <Trash2 size={14} color="#F87171" />
+          </TouchableOpacity>
+        ) : (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <TouchableOpacity
+              onPress={() => onToggleFollow(p.user, p.userId)}
+              style={[styles.followBtn, isFollowing && styles.followingBtn]}
+            >
+              <Text style={[styles.followText, isFollowing && styles.followingText]}>
+                {isFollowing ? 'Following' : 'Follow'}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => onReport(p.user, p.userId)}
+              style={styles.flagBtn}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityRole="button"
+              accessibilityLabel={`Report ${p.user}`}
+            >
+              <Flag size={13} color="#64748B" />
+            </TouchableOpacity>
+          </View>
+        )}
+      </View>
+
+      {/* 2. Post Content Directly Under Account */}
+      <View style={[styles.postBody, isCompact && { paddingLeft: 0 }]}>
+        <Text style={styles.captionText}>{p.text}</Text>
+
+        {p.imageUri ? <PostPhoto uri={p.imageUri} photoHeight={photoHeight} /> : null}
+
+        {p.isVoice ? (
+          <TouchableOpacity
+            activeOpacity={0.86}
+            onPress={() => onTogglePlay(p.id)}
+            style={[styles.voiceCard, isPlaying && styles.voiceCardActive]}
+          >
+            <View style={styles.playCircle}>
+              {isPlaying ? (
+                <Pause size={13} color="#05060A" fill="#05060A" />
+              ) : (
+                <Play size={13} color="#05060A" fill="#05060A" />
+              )}
+            </View>
+
+            <View style={styles.waveBars}>
+              {WAVE_HEIGHTS.map((h, i) => {
+                const filled = i / WAVE_HEIGHTS.length <= progressRatio;
+                return (
+                  <View
+                    key={i}
+                    style={[
+                      styles.waveBar,
+                      {
+                        height: h,
+                        backgroundColor: filled
+                          ? '#F5D08A'
+                          : isPlaying
+                            ? 'rgba(245,208,138,0.32)'
+                            : 'rgba(255,255,255,0.22)',
+                      },
+                    ]}
+                  />
+                );
+              })}
+            </View>
+
+            <Text style={[styles.durationText, isPlaying && { color: '#F5D08A' }]}>
+              {isPlaying
+                ? `0:${String(playElapsed).padStart(2, '0')}`
+                : p.duration ?? '0:20'}
+            </Text>
+          </TouchableOpacity>
+        ) : null}
+
+        {/* 3. Social Action Bar + Live Room Tag */}
+        <View style={styles.actionsRow}>
+          <View style={styles.actionsLeft}>
+            <TouchableOpacity
+              style={styles.actionBtn}
+              onPress={() => onToggleLike(p.id)}
+              hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
+              accessibilityRole="button"
+              accessibilityLabel={`Like post, ${p.likes} likes`}
+            >
+              <Heart
+                size={16}
+                color={p.liked ? '#FB7185' : '#94A3B8'}
+                fill={p.liked ? '#FB7185' : 'transparent'}
+              />
+              <Text style={[styles.actionCount, p.liked && { color: '#FB7185' }]}>
+                {p.likes}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.actionBtn}
+              onPress={() => onOpenComments(p.id)}
+              hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
+              accessibilityRole="button"
+              accessibilityLabel={`View comments, ${p.commentsCount ?? p.commentsList.length}`}
+            >
+              <MessageCircle size={16} color="#94A3B8" />
+              <Text style={styles.actionCount}>{p.commentsCount ?? p.commentsList.length}</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.actionBtn}
+              onPress={() => onSendGift(p.id)}
+              hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
+              accessibilityRole="button"
+              accessibilityLabel={`Send 10 coin gift, ${p.gifts} gifts`}
+            >
+              <Gift size={15} color="#F5D08A" />
+              <Text style={[styles.actionCount, { color: '#F5D08A' }]}>{p.gifts}</Text>
+            </TouchableOpacity>
+          </View>
+
+          {p.liveRoom ? (
+            <TouchableOpacity
+              style={styles.liveRoomPill}
+              onPress={() => onOpenRoom(p.liveRoom)}
+            >
+              <Radio size={11} color="#34D399" />
+              <Text style={styles.liveRoomText}>Live now</Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      </View>
+    </View>
+  );
+});
+
+MomentCard.displayName = 'MomentCard';
+
 export default function MomentsScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const { user, followingIds, blockedUsers, blockedUserIds, toggleFollow, updateBalances } = useAppStore();
 
-  const [feedTab, setFeedTab] = useState<'For you' | 'Following'>('For you');
+  const [feedTab, setFeedTab] = useState<'Following' | 'Trending' | 'Nearby'>('Trending');
   const [posts, setPosts] = useState<MomentPost[]>([]);
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [playElapsed, setPlayElapsed] = useState(0);
@@ -208,6 +371,9 @@ export default function MomentsScreen() {
   const [draftAudioUrl, setDraftAudioUrl] = useState<string | null>(null);
   const [draftAudioDuration, setDraftAudioDuration] = useState<number>(15);
   const [uploadingAudio, setUploadingAudio] = useState(false);
+  const [recordingSec, setRecordingSec] = useState(0);
+  const voiceRecordingRef = React.useRef<any>(null);
+  const soundRef = React.useRef<any>(null);
   const [draftPhotoUrl, setDraftPhotoUrl] = useState<string | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [activeCommentPostId, setActiveCommentPostId] = useState<string | null>(null);
@@ -224,30 +390,52 @@ export default function MomentsScreen() {
   const loadMomentsFromSupabase = React.useCallback(async () => {
     if (!supabase) return;
     try {
-      const { data, error } = await supabase
-        .from('moments')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(35);
+      const [momentsRes, likesRes] = await Promise.all([
+        supabase
+          .from('moments')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(35),
+        user?.id && isUuid(user.id)
+          ? supabase.from('moment_likes').select('moment_id').eq('user_id', user.id)
+          : Promise.resolve({ data: [] as Array<{ moment_id: string }> }),
+      ]);
+      const { data, error } = momentsRes;
       if (error || !data) return;
+
+      const likedSet = new Set(
+        !('error' in likesRes && likesRes.error)
+          ? (likesRes.data ?? []).map((r: { moment_id: string }) => String(r.moment_id))
+          : [],
+      );
 
       const remotePosts: MomentPost[] = data.map((row) => {
         const name = String(row.author_name || 'Host');
         const avatar = String(row.author_avatar || 'https://i.pravatar.cc/120?u=indigo-host');
         const audioUrl = row.audio_url ? String(row.audio_url) : undefined;
+        const id = String(row.id);
         return {
-          id: String(row.id),
+          id,
           userId: row.user_id ? String(row.user_id) : undefined,
           user: name,
           handle: `@${name.toLowerCase().replace(/[^a-z0-9]/g, '') || 'indigo'}`,
           avatar,
           time: formatMomentTime(row.created_at ? String(row.created_at) : null),
+          createdAt: row.created_at ? String(row.created_at) : undefined,
+          city: (row as { city?: string; location?: string }).city
+            ? String((row as { city?: string }).city)
+            : (row as { location?: string }).location
+              ? String((row as { location?: string }).location)
+              : undefined,
           text: String(row.content || ''),
           imageUri: row.media_url ? String(row.media_url) : undefined,
           likes: Number(row.likes_count ?? 0),
-          gifts: 0,
+          liked: likedSet.has(id),
+          gifts: Number((row as { gifts_count?: number }).gifts_count ?? 0),
+          commentsCount: Number((row as { comments_count?: number }).comments_count ?? 0),
           commentsList: [],
           isVoice: Boolean(audioUrl),
+          audioUrl,
           duration: audioUrl ? '0:15' : undefined,
           durationSec: audioUrl ? 15 : undefined,
           isMine: Boolean(user?.id && row.user_id === user.id),
@@ -255,7 +443,7 @@ export default function MomentsScreen() {
       });
       setPosts(remotePosts);
     } catch {
-      // Offline fallback preserves INITIAL_POSTS
+      setPosts([]);
     }
   }, [user?.id]);
 
@@ -290,16 +478,20 @@ export default function MomentsScreen() {
     const target = posts.find((p) => p.id === playingId);
     const maxSec = target?.durationSec ?? 20;
     const t = setInterval(() => {
-      setPlayElapsed((prev) => {
-        if (prev + 1 >= maxSec) {
-          setPlayingId(null);
-          return 0;
-        }
-        return prev + 1;
-      });
+      setPlayElapsed((prev) => prev + 1);
     }, 1000);
     return () => clearInterval(t);
   }, [playingId, posts]);
+
+  useEffect(() => {
+    if (!playingId) return;
+    const target = posts.find((p) => p.id === playingId);
+    const maxSec = target?.durationSec ?? 20;
+    if (playElapsed >= maxSec) {
+      setPlayingId(null);
+      setPlayElapsed(0);
+    }
+  }, [playingId, playElapsed, posts]);
 
   const visiblePosts = useMemo(() => {
     const unblocked = posts.filter(
@@ -308,21 +500,103 @@ export default function MomentsScreen() {
         !(p.userId && blockedUserIds.includes(p.userId)),
     );
     if (feedTab === 'Following') {
-      return unblocked.filter((p) => p.isMine || followingIds.includes(p.user));
+      return unblocked.filter(
+        (p) =>
+          p.isMine ||
+          followingIds.includes(p.user) ||
+          (p.userId ? followingIds.includes(p.userId) : false),
+      );
     }
-    return unblocked;
-  }, [posts, feedTab, followingIds, blockedUsers, blockedUserIds]);
+    if (feedTab === 'Trending') {
+      const engagement = (p: MomentPost) =>
+        (p.likes || 0) +
+        (p.commentsCount ?? p.commentsList.length ?? 0) * 2 +
+        (p.gifts || 0) * 5;
+      return [...unblocked].sort((a, b) => {
+        const diff = engagement(b) - engagement(a);
+        if (diff !== 0) return diff;
+        const tA = a.createdAt ? Date.parse(a.createdAt) || 0 : 0;
+        const tB = b.createdAt ? Date.parse(b.createdAt) || 0 : 0;
+        if (tB !== tA) return tB - tA;
+        return a.id.localeCompare(b.id);
+      });
+    }
+    const userCity = user?.city?.trim().toLowerCase();
+    if (!userCity) return [];
+    return unblocked.filter((p) => {
+      const postCity = p.city?.trim().toLowerCase();
+      return Boolean(postCity && (postCity.includes(userCity) || userCity.includes(postCity)));
+    });
+  }, [posts, feedTab, followingIds, blockedUsers, blockedUserIds, user?.city]);
 
-  const toggleVoicePlay = (id: string) => {
+  const [refreshing, setRefreshing] = useState(false);
+  const handleRefresh = useCallback(async () => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setRefreshing(true);
+    try {
+      await loadMomentsFromSupabase();
+    } finally {
+      setRefreshing(false);
+    }
+  }, [loadMomentsFromSupabase]);
+
+  useEffect(() => {
+    if (!voiceRecordingRef.current) {
+      setRecordingSec(0);
+      return;
+    }
+    const timer = setInterval(() => {
+      setRecordingSec((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [uploadingAudio]);
+
+  useEffect(() => {
+    return () => {
+      if (soundRef.current) {
+        void soundRef.current.unloadAsync?.().catch(() => {});
+        soundRef.current = null;
+      }
+    };
+  }, []);
+
+  const toggleVoicePlay = useCallback(async (id: string) => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    if (soundRef.current) {
+      await soundRef.current.unloadAsync?.().catch(() => {});
+      soundRef.current = null;
+    }
     if (playingId === id) {
       setPlayingId(null);
-    } else {
       setPlayElapsed(0);
-      setPlayingId(id);
+      return;
     }
-  };
+    const target = posts.find((p) => p.id === id);
+    setPlayElapsed(0);
+    setPlayingId(id);
+    if (target?.audioUrl) {
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const { Audio } = require('expo-av') as typeof import('expo-av');
+        const { sound } = await Audio.Sound.createAsync(
+          { uri: target.audioUrl },
+          { shouldPlay: true },
+          (status: any) => {
+            if (status?.isLoaded && status.didJustFinish) {
+              setPlayingId(null);
+              setPlayElapsed(0);
+            }
+          },
+        );
+        soundRef.current = sound;
+      } catch {
+        // Fallback to visual progress timer if remote audio format unsupported
+      }
+    }
+  }, [playingId, posts]);
 
-  const toggleLike = (id: string) => {
+  const toggleLike = useCallback((id: string) => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     const current = posts.find((p) => p.id === id);
     const delta = current?.liked ? -1 : 1;
     setPosts((prev) =>
@@ -332,34 +606,89 @@ export default function MomentsScreen() {
           : p,
       ),
     );
-    if (supabase && isUuid(id) && user && isUuid(user.id)) {
-      void supabase.rpc('increment_moment_like', { p_moment_id: id, p_delta: delta });
+    if (isUuid(id) && user && isUuid(user.id)) {
+      void toggleMomentLikeApi(id)
+        .then((res) => {
+          setPosts((prev) =>
+            prev.map((p) =>
+              p.id === id ? { ...p, liked: res.liked, likes: res.likesCount } : p,
+            ),
+          );
+        })
+        .catch((err) => {
+          setDialog({
+            title: 'Like Unavailable',
+            message: err instanceof Error ? err.message : 'Could not update moment like.',
+            tone: 'danger',
+            confirmLabel: 'OK',
+          });
+          setPosts((prev) =>
+            prev.map((p) =>
+              p.id === id
+                ? { ...p, liked: current?.liked, likes: current?.likes ?? 0 }
+                : p,
+            ),
+          );
+        });
     }
-  };
+  }, [posts, user]);
 
-  const sendPostGift = (id: string) => {
-    if ((user?.coins ?? 0) < 10) return;
-    updateBalances(-10, 0);
-    setPosts((prev) =>
-      prev.map((p) => (p.id === id ? { ...p, gifts: p.gifts + 1 } : p)),
-    );
+  const sendPostGift = async (id: string) => {
+    if (!user || !isUuid(user.id) || !isUuid(id)) return;
+    if ((user.coins ?? 0) < 10) {
+      setDialog({
+        title: 'Insufficient Coins',
+        message: 'You need at least 10 coins to gift a moment.',
+        tone: 'info',
+        confirmLabel: 'OK',
+      });
+      return;
+    }
+    try {
+      const res = await giftMomentApi(id);
+      if (typeof res.senderCoins === 'number') {
+        const delta = res.senderCoins - user.coins;
+        if (delta !== 0) updateBalances(delta, 0);
+      } else {
+        updateBalances(-10, 0);
+      }
+      setPosts((prev) =>
+        prev.map((p) => (p.id === id ? { ...p, gifts: res.giftsCount } : p)),
+      );
+    } catch (err) {
+      setDialog({
+        title: 'Gift Failed',
+        message: err instanceof Error ? err.message : 'Could not send moment gift.',
+        tone: 'danger',
+        confirmLabel: 'OK',
+      });
+    }
   };
 
   const deletePost = (id: string) => {
     if (playingId === id) setPlayingId(null);
+    const removed = posts.find((p) => p.id === id);
     setPosts((prev) => prev.filter((p) => p.id !== id));
-    if (supabase && isUuid(id) && user && isUuid(user.id)) {
-      void supabase.from('moments').delete().eq('id', id).eq('user_id', user.id);
+    if (isUuid(id) && user && isUuid(user.id)) {
+      void deleteMomentApi(id).catch((err) => {
+        if (removed) setPosts((prev) => [removed, ...prev]);
+        setDialog({
+          title: 'Delete Failed',
+          message: err instanceof Error ? err.message : 'Could not delete moment.',
+          tone: 'danger',
+          confirmLabel: 'OK',
+        });
+      });
     }
   };
 
   const publishPost = async () => {
     const clean = draftText.trim();
-    if (!clean && !draftPhotoUrl && !draftAudioUrl && !draftVoice) return;
+    if (!clean && !draftPhotoUrl && !draftAudioUrl) return;
     const name = user?.name || 'You';
     const mediaUrl = draftPhotoUrl || undefined;
-    const audioUrl = draftAudioUrl || (draftVoice ? 'voice://clip-15s' : undefined);
-    const hasVoice = Boolean(draftAudioUrl || draftVoice);
+    const audioUrl = draftAudioUrl || undefined;
+    const hasVoice = Boolean(draftAudioUrl);
     const audioSec = draftAudioDuration || 15;
     const durationLabel = `0:${audioSec < 10 ? '0' : ''}${audioSec}`;
 
@@ -389,49 +718,114 @@ export default function MomentsScreen() {
     setDraftPhotoUrl(null);
     setComposeOpen(false);
 
-    if (supabase && user && isUuid(user.id)) {
-      try {
-        const { data } = await supabase
-          .from('moments')
-          .insert({
-            user_id: user.id,
-            author_name: name,
-            author_avatar: newPost.avatar,
-            content: clean,
-            media_url: mediaUrl ?? null,
-            audio_url: audioUrl ?? null,
-            likes_count: 1,
-          })
-          .select('id')
-          .single();
-        if (data?.id) {
-          setPosts((prev) =>
-            prev.map((p) => (p.id === tempId ? { ...p, id: String(data.id) } : p)),
-          );
-        }
-      } catch {
-        // Keeps local optimistic post if offline
+    try {
+      const res = await createMomentApi({
+        content: clean,
+        mediaUrl,
+        audioUrl,
+        authorName: name,
+        authorAvatar: newPost.avatar,
+      });
+      if (res.moment?.id) {
+        setPosts((prev) =>
+          prev.map((p) => (p.id === tempId ? { ...p, id: String(res.moment.id) } : p)),
+        );
       }
+    } catch (err) {
+      setPosts((prev) => prev.filter((p) => p.id !== tempId));
+      setDialog({
+        title: 'Could Not Post Moment',
+        message: err instanceof Error ? err.message : 'Please check your post content or try again later.',
+        tone: 'danger',
+        confirmLabel: 'OK',
+      });
     }
   };
 
-  const addComment = () => {
+  const openComments = useCallback((id: string) => {
+    setActiveCommentPostId(id);
+    if (isUuid(id)) {
+      void getMomentCommentsApi(id)
+        .then((res) => {
+          const mapped: PostComment[] = res.comments.map((c) => ({
+            id: String(c.id),
+            user: String(c.author_name || 'Indigo User'),
+            text: String(c.text || ''),
+            time: formatMomentTime(c.created_at),
+          }));
+          setPosts((prev) =>
+            prev.map((p) =>
+              p.id === id ? { ...p, commentsList: mapped, commentsCount: mapped.length } : p,
+            ),
+          );
+        })
+        .catch((err) => {
+          setDialog({
+            title: 'Comments Unavailable',
+            message: err instanceof Error ? err.message : 'Could not load comments.',
+            tone: 'danger',
+            confirmLabel: 'OK',
+          });
+        });
+    }
+  }, []);
+
+  const addComment = async () => {
     const text = commentDraft.trim();
     if (!text || !activeCommentPostId) return;
+    const targetId = activeCommentPostId;
+    const tempId = `c-${Date.now()}`;
     setPosts((prev) =>
       prev.map((p) =>
-        p.id === activeCommentPostId
+        p.id === targetId
           ? {
               ...p,
+              commentsCount: (p.commentsCount ?? p.commentsList.length) + 1,
               commentsList: [
                 ...p.commentsList,
-                { id: `c-${Date.now()}`, user: user?.name || 'You', text, time: 'Just now' },
+                { id: tempId, user: user?.name || 'You', text, time: 'Just now' },
               ],
             }
           : p,
       ),
     );
     setCommentDraft('');
+    if (isUuid(targetId) && user && isUuid(user.id)) {
+      try {
+        const res = await commentMomentApi(targetId, text);
+        setPosts((prev) =>
+          prev.map((p) =>
+            p.id === targetId
+              ? {
+                  ...p,
+                  commentsCount: res.commentsCount,
+                  commentsList: p.commentsList.map((c) =>
+                    c.id === tempId ? { ...c, id: res.comment.id } : c,
+                  ),
+                }
+              : p,
+          ),
+        );
+      } catch (err) {
+        setPosts((prev) =>
+          prev.map((p) =>
+            p.id === targetId
+              ? {
+                  ...p,
+                  commentsCount: Math.max(0, (p.commentsCount ?? p.commentsList.length) - 1),
+                  commentsList: p.commentsList.filter((c) => c.id !== tempId),
+                }
+              : p,
+          ),
+        );
+        setDialog({
+          title: 'Comment Failed',
+          message: err instanceof Error ? err.message : 'Could not post comment.',
+          tone: 'danger',
+          confirmLabel: 'OK',
+        });
+      }
+    }
   };
 
   const commentPost = posts.find((p) => p.id === activeCommentPostId) ?? null;
@@ -442,7 +836,7 @@ export default function MomentsScreen() {
       <View style={[styles.shell, { paddingTop: Math.max(insets.top + 8, 16) }]}>
         {/* Header + Feed Tabs */}
         <View style={[styles.topBar, { paddingHorizontal: horizontalPad }]}>
-          <Text style={styles.headerTitle}>Moments</Text>
+          <Text style={[styles.headerTitle, { color: '#F5D08A' }]}>Moments</Text>
           <TouchableOpacity
             activeOpacity={0.85}
             onPress={() => setComposeOpen(true)}
@@ -454,7 +848,7 @@ export default function MomentsScreen() {
         </View>
 
         <View style={[styles.tabBar, { paddingHorizontal: horizontalPad }]}>
-          {(['For you', 'Following'] as const).map((tab) => {
+          {(['Following', 'Trending', 'Nearby'] as const).map((tab) => {
             const active = feedTab === tab;
             return (
               <TouchableOpacity
@@ -470,212 +864,75 @@ export default function MomentsScreen() {
           })}
         </View>
 
-        <ScrollView
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingBottom: Math.max(insets.bottom + 24, 30) }}
-        >
-          {visiblePosts.length === 0 ? (
-            <View style={styles.emptyFeed}>
-              <Text style={styles.emptyTitle}>No posts from people you follow yet</Text>
-              <TouchableOpacity
-                onPress={() => setFeedTab('For you')}
-                style={styles.emptyBtn}
-              >
-                <Text style={styles.emptyBtnText}>Browse For you</Text>
-              </TouchableOpacity>
-            </View>
-          ) : (
-            visiblePosts.map((p) => {
-              const isPlaying = playingId === p.id;
-              const maxSec = p.durationSec ?? 20;
-              const progressRatio = isPlaying ? Math.min(1, playElapsed / maxSec) : 0;
-              const isFollowing = followingIds.includes(p.user);
-
-              return (
-                <View
-                  key={p.id}
-                  style={[styles.postContainer, { paddingHorizontal: horizontalPad }]}
-                >
-                  {/* 1. Account Row */}
-                  <View style={styles.authorRow}>
-                    <TouchableOpacity
-                      style={[styles.avatarWrap, p.liveRoom && styles.avatarLiveRing]}
-                      onPress={() => setViewedProfile({ name: p.user, avatar: p.avatar })}
-                    >
-                      <PostAvatar uri={p.avatar} name={p.user} />
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      style={styles.authorMeta}
-                      onPress={() => setViewedProfile({ name: p.user, avatar: p.avatar })}
-                    >
-                      <View style={styles.nameLine}>
-                        <Text style={styles.userName} numberOfLines={1}>
-                          {p.user}
-                        </Text>
-                        <Text style={styles.timeDot}>·</Text>
-                        <Text style={styles.timeText}>{p.time}</Text>
-                      </View>
-                      <Text style={styles.handleText} numberOfLines={1}>
-                        {p.handle}
-                      </Text>
-                    </TouchableOpacity>
-
-                    {p.isMine ? (
-                      <TouchableOpacity
-                        onPress={() => deletePost(p.id)}
-                        style={styles.deleteBtn}
-                        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                        accessibilityRole="button"
-                        accessibilityLabel="Delete post"
-                      >
-                        <Trash2 size={14} color="#F87171" />
-                      </TouchableOpacity>
-                    ) : (
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                        <TouchableOpacity
-                          onPress={() => toggleFollow(p.user, p.userId)}
-                          style={[styles.followBtn, isFollowing && styles.followingBtn]}
-                        >
-                          <Text style={[styles.followText, isFollowing && styles.followingText]}>
-                            {isFollowing ? 'Following' : 'Follow'}
-                          </Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          onPress={() =>
-                            setReportTarget({
-                              targetName: p.user,
-                              targetUserId: p.userId,
-                              label: `${p.user}'s post`,
-                            })
-                          }
-                          style={styles.flagBtn}
-                          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Report ${p.user}`}
-                        >
-                          <Flag size={13} color="#64748B" />
-                        </TouchableOpacity>
-                      </View>
-                    )}
-                  </View>
-
-                  {/* 2. Post Content Directly Under Account */}
-                  <View style={[styles.postBody, isCompact && { paddingLeft: 0 }]}>
-                    <Text style={styles.captionText}>{p.text}</Text>
-
-                    {p.imageUri ? <PostPhoto uri={p.imageUri} photoHeight={photoHeight} /> : null}
-
-                    {p.isVoice ? (
-                      <TouchableOpacity
-                        activeOpacity={0.86}
-                        onPress={() => toggleVoicePlay(p.id)}
-                        style={[styles.voiceCard, isPlaying && styles.voiceCardActive]}
-                      >
-                        <View style={styles.playCircle}>
-                          {isPlaying ? (
-                            <Pause size={13} color="#05060A" fill="#05060A" />
-                          ) : (
-                            <Play size={13} color="#05060A" fill="#05060A" />
-                          )}
-                        </View>
-
-                        <View style={styles.waveBars}>
-                          {WAVE_HEIGHTS.map((h, i) => {
-                            const filled = i / WAVE_HEIGHTS.length <= progressRatio;
-                            return (
-                              <View
-                                key={i}
-                                style={[
-                                  styles.waveBar,
-                                  {
-                                    height: h,
-                                    backgroundColor: filled
-                                      ? '#F5D08A'
-                                      : isPlaying
-                                        ? 'rgba(245,208,138,0.32)'
-                                        : 'rgba(255,255,255,0.22)',
-                                  },
-                                ]}
-                              />
-                            );
-                          })}
-                        </View>
-
-                        <Text style={[styles.durationText, isPlaying && { color: '#F5D08A' }]}>
-                          {isPlaying
-                            ? `0:${String(playElapsed).padStart(2, '0')}`
-                            : p.duration ?? '0:20'}
-                        </Text>
-                      </TouchableOpacity>
-                    ) : null}
-
-                    {/* 3. Social Action Bar + Live Room Tag */}
-                    <View style={styles.actionsRow}>
-                      <View style={styles.actionsLeft}>
-                        <TouchableOpacity
-                          style={styles.actionBtn}
-                          onPress={() => toggleLike(p.id)}
-                          hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Like post, ${p.likes} likes`}
-                        >
-                          <Heart
-                            size={16}
-                            color={p.liked ? '#FB7185' : '#94A3B8'}
-                            fill={p.liked ? '#FB7185' : 'transparent'}
-                          />
-                          <Text style={[styles.actionCount, p.liked && { color: '#FB7185' }]}>
-                            {p.likes}
-                          </Text>
-                        </TouchableOpacity>
-
-                        <TouchableOpacity
-                          style={styles.actionBtn}
-                          onPress={() => setActiveCommentPostId(p.id)}
-                          hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
-                          accessibilityRole="button"
-                          accessibilityLabel={`View comments, ${p.commentsList.length}`}
-                        >
-                          <MessageCircle size={16} color="#94A3B8" />
-                          <Text style={styles.actionCount}>{p.commentsList.length}</Text>
-                        </TouchableOpacity>
-
-                        <TouchableOpacity
-                          style={styles.actionBtn}
-                          onPress={() => sendPostGift(p.id)}
-                          hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Send 10 coin gift, ${p.gifts} gifts`}
-                        >
-                          <Gift size={15} color="#F5D08A" />
-                          <Text style={[styles.actionCount, { color: '#F5D08A' }]}>{p.gifts}</Text>
-                        </TouchableOpacity>
-                      </View>
-
-                      {p.liveRoom ? (
-                        <TouchableOpacity
-                          style={styles.liveRoomPill}
-                          onPress={() =>
-                            navigation.navigate('VoiceRoom', {
-                              roomId: p.liveRoom!.roomId,
-                              title: p.liveRoom!.title,
-                              hostName: p.user,
-                              category: p.liveRoom!.category,
-                            })
-                          }
-                        >
-                          <Radio size={11} color="#34D399" />
-                          <Text style={styles.liveRoomText}>Live now</Text>
-                        </TouchableOpacity>
-                      ) : null}
-                    </View>
-                  </View>
-                </View>
-              );
-            })
-          )}
-        </ScrollView>
+        {visiblePosts.length === 0 ? (
+          <View style={styles.emptyFeed}>
+            <Text style={styles.emptyTitle}>
+              {feedTab === 'Following'
+                ? 'No posts from people you follow yet.'
+                : feedTab === 'Trending'
+                  ? 'No trending posts available right now.'
+                  : 'No nearby posts available right now.'}
+            </Text>
+            <TouchableOpacity
+              onPress={() => {
+                void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                if (feedTab === 'Trending') {
+                  setComposeOpen(true);
+                } else {
+                  setFeedTab('Trending');
+                }
+              }}
+              style={styles.emptyBtn}
+            >
+              <Text style={styles.emptyBtnText}>
+                {feedTab === 'Trending' ? 'Create Post' : 'Browse Trending'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <FlashList
+            data={visiblePosts}
+            keyExtractor={(item) => item.id}
+            estimatedItemSize={280}
+            refreshing={refreshing}
+            onRefresh={handleRefresh}
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{ paddingBottom: Math.max(insets.bottom + 24, 30) }}
+            renderItem={({ item }) => (
+              <MomentCard
+                item={item}
+                photoHeight={photoHeight}
+                isPlaying={playingId === item.id}
+                playElapsed={playElapsed}
+                isFollowing={followingIds.includes(item.user)}
+                horizontalPad={horizontalPad}
+                isCompact={isCompact}
+                onTogglePlay={toggleVoicePlay}
+                onToggleLike={toggleLike}
+                onSendGift={sendPostGift}
+                onDelete={deletePost}
+                onToggleFollow={toggleFollow}
+                onReport={(name, userId) =>
+                  setReportTarget({
+                    targetName: name,
+                    targetUserId: userId,
+                    label: `${name}'s post`,
+                  })
+                }
+                onOpenProfile={(name, avatar) => setViewedProfile({ name, avatar })}
+                onOpenComments={openComments}
+                onOpenRoom={(room) =>
+                  navigation.navigate('VoiceRoom', {
+                    roomId: room.roomId,
+                    title: room.title,
+                    hostName: room.host,
+                    category: room.category,
+                  })
+                }
+              />
+            )}
+          />
+        )}
       </View>
 
       {/* Compose Moment Sheet */}
@@ -751,10 +1008,10 @@ export default function MomentsScreen() {
               {/* Photo Preview Card */}
               {draftPhotoUrl ? (
                 <View style={styles.previewPhotoWrap}>
-                  <Image
-                    source={{ uri: draftPhotoUrl }}
+                  <CachedImage
+                    source={draftPhotoUrl}
                     style={styles.previewPhoto}
-                    resizeMode="cover"
+                    contentFit="cover"
                   />
                   <LinearGradient
                     colors={['rgba(0,0,0,0.6)', 'transparent']}
@@ -835,34 +1092,76 @@ export default function MomentsScreen() {
 
                 <TouchableOpacity
                   onPress={async () => {
-                    if (!user?.id || uploadingAudio) return;
-                    setUploadingAudio(true);
-                    const res = await pickAndUploadAudio(user.id);
-                    setUploadingAudio(false);
-                    if (res.url) {
-                      setDraftAudioUrl(res.url);
-                      setDraftAudioDuration(res.durationSec || 15);
-                      setDraftVoice(true);
-                    } else if (res.error) {
+                    if (!user?.id) return;
+                    if (Platform.OS === 'web') {
+                      if (uploadingAudio) return;
+                      setUploadingAudio(true);
+                      const res = await pickAndUploadAudio(user.id);
+                      setUploadingAudio(false);
+                      if (res.url) {
+                        setDraftAudioUrl(res.url);
+                        setDraftAudioDuration(res.durationSec || 15);
+                        setDraftVoice(true);
+                      } else if (res.error) {
+                        setDialog({
+                          title: 'Audio Upload',
+                          message: res.error,
+                          tone: 'info',
+                          confirmLabel: 'OK',
+                        });
+                      }
+                      return;
+                    }
+
+                    if (voiceRecordingRef.current) {
+                      const rec = voiceRecordingRef.current;
+                      voiceRecordingRef.current = null;
+                      const dur = Math.max(1, recordingSec);
+                      setUploadingAudio(true);
+                      const res = await stopAndUploadVoiceRecording(rec, user.id, dur);
+                      setUploadingAudio(false);
+                      if (res.url) {
+                        setDraftAudioUrl(res.url);
+                        setDraftAudioDuration(res.durationSec || dur);
+                        setDraftVoice(true);
+                      } else if (res.error) {
+                        setDialog({
+                          title: 'Voice Upload',
+                          message: res.error,
+                          tone: 'info',
+                          confirmLabel: 'OK',
+                        });
+                      }
+                      return;
+                    }
+
+                    const started = await startVoiceRecording();
+                    if (started.recording) {
+                      voiceRecordingRef.current = started.recording;
+                      setRecordingSec(0);
+                      setUploadingAudio(true);
+                    } else if (started.error) {
                       setDialog({
-                        title: 'Audio Upload Limit',
-                        message: res.error,
+                        title: 'Voice Recording',
+                        message: started.error,
                         tone: 'info',
                         confirmLabel: 'OK',
                       });
                     }
                   }}
-                  style={[styles.attachChip, (!!draftAudioUrl || draftVoice) && styles.attachChipActive]}
+                  style={[styles.attachChip, (!!draftAudioUrl || draftVoice || !!voiceRecordingRef.current) && styles.attachChipActive]}
                 >
-                  <Mic size={15} color={(draftAudioUrl || draftVoice) ? '#05060A' : '#EC4899'} />
-                  <Text style={[styles.attachChipText, (draftAudioUrl || draftVoice) && { color: '#05060A' }]}>
-                    {uploadingAudio
-                      ? 'Uploading Audio...'
-                      : draftAudioUrl
-                        ? 'Real Audio Ready ✓'
-                        : draftVoice
-                          ? 'Voice Ready ✓'
-                          : 'Add Real Voice'}
+                  <Mic size={15} color={(draftAudioUrl || draftVoice || voiceRecordingRef.current) ? '#05060A' : '#EC4899'} />
+                  <Text style={[styles.attachChipText, (draftAudioUrl || draftVoice || voiceRecordingRef.current) && { color: '#05060A' }]}>
+                    {voiceRecordingRef.current
+                      ? `Stop (${recordingSec}s)`
+                      : uploadingAudio
+                        ? 'Uploading Audio...'
+                        : draftAudioUrl
+                          ? `Voice Ready (${draftAudioDuration}s)`
+                          : Platform.OS === 'web'
+                            ? 'Add Audio'
+                            : 'Record Voice'}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -999,339 +1298,3 @@ export default function MomentsScreen() {
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#05060A' },
-  shell: { flex: 1, width: '100%', maxWidth: 680, alignSelf: 'center' },
-  topBar: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  headerTitle: { color: '#F8FAFC', fontSize: 22, fontWeight: '800', letterSpacing: -0.5 },
-  composeBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: '#F5D08A',
-    paddingHorizontal: 13,
-    paddingVertical: 7.5,
-    borderRadius: RADIUS.full,
-  },
-  composeBtnText: { color: '#05060A', fontSize: 12.5, fontWeight: '800' },
-  tabBar: {
-    flexDirection: 'row',
-    gap: 24,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,255,255,0.06)',
-  },
-  tabBtn: { paddingTop: 6, alignItems: 'center' },
-  tabText: { color: '#64748B', fontSize: 14.5, fontWeight: '600' },
-  tabTextActive: { color: '#F8FAFC', fontWeight: '700' },
-  tabUnderline: {
-    marginTop: 7,
-    height: 2.5,
-    width: '100%',
-    borderRadius: 2,
-    backgroundColor: '#F5D08A',
-  },
-  emptyFeed: { alignItems: 'center', paddingVertical: 54, gap: 12 },
-  emptyTitle: { color: '#94A3B8', fontSize: 14 },
-  emptyBtn: {
-    backgroundColor: '#151824',
-    paddingHorizontal: 16,
-    paddingVertical: 9,
-    borderRadius: RADIUS.full,
-  },
-  emptyBtnText: { color: '#F8FAFC', fontSize: 13, fontWeight: '700' },
-  postContainer: {
-    paddingVertical: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,255,255,0.06)',
-    gap: 10,
-  },
-  authorRow: { flexDirection: 'row', alignItems: 'center', gap: 11 },
-  avatarWrap: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#171A26',
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
-  },
-  avatarLiveRing: { borderWidth: 1.8, borderColor: '#34D399' },
-  avatarImg: { width: '100%', height: '100%' },
-  avatarText: { color: '#F8FAFC', fontWeight: '800', fontSize: 16 },
-  authorMeta: { flex: 1, minWidth: 0 },
-  nameLine: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  userName: { color: '#F8FAFC', fontSize: 15, fontWeight: '700', flexShrink: 1 },
-  timeDot: { color: '#64748B', fontSize: 12 },
-  timeText: { color: '#64748B', fontSize: 12.5, fontWeight: '500' },
-  handleText: { color: '#64748B', fontSize: 12, marginTop: 1 },
-  followBtn: {
-    backgroundColor: '#F8FAFC',
-    paddingHorizontal: 13,
-    paddingVertical: 6,
-    borderRadius: RADIUS.full,
-  },
-  followingBtn: { backgroundColor: '#171A26' },
-  followText: { color: '#05060A', fontSize: 12, fontWeight: '700' },
-  followingText: { color: '#94A3B8' },
-  deleteBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    backgroundColor: 'rgba(248,113,113,0.12)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  flagBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: '#11131D',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  postBody: { gap: 11, paddingLeft: 51 },
-  captionText: { color: '#E2E8F0', fontSize: 14.5, lineHeight: 21 },
-  postPhoto: {
-    width: '100%',
-    height: 210,
-    borderRadius: 16,
-    backgroundColor: '#11131D',
-  },
-  voiceCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 11,
-    backgroundColor: '#11131D',
-    borderRadius: 16,
-    paddingHorizontal: 12,
-    paddingVertical: 11,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.06)',
-  },
-  voiceCardActive: { borderColor: 'rgba(245,208,138,0.45)' },
-  playCircle: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#F5D08A',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  waveBars: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', height: 30 },
-  waveBar: { width: 3, borderRadius: 2 },
-  durationText: { color: '#94A3B8', fontSize: 12, fontWeight: '700', fontVariant: ['tabular-nums'] },
-  actionsRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingTop: 2,
-  },
-  actionsLeft: { flexDirection: 'row', alignItems: 'center', gap: 20 },
-  actionBtn: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  actionCount: { color: '#94A3B8', fontSize: 12.5, fontWeight: '600' },
-  liveRoomPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: 'rgba(52,211,153,0.1)',
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: RADIUS.full,
-  },
-  liveRoomText: { color: '#34D399', fontSize: 11, fontWeight: '700' },
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.8)', justifyContent: 'flex-end' },
-  sheet: {
-    width: '100%',
-    alignSelf: 'center',
-    backgroundColor: '#11131D',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    borderTopWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
-    paddingTop: 10,
-    gap: 12,
-  },
-  handle: {
-    width: 38,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: 'rgba(255,255,255,0.18)',
-    alignSelf: 'center',
-  },
-  previewPhotoWrap: {
-    position: 'relative',
-    borderRadius: 12,
-    overflow: 'hidden',
-    height: 112,
-    backgroundColor: '#171A26',
-  },
-  previewPhoto: { width: '100%', height: '100%' },
-  removePhotoBtn: {
-    position: 'absolute',
-    top: 8,
-    right: 8,
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: 'rgba(5,6,10,0.72)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  modalTitle: { color: '#F8FAFC', fontSize: 16.5, fontWeight: '700' },
-  closeBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    backgroundColor: '#171A26',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  draftInputWrap: {
-    backgroundColor: '#11131D',
-    borderRadius: 16,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.06)',
-  },
-  draftInput: {
-    color: '#F8FAFC',
-    minHeight: 80,
-    textAlignVertical: 'top',
-    fontSize: 14.5,
-    padding: 0,
-  },
-  charCountText: {
-    color: '#64748B',
-    fontSize: 11,
-    textAlign: 'right',
-    marginTop: 4,
-  },
-  composerAuthorRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingVertical: 2,
-  },
-  composerAvatar: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: '#171A26',
-    overflow: 'hidden',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  composerAuthorName: {
-    color: '#F8FAFC',
-    fontSize: 14.5,
-    fontWeight: '700',
-  },
-  composerPrivacyBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    marginTop: 2,
-  },
-  composerPrivacyText: {
-    color: '#34D399',
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  voicePreviewCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: 'rgba(236,72,153,0.12)',
-    borderWidth: 1,
-    borderColor: 'rgba(236,72,153,0.3)',
-    borderRadius: 14,
-    padding: 10,
-  },
-  voicePreviewLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  voiceIconBadge: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: '#EC4899',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  voiceTitle: {
-    color: '#F8FAFC',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  voiceSub: {
-    color: '#EC4899',
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  removeVoiceBtn: {
-    padding: 4,
-  },
-  attachRow: { flexDirection: 'row', gap: 10 },
-  attachChip: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 7,
-    backgroundColor: '#11131D',
-    paddingVertical: 11,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.06)',
-  },
-  attachChipActive: { backgroundColor: '#F5D08A', borderColor: '#F5D08A' },
-  attachChipText: { color: '#CBD5E1', fontSize: 12.5, fontWeight: '700' },
-  publishBtn: {
-    borderRadius: RADIUS.full,
-    overflow: 'hidden',
-    marginTop: 4,
-  },
-  publishGradient: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 13,
-    borderRadius: RADIUS.full,
-    width: '100%',
-  },
-  publishText: { color: '#05060A', fontSize: 14.5, fontWeight: '800' },
-  emptyComments: { color: '#64748B', fontSize: 13, textAlign: 'center', paddingVertical: 18 },
-  commentItem: { backgroundColor: '#171A26', borderRadius: 12, padding: 11, gap: 3 },
-  commentTop: { flexDirection: 'row', justifyContent: 'space-between' },
-  commentUser: { color: '#F5D08A', fontSize: 12.5, fontWeight: '700' },
-  commentTime: { color: '#64748B', fontSize: 11 },
-  commentText: { color: '#E2E8F0', fontSize: 13 },
-  commentInputRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
-  commentInput: {
-    flex: 1,
-    backgroundColor: '#171A26',
-    color: '#F8FAFC',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: RADIUS.full,
-    fontSize: 13.5,
-  },
-  commentSendBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#F5D08A',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-});

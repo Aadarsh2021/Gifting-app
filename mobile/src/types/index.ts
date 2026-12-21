@@ -8,7 +8,7 @@ export type AppLanguage =
   | 'Gujarati'
   | 'Kannada';
 
-export type RoomCategory = 'Video' | 'Party' | 'PK' | 'Game';
+export type RoomCategory = 'Video' | 'Party' | 'PK';
 export type VideoLayoutMode = 'solo' | 'grid' | 'panel';
 
 export interface Room {
@@ -54,6 +54,8 @@ export interface GiftEvent {
   senderName: string;
   recipientName?: string;
   roomId: string;
+  pkSide?: 'red' | 'blue';
+  pkPoints?: number;
   animationType?: GiftAnimationType;
   animationUrl?: string;
   isFullScreen?: boolean;
@@ -64,6 +66,8 @@ export interface ChatMessage {
   user: string;
   userId?: string;
   vipBadge?: string;
+  isHost?: boolean;
+  pkTeam?: 'red' | 'blue';
   text: string;
   kind: 'chat' | 'gift' | 'system';
 }
@@ -79,6 +83,7 @@ export interface SeatInfo {
 }
 
 export type PKMode = 'voice' | 'video' | 'fourway';
+export type PKWinner = 'red' | 'blue' | 'draw';
 
 export interface FourWaySquad {
   id: string;
@@ -87,15 +92,63 @@ export interface FourWaySquad {
   score: number;
 }
 
-export interface PKBattleState {
-  status: 'idle' | 'running' | 'finished';
+export interface PKRequestState {
+  requestId: string;
+  roomId: string;
   mode: PKMode;
+  challengerId: string;
+  challengerName: string;
+  challengerAvatar: string;
+  targetUserId: string;
+  targetName: string;
+  targetAvatar: string;
+  status: 'requested' | 'accepted' | 'rejected' | 'cancelled' | 'expired';
+  expiresAt: number;
+}
+
+export interface PKOpponentSummary {
+  id: string;
+  name: string;
+  avatar: string;
+  mode: PKMode;
+}
+
+export interface PKSupporter {
+  userId: string;
+  userName: string;
+  points: number;
+}
+
+export interface PKScoreEvent {
+  team: 'red' | 'blue';
+  points: number;
+  multiplier: number;
+  senderName: string;
+  at: number;
+}
+
+export interface PKBattleState {
+  status: 'idle' | 'countdown' | 'running' | 'finished';
+  mode: PKMode;
+  challengerId?: string;
+  challengerName?: string;
+  opponentId?: string;
   opponentName: string;
+  opponentAvatar?: string;
   redScore: number;
   blueScore: number;
   fourWaySquads: FourWaySquad[];
   fourWayTargetIdx: number;
+  supporters: {
+    red: PKSupporter[];
+    blue: PKSupporter[];
+  };
+  lastScoreEvent: PKScoreEvent | null;
+  countdownSeconds: number;
   secondsLeft: number;
   is2xBuff: boolean;
   winner: 'red' | 'blue' | 'draw' | null;
+  pendingRequest: PKRequestState | null;
+  lastOpponent: PKOpponentSummary | null;
+  resultDismissed: boolean;
 }
